@@ -1,0 +1,2 @@
+-keep class com.xcluice.dieforwin.** { *; }
+-dontwarn android.opengl.**

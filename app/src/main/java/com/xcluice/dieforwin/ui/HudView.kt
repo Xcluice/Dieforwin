@@ -2,8 +2,10 @@ package com.xcluice.dieforwin.ui
 
 import android.content.Context
 import android.graphics.*
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import com.xcluice.dieforwin.R
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
 import kotlin.math.*
@@ -19,8 +21,8 @@ class HudView(
     private val accentAmber = Color.rgb(200, 122, 59)
     private val offWhite = Color.rgb(234, 236, 239)
     private val mutedSlate = Color.rgb(142, 150, 162)
-    private val darkPanel = Color.argb(185, 18, 20, 23)
-    private val borderGray = Color.argb(130, 130, 138, 150)
+    private val darkPanel = Color.argb(198, 18, 21, 25)
+    private val borderGray = Color.argb(145, 130, 138, 150)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -28,6 +30,22 @@ class HudView(
         color = offWhite
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
+
+    // Pre-loaded realistic multi-layered Android VectorDrawable (SVG) icons for all HUD controls
+    private val iconFire: Drawable? = loadVector(R.drawable.ic_hud_fire)
+    private val iconScope: Drawable? = loadVector(R.drawable.ic_hud_scope)
+    private val iconJump: Drawable? = loadVector(R.drawable.ic_hud_jump)
+    private val iconCrouch: Drawable? = loadVector(R.drawable.ic_hud_crouch)
+    private val iconMelee: Drawable? = loadVector(R.drawable.ic_hud_melee)
+    private val iconGrenade: Drawable? = loadVector(R.drawable.ic_hud_grenade)
+    private val iconReload: Drawable? = loadVector(R.drawable.ic_hud_reload)
+    private val iconSwap: Drawable? = loadVector(R.drawable.ic_hud_swap)
+    private val iconPause: Drawable? = loadVector(R.drawable.ic_hud_pause)
+    private val iconSfxOn: Drawable? = loadVector(R.drawable.ic_hud_sfx_on)
+    private val iconSfxOff: Drawable? = loadVector(R.drawable.ic_hud_sfx_off)
+
+    private fun loadVector(resId: Int): Drawable? =
+        resources.getDrawable(resId, context.theme)?.mutate()
 
     private var movePointerId = -1
     private var moveOriginX = 0f
@@ -47,23 +65,22 @@ class HudView(
 
     private data class ActionBtn(
         val id: String,
-        val label: String,
         var cx: Float = 0f,
         var cy: Float = 0f,
         var radius: Float = 0f,
         var pressed: Boolean = false
     )
 
-    private val btnFire = ActionBtn("fire", "FIRE")
-    private val btnScope = ActionBtn("scope", "ADS")
-    private val btnJump = ActionBtn("jump", "JUMP")
-    private val btnCrouch = ActionBtn("crouch", "CRCH")
-    private val btnMelee = ActionBtn("melee", "MELEE")
-    private val btnGrenade = ActionBtn("grenade", "FRAG")
-    private val btnReload = ActionBtn("reload", "RLD")
-    private val btnSwap = ActionBtn("swap", "SWAP")
-    private val btnPause = ActionBtn("pause", "II")
-    private val btnMute = ActionBtn("mute", "SFX")
+    private val btnFire = ActionBtn("fire")
+    private val btnScope = ActionBtn("scope")
+    private val btnJump = ActionBtn("jump")
+    private val btnCrouch = ActionBtn("crouch")
+    private val btnMelee = ActionBtn("melee")
+    private val btnGrenade = ActionBtn("grenade")
+    private val btnReload = ActionBtn("reload")
+    private val btnSwap = ActionBtn("swap")
+    private val btnPause = ActionBtn("pause")
+    private val btnMute = ActionBtn("mute")
 
     private val allButtons = listOf(
         btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnSwap, btnPause, btnMute
@@ -71,21 +88,21 @@ class HudView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val rMain = 40f * dp
-        val rMed = 27f * dp
-        val rSmall = 22f * dp
+        val rMain = 42f * dp
+        val rMed = 28f * dp
+        val rSmall = 23f * dp
 
         btnFire.apply { cx = w - 82f * dp; cy = h - 92f * dp; radius = rMain }
-        btnScope.apply { cx = w - 156f * dp; cy = h - 152f * dp; radius = rMed }
-        btnJump.apply { cx = w - 64f * dp; cy = h - 182f * dp; radius = rMed }
-        btnCrouch.apply { cx = w - 158f * dp; cy = h - 76f * dp; radius = rSmall }
-        btnMelee.apply { cx = w - 218f * dp; cy = h - 102f * dp; radius = rSmall }
-        btnGrenade.apply { cx = w - 216f * dp; cy = h - 166f * dp; radius = rSmall }
-        btnReload.apply { cx = w - 116f * dp; cy = h - 224f * dp; radius = rSmall }
-        btnSwap.apply { cx = w - 184f * dp; cy = h - 224f * dp; radius = rSmall }
+        btnScope.apply { cx = w - 158f * dp; cy = h - 154f * dp; radius = rMed }
+        btnJump.apply { cx = w - 64f * dp; cy = h - 186f * dp; radius = rMed }
+        btnCrouch.apply { cx = w - 160f * dp; cy = h - 76f * dp; radius = rSmall }
+        btnMelee.apply { cx = w - 220f * dp; cy = h - 102f * dp; radius = rSmall }
+        btnGrenade.apply { cx = w - 218f * dp; cy = h - 168f * dp; radius = rSmall }
+        btnReload.apply { cx = w - 118f * dp; cy = h - 228f * dp; radius = rSmall }
+        btnSwap.apply { cx = w - 186f * dp; cy = h - 228f * dp; radius = rSmall }
 
-        btnPause.apply { cx = w - 34f * dp; cy = 32f * dp; radius = 19f * dp }
-        btnMute.apply { cx = w - 82f * dp; cy = 32f * dp; radius = 19f * dp }
+        btnPause.apply { cx = w - 34f * dp; cy = 32f * dp; radius = 20f * dp }
+        btnMute.apply { cx = w - 84f * dp; cy = 32f * dp; radius = 20f * dp }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -425,6 +442,20 @@ class HudView(
         c.drawCircle(thumbX, thumbY, 21f * dp, fillPaint)
     }
 
+    private fun iconForButton(id: String): Drawable? = when (id) {
+        "fire" -> iconFire
+        "scope" -> iconScope
+        "jump" -> iconJump
+        "crouch" -> iconCrouch
+        "melee" -> iconMelee
+        "grenade" -> iconGrenade
+        "reload" -> iconReload
+        "swap" -> iconSwap
+        "pause" -> iconPause
+        "mute" -> if (muted) iconSfxOff else iconSfxOn
+        else -> null
+    }
+
     private fun drawActionButtons(c: Canvas) {
         val p = world.player
         for (b in allButtons) {
@@ -432,28 +463,76 @@ class HudView(
                 || (b.id == "scope" && p.aiming)
                 || (b.id == "crouch" && p.crouching)
                 || (b.id == "mute" && muted)
+                || (b.id == "reload" && p.reloadTimer > 0f)
 
+            // Outer dark halo shadow for clean contrast against 3D Outpost terrain
+            fillPaint.color = Color.argb(105, 8, 10, 12)
+            c.drawCircle(b.cx, b.cy + 1.5f * dp, b.radius + 1.5f * dp, fillPaint)
+
+            // Button housing fill — dark tactical gunmetal (or rust-amber for Fire) so realistic metallic SVGs pop
             fillPaint.color = when {
-                b.id == "fire" && active -> accentAmber
-                b.id == "fire" -> Color.argb(205, 180, 102, 46)
-                active -> Color.argb(210, 225, 228, 232)
+                b.id == "fire" && active -> Color.argb(242, 208, 126, 60)
+                b.id == "fire" -> Color.argb(218, 166, 92, 42)
+                active -> Color.argb(232, 46, 33, 22)
                 else -> darkPanel
             }
             c.drawCircle(b.cx, b.cy, b.radius, fillPaint)
 
-            strokePaint.color = if (b.id == "fire") offWhite else if (active) accentAmber else borderGray
-            strokePaint.strokeWidth = (if (b.id == "fire") 2f else 1.3f) * dp
+            // Subtle machined inner bevel ring
+            strokePaint.color = if (b.id == "fire") Color.argb(72, 255, 240, 220) else Color.argb(38, 255, 255, 255)
+            strokePaint.strokeWidth = 1.0f * dp
+            c.drawCircle(b.cx, b.cy, b.radius - 2.2f * dp, strokePaint)
+
+            // Outer rim stroke
+            strokePaint.color = when {
+                b.id == "fire" -> offWhite
+                active -> accentAmber
+                else -> borderGray
+            }
+            strokePaint.strokeWidth = (if (b.id == "fire") 2.1f else if (active) 2.0f else 1.3f) * dp
             c.drawCircle(b.cx, b.cy, b.radius, strokePaint)
 
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = (if (b.id == "fire") 14f else 10.5f) * dp
-            textPaint.color = if (active && b.id != "fire") Color.rgb(18, 20, 23) else offWhite
-            val label = when (b.id) {
-                "grenade" -> "G:${p.grenades}"
-                "mute" -> if (muted) "OFF" else "SFX"
-                else -> b.label
+            // Draw realistic multi-layered VectorDrawable (SVG) icon
+            val icon = iconForButton(b.id)
+            if (icon != null) {
+                val pressScale = if (b.pressed) 0.90f else 1.0f
+                val iconRatio = when (b.id) {
+                    "fire" -> 0.72f
+                    "pause", "mute" -> 0.64f
+                    else -> 0.68f
+                }
+                val half = (b.radius * iconRatio * pressScale).toInt()
+                val left = (b.cx - half).toInt()
+                val top = (b.cy - half).toInt()
+                val right = (b.cx + half).toInt()
+                val bottom = (b.cy + half).toInt()
+
+                c.save()
+                if (b.id == "reload" && p.reloadTimer > 0f) {
+                    val spinDeg = ((System.currentTimeMillis() % 900L) / 900f) * 360f
+                    c.rotate(spinDeg, b.cx, b.cy)
+                }
+                icon.alpha = if (b.id == "grenade" && p.grenades <= 0) 110 else 255
+                icon.setBounds(left, top, right, bottom)
+                icon.draw(c)
+                c.restore()
             }
-            c.drawText(label, b.cx, b.cy + textPaint.textSize * 0.35f, textPaint)
+
+            // Compact numeric badge for grenade count in bottom-right corner
+            if (b.id == "grenade") {
+                val badgeR = 8.2f * dp
+                val bx = b.cx + b.radius * 0.66f
+                val by = b.cy + b.radius * 0.66f
+                fillPaint.color = if (p.grenades > 0) accentAmber else Color.rgb(62, 68, 76)
+                c.drawCircle(bx, by, badgeR, fillPaint)
+                strokePaint.color = Color.rgb(16, 19, 23)
+                strokePaint.strokeWidth = 1.2f * dp
+                c.drawCircle(bx, by, badgeR, strokePaint)
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.textSize = 9.5f * dp
+                textPaint.color = offWhite
+                c.drawText("${p.grenades}", bx, by + textPaint.textSize * 0.35f, textPaint)
+            }
         }
     }
 }

@@ -45,11 +45,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Dieforwin v1.1.0 — Local Wi-Fi / LAN Multiplayer
+          tag_name: v1.1.1
+          name: Dieforwin v1.1.1 — Realistic Tactical SVG HUD Controls
           body: |
-            - Local Wi-Fi & Hotspot LAN Multiplayer (Host or Join Outpost 3D with automatic room discovery + direct IP join)
-            - Optional LAN bot fill (0, 2, or 4 bots) and custom callsign for pure 1v1 duels or squad skirmishes
-            - Thread-safe 30 Hz UDP sync for player movement, aim, weapons, kills, respawns, and kill feed
-            - Upgraded HUD showing LAN Host IP / connection status and distinct human player radar blips
+            - Replaced all HUD control text labels with custom realistic multi-layered vector (SVG) icons: rifle cartridges (Fire), tactical riflescope with turrets (ADS), vaulting & kneeling combat soldiers (Jump/Crouch), serrated combat knife (Melee), segmented frag grenade with safety spoon & pin + ammo count badge (Frag), curved 30-round rifle magazine with spin animation (Reload), assault rifle swap icon (Swap), machined pause bars, and speaker/muted audio icons
+            - Upgraded HUD button housings with dark gunmetal depth, inner machined bevels, active rust-amber ring feedback, and press-scale feel
           files: Dieforwin-release.apk

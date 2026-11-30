@@ -8,9 +8,13 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -21,6 +25,8 @@ import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.OutpostMap
+import com.xcluice.dieforwin.net.LanMultiplayer
+import com.xcluice.dieforwin.net.NetRole
 import com.xcluice.dieforwin.ui.HudView
 import com.xcluice.dieforwin.ui.ReleaseUpdateInfo
 import com.xcluice.dieforwin.ui.UpdateChecker
@@ -30,17 +36,35 @@ class MainActivity : Activity() {
     private lateinit var hudView: HudView
     private lateinit var sound: SoundEngine
     private lateinit var world: GameWorld
+    private lateinit var lan: LanMultiplayer
     private lateinit var rootLayout: FrameLayout
 
     private lateinit var menuOverlay: FrameLayout
+    private lateinit var lanOverlay: FrameLayout
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
     private lateinit var matchOverTitle: TextView
     private lateinit var matchOverStats: TextView
+    private lateinit var lanRoomsContainer: LinearLayout
+    private lateinit var lanIpLabel: TextView
+    private lateinit var callsignInput: EditText
+    private lateinit var manualIpInput: EditText
 
     private var selectedDifficulty = Difficulty.VETERAN
     private var selectedKills = 15
+    private var lanBotCount = 2
     private var lastObservedPhase = MatchPhase.MENU
+    private var lanMenuOpen = false
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val lanRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (lanMenuOpen) {
+                refreshLanRoomsUi()
+                uiHandler.postDelayed(this, 1000)
+            }
+        }
+    }
 
     private val colBg = Color.parseColor("#D8121417")
     private val colCard = Color.parseColor("#F21A1E24")
@@ -57,6 +81,7 @@ class MainActivity : Activity() {
         sound = SoundEngine()
         val map = OutpostMap()
         world = GameWorld(map, sound)
+        lan = LanMultiplayer(world)
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#121417"))
@@ -66,6 +91,9 @@ class MainActivity : Activity() {
             setEGLContextClientVersion(3)
             setRenderer(GameRenderer(this@MainActivity, world) {
                 runOnUiThread {
+                    if (lan.role != NetRole.OFFLINE) {
+                        world.lanBannerText = lan.statusText
+                    }
                     hudView.invalidate()
                     if (world.phase != lastObservedPhase) {
                         lastObservedPhase = world.phase
@@ -91,12 +119,14 @@ class MainActivity : Activity() {
         )
 
         menuOverlay = buildMenuOverlay()
+        lanOverlay = buildLanOverlay()
         pauseOverlay = buildPauseOverlay()
         matchOverOverlay = buildMatchOverOverlay()
 
         rootLayout.addView(glView, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(hudView, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(pauseOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(matchOverOverlay, FrameLayout.LayoutParams(-1, -1))
 
@@ -128,14 +158,14 @@ class MainActivity : Activity() {
         }
 
     private fun actionButton(label: String, primary: Boolean, onClick: () -> Unit): TextView =
-        monoText(label, 13f, if (primary) Color.parseColor("#121417") else colText, true).apply {
+        monoText(label, 12.5f, if (primary) Color.parseColor("#121417") else colText, true).apply {
             gravity = Gravity.CENTER
             background = cardBg(
                 fill = if (primary) colAccent else Color.parseColor("#242A32"),
                 stroke = if (primary) colAccent else colStroke,
                 radiusDp = 10
             )
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setPadding(dp(18), dp(11), dp(18), dp(11))
             setOnClickListener {
                 animate().scaleX(0.95f).scaleY(0.95f).setDuration(70).withEndAction {
                     animate().scaleX(1f).scaleY(1f).setDuration(90).start()
@@ -149,12 +179,12 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
-            setPadding(dp(28), dp(22), dp(28), dp(22))
+            setPadding(dp(26), dp(20), dp(26), dp(20))
         }
 
         val title = monoText("DIEFORWIN", 28f, colText, true)
         val sub = monoText("OUTPOST 3D  •  NATIVE OPENGL ES  •  v${BuildConfig.VERSION_NAME}", 11f, colAccent, true).apply {
-            setPadding(0, dp(2), 0, dp(16))
+            setPadding(0, dp(2), 0, dp(14))
         }
 
         val diffLabel = monoText("BOT DIFFICULTY", 10.5f, colMuted, true)
@@ -175,9 +205,9 @@ class MainActivity : Activity() {
             }
         }
         for (d in Difficulty.values()) {
-            val b = monoText(d.label, 11.5f, colMuted, true).apply {
+            val b = monoText(d.label, 11f, colMuted, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 setOnClickListener { selectedDifficulty = d; refreshDiff() }
             }
             diffBtns.add(b)
@@ -185,26 +215,144 @@ class MainActivity : Activity() {
         }
         refreshDiff()
 
-        val info = monoText(
-            "FULL 3D OUTPOST: CENTRAL BUNKER • UNDERGROUND TUNNEL • SNIPER TOWER\nCONTROLS: LEFT STICK MOVE • RIGHT DRAG AIM • ADS / JUMP / CRCH / MELEE / FRAG",
-            9.5f, colMuted, false
-        ).apply { setPadding(0, 0, 0, dp(16)) }
-
-        val deployBtn = actionButton("DEPLOY TO OUTPOST", true) {
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val deployBtn = actionButton("OFFLINE OUTPOST", true) {
+            lan.stop()
             world.startNewMatch(selectedDifficulty, selectedKills)
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
         }
+        val lanBtn = actionButton("WI-FI / LAN MULTIPLAYER", false) {
+            lanMenuOpen = true
+            lanIpLabel.text = "YOUR WI-FI IP: ${lan.getLocalIpAddress()}"
+            lan.startDiscoveryListener()
+            syncOverlays()
+            uiHandler.post(lanRefreshRunnable)
+        }
+        btnRow.addView(deployBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
+        btnRow.addView(lanBtn, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val info = monoText(
+            "FULL 3D OUTPOST: CENTRAL BUNKER • UNDERGROUND TUNNEL • SNIPER TOWER",
+            9.5f, colMuted, false
+        ).apply { setPadding(0, dp(12), 0, 0) }
 
         card.addView(title)
         card.addView(sub)
         card.addView(diffLabel)
         card.addView(diffRow)
+        card.addView(btnRow)
         card.addView(info)
-        card.addView(deployBtn, LinearLayout.LayoutParams(-1, -2))
 
-        wrap.addView(card, FrameLayout.LayoutParams(dp(440), -2, Gravity.CENTER))
+        wrap.addView(card, FrameLayout.LayoutParams(dp(470), -2, Gravity.CENTER))
         return wrap
+    }
+
+    private fun buildLanOverlay(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colBg) }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg()
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+        }
+
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        headerRow.addView(monoText("LOCAL WI-FI / LAN", 19f, colText, true), LinearLayout.LayoutParams(0, -2, 1f))
+        headerRow.addView(actionButton("BACK", false) {
+            lanMenuOpen = false
+            lan.stop()
+            syncOverlays()
+        })
+        card.addView(headerRow)
+
+        lanIpLabel = monoText("YOUR WI-FI IP: ...", 11f, colAccent, true).apply {
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        card.addView(lanIpLabel)
+
+        val topInputs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        callsignInput = EditText(this).apply {
+            setText("SOLDIER")
+            hint = "CALLSIGN"
+            setTextColor(colText)
+            setHintTextColor(colMuted)
+            textSize = 12f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            background = cardBg(fill = Color.parseColor("#13161B"), stroke = colStroke, radiusDp = 8)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isSingleLine = true
+        }
+        val botOptions = listOf(0, 2, 4)
+        val botBtn = actionButton("BOTS: $lanBotCount", false) {}
+        botBtn.setOnClickListener {
+            val nextIdx = (botOptions.indexOf(lanBotCount) + 1) % botOptions.size
+            lanBotCount = botOptions[nextIdx]
+            botBtn.text = "BOTS: $lanBotCount"
+        }
+        val hostBtn = actionButton("HOST OUTPOST", true) {
+            lanMenuOpen = false
+            lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
+            lastObservedPhase = MatchPhase.PLAYING
+            syncOverlays()
+        }
+        topInputs.addView(callsignInput, LinearLayout.LayoutParams(0, -2, 1.1f).apply { rightMargin = dp(8) })
+        topInputs.addView(botBtn, LinearLayout.LayoutParams(0, -2, 0.8f).apply { rightMargin = dp(8) })
+        topInputs.addView(hostBtn, LinearLayout.LayoutParams(0, -2, 1.1f))
+        card.addView(topInputs, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        val joinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        manualIpInput = EditText(this).apply {
+            hint = "HOST IP (e.g. 192.168.43.1)"
+            setTextColor(colText)
+            setHintTextColor(colMuted)
+            textSize = 12f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = cardBg(fill = Color.parseColor("#13161B"), stroke = colStroke, radiusDp = 8)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isSingleLine = true
+        }
+        val joinIpBtn = actionButton("JOIN IP", false) {
+            val ip = manualIpInput.text.toString().trim()
+            if (ip.isNotEmpty()) {
+                lanMenuOpen = false
+                lan.joinHost(ip, callsignInput.text.toString())
+                lastObservedPhase = MatchPhase.PLAYING
+                syncOverlays()
+            }
+        }
+        joinRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1.8f).apply { rightMargin = dp(8) })
+        joinRow.addView(joinIpBtn, LinearLayout.LayoutParams(0, -2, 0.9f))
+        card.addView(joinRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        card.addView(monoText("DISCOVERED LAN GAMES (SAME WI-FI / HOTSPOT)", 10f, colMuted, true).apply {
+            setPadding(0, 0, 0, dp(6))
+        })
+        val scroll = ScrollView(this)
+        lanRoomsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(lanRoomsContainer)
+        card.addView(scroll, LinearLayout.LayoutParams(-1, dp(96)))
+
+        wrap.addView(card, FrameLayout.LayoutParams(dp(520), -2, Gravity.CENTER))
+        return wrap
+    }
+
+    private fun refreshLanRoomsUi() {
+        lanRoomsContainer.removeAllViews()
+        val rooms = lan.discoveredRooms
+        if (rooms.isEmpty()) {
+            lanRoomsContainer.addView(monoText("Scanning local Wi-Fi for Dieforwin hosts...", 11f, colMuted, false))
+            return
+        }
+        for (r in rooms) {
+            val row = actionButton("${r.hostName}  •  ${r.hostIp}  (${r.playerCount}/${r.maxPlayers})", false) {
+                lanMenuOpen = false
+                lan.joinHost(r.hostIp, callsignInput.text.toString())
+                lastObservedPhase = MatchPhase.PLAYING
+                syncOverlays()
+            }
+            lanRoomsContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
     }
 
     private fun buildPauseOverlay(): FrameLayout {
@@ -221,11 +369,17 @@ class MainActivity : Activity() {
             syncOverlays()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         card.addView(actionButton("RESTART OUTPOST", false) {
-            world.startNewMatch(selectedDifficulty, selectedKills)
+            if (lan.role == NetRole.OFFLINE) {
+                world.startNewMatch(selectedDifficulty, selectedKills)
+            } else {
+                world.phase = MatchPhase.PLAYING
+            }
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-        card.addView(actionButton("MAIN MENU", false) {
+        card.addView(actionButton("LEAVE TO MENU", false) {
+            lan.stop()
+            world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
@@ -247,11 +401,18 @@ class MainActivity : Activity() {
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(actionButton("PLAY AGAIN", true) {
-            world.startNewMatch(selectedDifficulty, selectedKills)
+            if (lan.role == NetRole.HOST) {
+                lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
+            } else {
+                lan.stop()
+                world.startNewMatch(selectedDifficulty, selectedKills)
+            }
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
         row.addView(actionButton("MENU", false) {
+            lan.stop()
+            world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
@@ -300,14 +461,15 @@ class MainActivity : Activity() {
     }
 
     private fun syncOverlays() {
-        animateVisibility(menuOverlay, world.phase == MatchPhase.MENU)
+        animateVisibility(menuOverlay, world.phase == MatchPhase.MENU && !lanMenuOpen)
+        animateVisibility(lanOverlay, world.phase == MatchPhase.MENU && lanMenuOpen)
         animateVisibility(pauseOverlay, world.phase == MatchPhase.PAUSED)
         val over = world.phase == MatchPhase.MATCH_OVER
         if (over) {
             val ranked = world.soldiers.sortedByDescending { it.kills }
-            matchOverTitle.text = if (world.winnerName == "YOU") "VICTORY — OUTPOST SECURED" else "DEFEAT — ${world.winnerName} WINS"
+            matchOverTitle.text = if (world.winnerName == world.player.name) "VICTORY — OUTPOST SECURED" else "DEFEAT — ${world.winnerName} WINS"
             matchOverStats.text = ranked.joinToString("\n") { s ->
-                String.format("%-8s  K:%-2d  D:%-2d", s.name, s.kills, s.deaths)
+                String.format("%-10s  K:%-2d  D:%-2d", s.name, s.kills, s.deaths)
             }
         }
         animateVisibility(matchOverOverlay, over)
@@ -352,6 +514,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        lanMenuOpen = false
+        lan.stop()
         sound.release()
     }
 }

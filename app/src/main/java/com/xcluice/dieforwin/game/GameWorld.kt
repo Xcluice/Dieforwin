@@ -3,6 +3,8 @@ package com.xcluice.dieforwin.game
 import com.xcluice.dieforwin.engine.MathUtil
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
+import com.xcluice.dieforwin.net.RemoteSoldierSnapshot
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.*
 import kotlin.random.Random
 
@@ -18,8 +20,9 @@ enum class MatchPhase {
 
 data class SoldierEntity(
     val id: Int,
-    val name: String,
+    var name: String,
     val isPlayer: Boolean,
+    val isRemoteHuman: Boolean = false,
     val tintR: Float, val tintG: Float, val tintB: Float,
     val pos: Vec3 = Vec3(),
     val vel: Vec3 = Vec3(),
@@ -113,17 +116,23 @@ class InputState {
 
 class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     val input = InputState()
-    val soldiers = mutableListOf<SoldierEntity>()
-    val tracers = mutableListOf<BulletTracer>()
-    val grenades = mutableListOf<LiveGrenade>()
-    val explosions = mutableListOf<ExplosionFx>()
-    val killFeed = mutableListOf<KillFeedEntry>()
+    val soldiers = CopyOnWriteArrayList<SoldierEntity>()
+    val tracers = CopyOnWriteArrayList<BulletTracer>()
+    val grenades = CopyOnWriteArrayList<LiveGrenade>()
+    val explosions = CopyOnWriteArrayList<ExplosionFx>()
+    val killFeed = CopyOnWriteArrayList<KillFeedEntry>()
 
     @Volatile var phase: MatchPhase = MatchPhase.MENU
     @Volatile var difficulty: Difficulty = Difficulty.VETERAN
     @Volatile var killTarget: Int = 15
     @Volatile var matchTimeRemaining: Float = 180f
     @Volatile var winnerName: String = ""
+    @Volatile var isLanClientMode: Boolean = false
+    @Volatile var lanBannerText: String = ""
+
+    @Volatile private var netFireFlag = false
+    @Volatile private var netMeleeFlag = false
+    @Volatile private var netGrenadeFlag = false
 
     val camPos = Vec3(0f, 12f, 24f)
     val camLookAt = Vec3(0f, 2f, 0f)
@@ -139,12 +148,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     val player: SoldierEntity get() = soldiers[0]
 
     init {
-        initEntities()
+        setupRoster("YOU", 5)
     }
 
-    private fun initEntities() {
+    private fun setupRoster(playerName: String, botCount: Int) {
         soldiers.clear()
-        soldiers.add(SoldierEntity(0, "YOU", true, 0.86f, 0.89f, 0.92f))
+        soldiers.add(SoldierEntity(0, playerName, true, false, 0.86f, 0.89f, 0.92f))
         val botSpecs = listOf(
             Triple("GHOST", 0.56f, 0.62f to 0.54f),
             Triple("VIPER", 0.68f, 0.56f to 0.46f),
@@ -152,12 +161,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             Triple("KILO", 0.64f, 0.62f to 0.50f),
             Triple("NOMAD", 0.58f, 0.50f to 0.50f)
         )
-        botSpecs.forEachIndexed { idx, spec ->
+        for (idx in 0 until botCount.coerceIn(0, botSpecs.size)) {
+            val spec = botSpecs[idx]
             soldiers.add(
                 SoldierEntity(
                     id = idx + 1,
                     name = spec.first,
                     isPlayer = false,
+                    isRemoteHuman = false,
                     tintR = spec.second,
                     tintG = spec.third.first,
                     tintB = spec.third.second
@@ -168,10 +179,163 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     fun startNewMatch(diff: Difficulty, targetKills: Int) {
+        isLanClientMode = false
+        lanBannerText = ""
         difficulty = diff
         killTarget = targetKills
-        resetMatchState()
+        setupRoster("YOU", 5)
         phase = MatchPhase.PLAYING
+    }
+
+    fun startLanHostMatch(hostName: String, botCount: Int, diff: Difficulty, targetKills: Int) {
+        isLanClientMode = false
+        difficulty = diff
+        killTarget = targetKills
+        setupRoster(hostName, botCount)
+        phase = MatchPhase.PLAYING
+    }
+
+    fun startLanClientMatch(playerName: String) {
+        isLanClientMode = true
+        setupRoster(playerName, 0)
+        phase = MatchPhase.PLAYING
+    }
+
+    fun addRemotePlayer(remoteId: Int, name: String) {
+        if (soldiers.any { it.id == remoteId }) return
+        val s = SoldierEntity(
+            id = remoteId,
+            name = name,
+            isPlayer = false,
+            isRemoteHuman = true,
+            tintR = 0.85f,
+            tintG = 0.62f,
+            tintB = 0.42f
+        )
+        respawnSoldier(s)
+        soldiers.add(s)
+        killFeed.add(0, KillFeedEntry("$name JOINED OUTPOST", 4.0f, true))
+    }
+
+    fun removeRemotePlayer(remoteId: Int) {
+        val target = soldiers.firstOrNull { it.id == remoteId } ?: return
+        soldiers.remove(target)
+        killFeed.add(0, KillFeedEntry("${target.name} LEFT", 3.5f, false))
+    }
+
+    fun applyRemoteClientState(
+        remoteId: Int,
+        x: Float, y: Float, z: Float,
+        yaw: Float, pitch: Float,
+        crouching: Boolean, aiming: Boolean,
+        weaponId: Int,
+        firing: Boolean, melee: Boolean, grenade: Boolean
+    ) {
+        val s = soldiers.firstOrNull { it.id == remoteId } ?: return
+        if (!s.alive) return
+        val dx = x - s.pos.x
+        val dz = z - s.pos.z
+        if (dx * dx + dz * dz > 0.002f) {
+            s.walkCycle += sqrt(dx * dx + dz * dz) * 1.4f
+        }
+        s.pos.set(x.coerceIn(-29.5f, 29.5f), y.coerceIn(-3f, 10f), z.coerceIn(-29.5f, 29.5f))
+        s.yaw = yaw
+        s.pitch = pitch
+        s.crouching = crouching
+        s.aiming = aiming
+        val desiredType = WeaponType.values().firstOrNull { it.id == weaponId } ?: WeaponType.RIFLE
+        if (s.activeWeapon.type != desiredType) {
+            s.slots[s.activeSlot] = WeaponSlot(desiredType)
+        }
+        if (firing) tryFireWeapon(s)
+        if (melee) performMelee(s)
+        if (grenade) throwGrenade(s)
+    }
+
+    fun consumeNetFireFlag(): Boolean {
+        val v = netFireFlag; netFireFlag = false; return v
+    }
+
+    fun consumeNetMeleeFlag(): Boolean {
+        val v = netMeleeFlag; netMeleeFlag = false; return v
+    }
+
+    fun consumeNetGrenadeFlag(): Boolean {
+        val v = netGrenadeFlag; netGrenadeFlag = false; return v
+    }
+
+    fun snapshotSoldiers(): List<SoldierEntity> = ArrayList(soldiers)
+    fun snapshotKillFeed(): List<KillFeedEntry> = ArrayList(killFeed)
+
+    fun applyHostSnapshot(
+        localId: Int,
+        timeRem: Float,
+        phaseOrd: Int,
+        winner: String,
+        remoteStates: List<RemoteSoldierSnapshot>,
+        feedTexts: List<String>
+    ) {
+        matchTimeRemaining = timeRem
+        winnerName = winner
+        if (phaseOrd == MatchPhase.MATCH_OVER.ordinal) {
+            phase = MatchPhase.MATCH_OVER
+        }
+
+        val activeIds = HashSet<Int>()
+        for (rs in remoteStates) {
+            if (rs.id == localId) {
+                val p = player
+                val wasAlive = p.alive
+                if (rs.hp < p.hp) damageVignette = min(1f, damageVignette + 0.45f)
+                p.hp = rs.hp
+                p.alive = rs.alive
+                p.kills = rs.kills
+                p.deaths = rs.deaths
+                p.hitFlash = rs.hitFlash
+                if (!wasAlive && rs.alive) {
+                    p.pos.set(rs.pos)
+                    p.vel.set(0f, 0f, 0f)
+                }
+                continue
+            }
+            activeIds.add(rs.id)
+            var entity = soldiers.firstOrNull { !it.isPlayer && it.id == rs.id }
+            if (entity == null) {
+                entity = SoldierEntity(
+                    id = rs.id,
+                    name = rs.name,
+                    isPlayer = false,
+                    isRemoteHuman = true,
+                    tintR = 0.78f,
+                    tintG = 0.62f,
+                    tintB = 0.46f
+                )
+                soldiers.add(entity)
+            }
+            entity.name = rs.name
+            entity.pos.x = MathUtil.lerp(entity.pos.x, rs.pos.x, 0.55f)
+            entity.pos.y = MathUtil.lerp(entity.pos.y, rs.pos.y, 0.55f)
+            entity.pos.z = MathUtil.lerp(entity.pos.z, rs.pos.z, 0.55f)
+            entity.yaw = rs.yaw
+            entity.pitch = rs.pitch
+            entity.hp = rs.hp
+            entity.alive = rs.alive
+            entity.crouching = rs.crouching
+            entity.kills = rs.kills
+            entity.deaths = rs.deaths
+            entity.hitFlash = rs.hitFlash
+            entity.muzzleFlash = rs.muzzleFlash
+            val wt = WeaponType.values().firstOrNull { it.id == rs.weaponId } ?: WeaponType.RIFLE
+            if (entity.activeWeapon.type != wt) {
+                entity.slots[entity.activeSlot] = WeaponSlot(wt)
+            }
+        }
+        soldiers.removeIf { !it.isPlayer && !activeIds.contains(it.id) }
+
+        killFeed.clear()
+        for (txt in feedTexts) {
+            killFeed.add(KillFeedEntry(txt, 4.0f, txt.contains(player.name)))
+        }
     }
 
     private fun resetMatchState() {
@@ -216,7 +380,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.timeSinceDamaged = 10f
         s.grenades = 3
         s.activeSlot = 0
-        s.slots[0] = WeaponSlot(if (s.isPlayer) WeaponType.RIFLE else listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)])
+        s.slots[0] = WeaponSlot(
+            if (s.isPlayer || s.isRemoteHuman) WeaponType.RIFLE
+            else listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)]
+        )
         s.slots[1] = WeaponSlot(WeaponType.PISTOL)
         s.yaw = atan2(-sp.x, -sp.z)
         s.pitch = 0f
@@ -235,10 +402,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         if (phase != MatchPhase.PLAYING) return
 
-        matchTimeRemaining = max(0f, matchTimeRemaining - dt)
-        if (matchTimeRemaining <= 0f) {
-            finishMatch()
-            return
+        if (!isLanClientMode) {
+            matchTimeRemaining = max(0f, matchTimeRemaining - dt)
+            if (matchTimeRemaining <= 0f) {
+                finishMatch()
+                return
+            }
         }
 
         hitMarkerTimer = max(0f, hitMarkerTimer - dt)
@@ -250,15 +419,29 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
 
         updatePlayer(dt)
-        for (i in 1 until soldiers.size) {
-            updateBot(soldiers[i], dt)
+
+        if (!isLanClientMode) {
+            for (i in 1 until soldiers.size) {
+                val s = soldiers[i]
+                if (s.isRemoteHuman) {
+                    if (!s.alive) {
+                        s.respawnTimer -= dt
+                        if (s.respawnTimer <= 0f) respawnSoldier(s)
+                    } else {
+                        stepSoldierTimersOnly(s, dt)
+                    }
+                } else {
+                    updateBot(s, dt)
+                }
+            }
+            updateGrenades(dt)
         }
 
-        updateGrenades(dt)
-
-        tracers.removeAll { it.life -= dt; it.life <= 0f }
-        explosions.removeAll { it.life -= dt; it.life <= 0f }
-        killFeed.removeAll { it.timer -= dt; it.timer <= 0f }
+        tracers.removeIf { it.life -= dt; it.life <= 0f }
+        explosions.removeIf { it.life -= dt; it.life <= 0f }
+        if (!isLanClientMode) {
+            killFeed.removeIf { it.timer -= dt; it.timer <= 0f }
+        }
 
         updateCamera(dt)
     }
@@ -266,8 +449,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private fun updatePlayer(dt: Float) {
         val p = player
         if (!p.alive) {
-            p.respawnTimer -= dt
-            if (p.respawnTimer <= 0f) respawnSoldier(p)
+            if (!isLanClientMode) {
+                p.respawnTimer -= dt
+                if (p.respawnTimer <= 0f) respawnSoldier(p)
+            }
             return
         }
 
@@ -315,18 +500,52 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
         if (input.grenadeRequested) {
             input.grenadeRequested = false
-            throwGrenade(p)
+            if (isLanClientMode) {
+                if (p.grenades > 0) {
+                    p.grenades--
+                    netGrenadeFlag = true
+                    sound.playMelee()
+                }
+            } else {
+                throwGrenade(p)
+            }
         }
 
         if (input.meleeRequested) {
             input.meleeRequested = false
-            performMelee(p)
+            if (isLanClientMode) {
+                if (p.meleeCooldown <= 0f) {
+                    p.meleeCooldown = 0.65f
+                    p.meleeAnim = 1.0f
+                    netMeleeFlag = true
+                    sound.playMelee()
+                }
+            } else {
+                performMelee(p)
+            }
         }
 
         stepSoldierPhysicsAndTimers(p, dt)
 
         if (input.firing) {
-            tryFireWeapon(p)
+            if (isLanClientMode) {
+                if (p.fireCooldown <= 0f && p.reloadTimer <= 0f && p.activeWeapon.ammoInMag > 0) {
+                    val w = p.activeWeapon.type
+                    p.activeWeapon.ammoInMag--
+                    p.fireCooldown = w.fireInterval
+                    p.muzzleFlash = 1.0f
+                    netFireFlag = true
+                    pRecoil(p, w.recoilPitch)
+                    sound.playWeaponShot(w.id)
+                    val eye = Vec3(p.pos.x, p.pos.y + p.eyeHeight, p.pos.z)
+                    val dir = MathUtil.forwardFromYawPitch(p.yaw, p.pitch)
+                    val dist = map.raycast(eye, dir, w.range)
+                    tracers.add(BulletTracer(eye + dir * 0.6f, eye + dir * dist, 0.08f, 0.08f, true))
+                    if (p.activeWeapon.ammoInMag <= 0) startReload(p)
+                }
+            } else {
+                tryFireWeapon(p)
+            }
         }
     }
 
@@ -416,6 +635,18 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         stepSoldierPhysicsAndTimers(b, dt)
     }
 
+    private fun stepSoldierTimersOnly(s: SoldierEntity, dt: Float) {
+        s.fireCooldown = max(0f, s.fireCooldown - dt)
+        s.meleeCooldown = max(0f, s.meleeCooldown - dt)
+        s.meleeAnim = max(0f, s.meleeAnim - dt * 4.5f)
+        s.hitFlash = max(0f, s.hitFlash - dt * 5.0f)
+        s.muzzleFlash = max(0f, s.muzzleFlash - dt * 14.0f)
+        s.timeSinceDamaged += dt
+        if (s.timeSinceDamaged > 4.0f && s.hp < s.maxHp) {
+            s.hp = min(s.maxHp, s.hp + 12f * dt)
+        }
+    }
+
     private fun stepSoldierPhysicsAndTimers(s: SoldierEntity, dt: Float) {
         s.vel.y -= 20.5f * dt
         s.onGround = map.moveAndCollide(s.pos, s.vel, 0.42f, s.hitboxHeight, dt)
@@ -425,16 +656,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             s.walkCycle += dt * horizSpeed * 1.45f
         }
 
-        s.fireCooldown = max(0f, s.fireCooldown - dt)
-        s.meleeCooldown = max(0f, s.meleeCooldown - dt)
-        s.meleeAnim = max(0f, s.meleeAnim - dt * 4.5f)
-        s.hitFlash = max(0f, s.hitFlash - dt * 5.0f)
-        s.muzzleFlash = max(0f, s.muzzleFlash - dt * 14.0f)
-        s.timeSinceDamaged += dt
-
-        if (s.timeSinceDamaged > 4.0f && s.hp < s.maxHp) {
-            s.hp = min(s.maxHp, s.hp + 12f * dt)
-        }
+        stepSoldierTimersOnly(s, dt)
 
         if (s.reloadTimer > 0f) {
             s.reloadTimer -= dt
@@ -455,7 +677,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             if (dx * dx + dy * dy + dz * dz < 2.2f) {
                 if (pk.weaponType == null) {
                     if (s.hp < s.maxHp || s.grenades < 3 || s.activeWeapon.ammoReserve < s.activeWeapon.type.reserveMax) {
-                        s.hp = min(s.maxHp, s.hp + 55f)
+                        if (!isLanClientMode) s.hp = min(s.maxHp, s.hp + 55f)
                         s.grenades = min(3, s.grenades + 1)
                         s.activeWeapon.ammoReserve = s.activeWeapon.type.reserveMax
                         pk.cooldown = 14f
@@ -594,9 +816,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     private fun updateGrenades(dt: Float) {
-        val iter = grenades.iterator()
-        while (iter.hasNext()) {
-            val g = iter.next()
+        val toDetonate = mutableListOf<LiveGrenade>()
+        for (g in grenades) {
             g.fuse -= dt
             g.vel.y -= 18.5f * dt
             val prevY = g.pos.y
@@ -606,10 +827,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 g.vel.z *= 0.80f
                 if (abs(prevY - g.pos.y) > 0.02f) g.vel.y = 2.4f
             }
-            if (g.fuse <= 0f) {
-                detonateGrenade(g)
-                iter.remove()
-            }
+            if (g.fuse <= 0f) toDetonate.add(g)
+        }
+        for (g in toDetonate) {
+            detonateGrenade(g)
+            grenades.remove(g)
         }
     }
 
@@ -658,7 +880,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             }
             val msg = "${attacker.name} [$via] ${victim.name}"
             killFeed.add(0, KillFeedEntry(msg, 4.5f, attacker.isPlayer || victim.isPlayer))
-            if (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
+            while (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
 
             if (attacker.kills >= killTarget) {
                 finishMatch()
@@ -672,7 +894,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun finishMatch() {
         val leader = soldiers.maxByOrNull { it.kills }
-        winnerName = leader?.name ?: "YOU"
+        winnerName = leader?.name ?: player.name
         phase = MatchPhase.MATCH_OVER
     }
 

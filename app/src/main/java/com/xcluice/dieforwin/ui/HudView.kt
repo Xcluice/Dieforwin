@@ -239,7 +239,8 @@ class HudView(
             canvas.drawText("ELIMINATED", w * 0.5f, h * 0.49f, textPaint)
             textPaint.textSize = 13f * dp
             textPaint.color = accentAmber
-            canvas.drawText("RESPAWNING IN ${String.format("%.1f", p.respawnTimer)}s", w * 0.5f, h * 0.54f, textPaint)
+            val sub = if (world.isLanClientMode) "WAITING FOR RESPAWN..." else "RESPAWNING IN ${String.format("%.1f", p.respawnTimer)}s"
+            canvas.drawText(sub, w * 0.5f, h * 0.54f, textPaint)
         }
     }
 
@@ -315,7 +316,7 @@ class HudView(
             val bx = cx + b.pos.x * scale
             val by = cy + b.pos.z * scale
             fillPaint.color = accentAmber
-            c.drawCircle(bx, by, 2.8f * dp, fillPaint)
+            c.drawCircle(bx, by, if (b.isRemoteHuman) 3.4f * dp else 2.6f * dp, fillPaint)
         }
 
         val p = world.player
@@ -329,7 +330,7 @@ class HudView(
     }
 
     private fun drawTopBar(c: Canvas, w: Float) {
-        val barW = 220f * dp
+        val barW = 232f * dp
         val barH = 34f * dp
         val left = (w - barW) * 0.5f
         val top = 12f * dp
@@ -351,6 +352,14 @@ class HudView(
         textPaint.textAlign = Paint.Align.RIGHT
         textPaint.color = offWhite
         c.drawText("OUTPOST  $timeStr", left + barW - 12f * dp, top + 22f * dp, textPaint)
+
+        val banner = world.lanBannerText
+        if (banner.isNotEmpty()) {
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 10f * dp
+            textPaint.color = mutedSlate
+            c.drawText(banner, w * 0.5f, top + barH + 14f * dp, textPaint)
+        }
     }
 
     private fun drawKillFeed(c: Canvas, right: Float, top: Float) {

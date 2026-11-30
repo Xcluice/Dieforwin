@@ -45,9 +45,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Dieforwin v1.0.1 — Launch Crash Fix
+          tag_name: v1.1.0
+          name: Dieforwin v1.1.0 — Local Wi-Fi / LAN Multiplayer
           body: |
-            - Fixed instant launch crash caused by Android AAPT2 stripping .gz extensions from bundled 3D .dfm model assets
-            - Direct raw .dfm binary mesh loading for faster startup on Android 8.0+
+            - Local Wi-Fi & Hotspot LAN Multiplayer (Host or Join Outpost 3D with automatic room discovery + direct IP join)
+            - Optional LAN bot fill (0, 2, or 4 bots) and custom callsign for pure 1v1 duels or squad skirmishes
+            - Thread-safe 30 Hz UDP sync for player movement, aim, weapons, kills, respawns, and kill feed
+            - Upgraded HUD showing LAN Host IP / connection status and distinct human player radar blips
           files: Dieforwin-release.apk

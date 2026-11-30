@@ -33,7 +33,7 @@ jobs:
         run: |
           if ! gradle assembleRelease --no-daemon > /tmp/gradle.log 2>&1; then
             cat /tmp/gradle.log
-            grep -E "e:|FAILURE:|What went wrong:|> " /tmp/gradle.log | tail -n 20 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -v "^> Task" /tmp/gradle.log | grep -E "e: |error:|Exception|FAILURE|What went wrong|^> " | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           fi
 

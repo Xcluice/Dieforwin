@@ -5,6 +5,7 @@ import sys
 import urllib.request
 import numpy as np
 import trimesh
+from PIL import Image
 
 UA = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
 
@@ -103,7 +104,16 @@ def save_dfm_gz(out_path, V, N, C, I):
         f.write(interleaved.tobytes())
         f.write(I.astype("<u4" if use_u32 else "<u2").tobytes())
 
+def repair_hdpi_round_icon():
+    src = "app/src/main/res/mipmap-xhdpi/ic_launcher_round.png"
+    dst = "app/src/main/res/mipmap-hdpi/ic_launcher_round.png"
+    if os.path.exists(src):
+        im = Image.open(src).convert("RGBA").resize((72, 72), Image.Resampling.LANCZOS)
+        im.save(dst, optimize=True)
+        print("Repaired mipmap-hdpi/ic_launcher_round.png (72x72)")
+
 def main():
+    repair_hdpi_round_icon()
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "app/src/main/assets/models"
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs("/tmp/dfw_raw", exist_ok=True)

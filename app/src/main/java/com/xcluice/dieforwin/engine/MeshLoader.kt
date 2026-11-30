@@ -1,0 +1,250 @@
+package com.xcluice.dieforwin.engine
+
+import android.content.Context
+import android.opengl.GLES30
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.GZIPInputStream
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class GpuMesh(
+    val vao: Int,
+    val vbo: Int,
+    val ibo: Int,
+    val indexCount: Int,
+    val indexType: Int
+) {
+    fun draw() {
+        GLES30.glBindVertexArray(vao)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, indexType, 0)
+        GLES30.glBindVertexArray(0)
+    }
+
+    fun release() {
+        GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        GLES30.glDeleteBuffers(2, intArrayOf(vbo, ibo), 0)
+    }
+}
+
+object MeshLoader {
+    fun loadDfmGz(context: Context, assetPath: String): GpuMesh {
+        val rawBytes = context.assets.open(assetPath).use { input ->
+            GZIPInputStream(input).use { gz ->
+                val bos = ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                var n = gz.read(buf)
+                while (n > 0) {
+                    bos.write(buf, 0, n)
+                    n = gz.read(buf)
+                }
+                bos.toByteArray()
+            }
+        }
+        val bb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val m0 = bb.get().toInt().toChar()
+        val m1 = bb.get().toInt().toChar()
+        val m2 = bb.get().toInt().toChar()
+        val m3 = bb.get().toInt().toChar()
+        require("$m0$m1$m2$m3" == "DFM1") { "Invalid DFM header in $assetPath" }
+
+        val vCount = bb.int
+        val iCount = bb.int
+        val flags = bb.int
+        val useU32 = (flags and 1) != 0
+
+        val vBytes = vCount * 9 * 4
+        val vBuf = ByteBuffer.allocateDirect(vBytes).order(ByteOrder.nativeOrder())
+        vBuf.put(rawBytes, 16, vBytes)
+        vBuf.position(0)
+
+        val iBytes = iCount * (if (useU32) 4 else 2)
+        val iBuf = ByteBuffer.allocateDirect(iBytes).order(ByteOrder.nativeOrder())
+        iBuf.put(rawBytes, 16 + vBytes, iBytes)
+        iBuf.position(0)
+
+        return upload(vBuf, iBuf, iCount, if (useU32) GLES30.GL_UNSIGNED_INT else GLES30.GL_UNSIGNED_SHORT)
+    }
+
+    fun upload(vBuf: ByteBuffer, iBuf: ByteBuffer, indexCount: Int, indexType: Int): GpuMesh {
+        val vaos = IntArray(1)
+        val bufs = IntArray(2)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        GLES30.glGenBuffers(2, bufs, 0)
+
+        val vao = vaos[0]
+        val vbo = bufs[0]
+        val ibo = bufs[1]
+
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vBuf.capacity(), vBuf, GLES30.GL_STATIC_DRAW)
+
+        val stride = 9 * 4
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 6 * 4)
+
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, iBuf.capacity(), iBuf, GLES30.GL_STATIC_DRAW)
+        GLES30.glBindVertexArray(0)
+
+        return GpuMesh(vao, vbo, ibo, indexCount, indexType)
+    }
+
+    fun buildUnitSphere(stacks: Int = 8, slices: Int = 12): GpuMesh {
+        val b = StaticBatchBuilder()
+        val pi = Math.PI.toFloat()
+        for (i in 0 until stacks) {
+            val phi1 = pi * i / stacks - pi * 0.5f
+            val phi2 = pi * (i + 1) / stacks - pi * 0.5f
+            for (j in 0 until slices) {
+                val th1 = 2f * pi * j / slices
+                val th2 = 2f * pi * (j + 1) / slices
+                val p00 = Vec3(cos(phi1) * cos(th1), sin(phi1), cos(phi1) * sin(th1))
+                val p10 = Vec3(cos(phi2) * cos(th1), sin(phi2), cos(phi2) * sin(th1))
+                val p11 = Vec3(cos(phi2) * cos(th2), sin(phi2), cos(phi2) * sin(th2))
+                val p01 = Vec3(cos(phi1) * cos(th2), sin(phi1), cos(phi1) * sin(th2))
+                b.addQuad(p00, p10, p11, p01, 1f, 1f, 1f)
+            }
+        }
+        return b.build()
+    }
+
+    fun buildUnitCube(): GpuMesh {
+        val b = StaticBatchBuilder()
+        b.addBox(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 1f, 1f, 1f)
+        return b.build()
+    }
+}
+
+class StaticBatchBuilder {
+    private val verts = FloatArray(16384 * 9)
+    private var vFloatCount = 0
+    private var vertCount = 0
+    private var vCap = verts.size
+    private var vData = verts
+
+    private var iData = IntArray(32768)
+    private var iCount = 0
+
+    private fun ensureVerts(extraVerts: Int) {
+        val needed = vFloatCount + extraVerts * 9
+        if (needed > vCap) {
+            while (vCap < needed) vCap *= 2
+            vData = vData.copyOf(vCap)
+        }
+    }
+
+    private fun ensureIndices(extra: Int) {
+        val needed = iCount + extra
+        if (needed > iData.size) {
+            var nc = iData.size
+            while (nc < needed) nc *= 2
+            iData = iData.copyOf(nc)
+        }
+    }
+
+    private fun pushVert(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, r: Float, g: Float, b: Float): Int {
+        ensureVerts(1)
+        val idx = vertCount++
+        vData[vFloatCount++] = x
+        vData[vFloatCount++] = y
+        vData[vFloatCount++] = z
+        vData[vFloatCount++] = nx
+        vData[vFloatCount++] = ny
+        vData[vFloatCount++] = nz
+        vData[vFloatCount++] = r
+        vData[vFloatCount++] = g
+        vData[vFloatCount++] = b
+        return idx
+    }
+
+    fun addQuad(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, r: Float, g: Float, b: Float) {
+        val ux = p1.x - p0.x; val uy = p1.y - p0.y; val uz = p1.z - p0.z
+        val vx = p3.x - p0.x; val vy = p3.y - p0.y; val vz = p3.z - p0.z
+        var nx = uy * vz - uz * vy
+        var ny = uz * vx - ux * vz
+        var nz = ux * vy - uy * vx
+        val len = sqrt(nx * nx + ny * ny + nz * nz)
+        if (len > 1e-6f) { nx /= len; ny /= len; nz /= len } else { nx = 0f; ny = 1f; nz = 0f }
+
+        val i0 = pushVert(p0.x, p0.y, p0.z, nx, ny, nz, r, g, b)
+        val i1 = pushVert(p1.x, p1.y, p1.z, nx, ny, nz, r, g, b)
+        val i2 = pushVert(p2.x, p2.y, p2.z, nx, ny, nz, r, g, b)
+        val i3 = pushVert(p3.x, p3.y, p3.z, nx, ny, nz, r, g, b)
+
+        ensureIndices(6)
+        iData[iCount++] = i0; iData[iCount++] = i1; iData[iCount++] = i2
+        iData[iCount++] = i0; iData[iCount++] = i2; iData[iCount++] = i3
+    }
+
+    fun addBox(
+        minX: Float, minY: Float, minZ: Float,
+        maxX: Float, maxY: Float, maxZ: Float,
+        r: Float, g: Float, b: Float,
+        topTint: Float = 1.08f,
+        sideTint: Float = 0.92f
+    ) {
+        val tr = (r * topTint).coerceAtMost(1f)
+        val tg = (g * topTint).coerceAtMost(1f)
+        val tb = (b * topTint).coerceAtMost(1f)
+        val sr = r * sideTint
+        val sg = g * sideTint
+        val sb = b * sideTint
+
+        addQuad(Vec3(minX, maxY, maxZ), Vec3(maxX, maxY, maxZ), Vec3(maxX, maxY, minZ), Vec3(minX, maxY, minZ), tr, tg, tb)
+        addQuad(Vec3(minX, minY, minZ), Vec3(maxX, minY, minZ), Vec3(maxX, minY, maxZ), Vec3(minX, minY, maxZ), r * 0.65f, g * 0.65f, b * 0.65f)
+        addQuad(Vec3(minX, minY, maxZ), Vec3(maxX, minY, maxZ), Vec3(maxX, maxY, maxZ), Vec3(minX, maxY, maxZ), sr, sg, sb)
+        addQuad(Vec3(maxX, minY, minZ), Vec3(minX, minY, minZ), Vec3(minX, maxY, minZ), Vec3(maxX, maxY, minZ), sr * 0.92f, sg * 0.92f, sb * 0.92f)
+        addQuad(Vec3(maxX, minY, maxZ), Vec3(maxX, minY, minZ), Vec3(maxX, maxY, minZ), Vec3(maxX, maxY, maxZ), sr * 0.96f, sg * 0.96f, sb * 0.96f)
+        addQuad(Vec3(minX, minY, minZ), Vec3(minX, minY, maxZ), Vec3(minX, maxY, maxZ), Vec3(minX, maxY, minZ), sr * 0.88f, sg * 0.88f, sb * 0.88f)
+    }
+
+    fun addRamp(ramp: Ramp, baseY: Float, r: Float, g: Float, b: Float) {
+        if (ramp.axis == 0) {
+            val p0 = Vec3(ramp.minX, ramp.yStart, ramp.maxZ)
+            val p1 = Vec3(ramp.maxX, ramp.yEnd, ramp.maxZ)
+            val p2 = Vec3(ramp.maxX, ramp.yEnd, ramp.minZ)
+            val p3 = Vec3(ramp.minX, ramp.yStart, ramp.minZ)
+            addQuad(p0, p1, p2, p3, (r * 1.06f).coerceAtMost(1f), (g * 1.06f).coerceAtMost(1f), (b * 1.06f).coerceAtMost(1f))
+            addQuad(Vec3(ramp.minX, baseY, ramp.maxZ), Vec3(ramp.maxX, baseY, ramp.maxZ), p1, p0, r * 0.82f, g * 0.82f, b * 0.82f)
+            addQuad(Vec3(ramp.maxX, baseY, ramp.minZ), Vec3(ramp.minX, baseY, ramp.minZ), p3, p2, r * 0.82f, g * 0.82f, b * 0.82f)
+            if (ramp.yEnd > ramp.yStart) {
+                addQuad(Vec3(ramp.maxX, baseY, ramp.maxZ), Vec3(ramp.maxX, baseY, ramp.minZ), p2, p1, r * 0.78f, g * 0.78f, b * 0.78f)
+            } else {
+                addQuad(Vec3(ramp.minX, baseY, ramp.minZ), Vec3(ramp.minX, baseY, ramp.maxZ), p0, p3, r * 0.78f, g * 0.78f, b * 0.78f)
+            }
+        } else {
+            val p0 = Vec3(ramp.minX, ramp.yStart, ramp.minZ)
+            val p1 = Vec3(ramp.minX, ramp.yEnd, ramp.maxZ)
+            val p2 = Vec3(ramp.maxX, ramp.yEnd, ramp.maxZ)
+            val p3 = Vec3(ramp.maxX, ramp.yStart, ramp.minZ)
+            addQuad(p0, p1, p2, p3, (r * 1.06f).coerceAtMost(1f), (g * 1.06f).coerceAtMost(1f), (b * 1.06f).coerceAtMost(1f))
+            addQuad(Vec3(ramp.minX, baseY, ramp.minZ), Vec3(ramp.minX, baseY, ramp.maxZ), p1, p0, r * 0.82f, g * 0.82f, b * 0.82f)
+            addQuad(Vec3(ramp.maxX, baseY, ramp.maxZ), Vec3(ramp.maxX, baseY, ramp.minZ), p3, p2, r * 0.82f, g * 0.82f, b * 0.82f)
+            if (ramp.yEnd > ramp.yStart) {
+                addQuad(Vec3(ramp.minX, baseY, ramp.maxZ), Vec3(ramp.maxX, baseY, ramp.maxZ), p2, p1, r * 0.78f, g * 0.78f, b * 0.78f)
+            } else {
+                addQuad(Vec3(ramp.maxX, baseY, ramp.minZ), Vec3(ramp.minX, baseY, ramp.minZ), p0, p3, r * 0.78f, g * 0.78f, b * 0.78f)
+            }
+        }
+    }
+
+    fun build(): GpuMesh {
+        val vBuf = ByteBuffer.allocateDirect(vFloatCount * 4).order(ByteOrder.nativeOrder())
+        vBuf.asFloatBuffer().put(vData, 0, vFloatCount)
+        vBuf.position(0)
+
+        val iBuf = ByteBuffer.allocateDirect(iCount * 4).order(ByteOrder.nativeOrder())
+        iBuf.asIntBuffer().put(iData, 0, iCount)
+        iBuf.position(0)
+
+        return MeshLoader.upload(vBuf, iBuf, iCount, GLES30.GL_UNSIGNED_INT)
+    }
+}

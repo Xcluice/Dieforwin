@@ -5,7 +5,6 @@ import android.opengl.GLES30
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.zip.GZIPInputStream
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -30,18 +29,16 @@ class GpuMesh(
 }
 
 object MeshLoader {
-    fun loadDfmGz(context: Context, assetPath: String): GpuMesh {
+    fun loadDfm(context: Context, assetPath: String): GpuMesh {
         val rawBytes = context.assets.open(assetPath).use { input ->
-            GZIPInputStream(input).use { gz ->
-                val bos = ByteArrayOutputStream()
-                val buf = ByteArray(16384)
-                var n = gz.read(buf)
-                while (n > 0) {
-                    bos.write(buf, 0, n)
-                    n = gz.read(buf)
-                }
-                bos.toByteArray()
+            val bos = ByteArrayOutputStream()
+            val buf = ByteArray(16384)
+            var n = input.read(buf)
+            while (n > 0) {
+                bos.write(buf, 0, n)
+                n = input.read(buf)
             }
+            bos.toByteArray()
         }
         val bb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
         val m0 = bb.get().toInt().toChar()

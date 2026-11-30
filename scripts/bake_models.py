@@ -1,4 +1,3 @@
-import gzip
 import os
 import struct
 import sys
@@ -10,13 +9,13 @@ from PIL import Image
 UA = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
 
 REMOTE_MODELS = [
-    ("https://cdn.3dassets.dev/assets/36367/v1/model.glb", "soldier.dfm.gz", "ground_y", 1.80, (0.34, 0.39, 0.32)),
-    ("https://cdn.3dassets.dev/assets/19437/v1/model.glb", "rifle.dfm.gz", "weapon", 0.92, (0.25, 0.27, 0.29)),
-    ("https://cdn.3dassets.dev/assets/19438/v1/model.glb", "sniper.dfm.gz", "weapon", 1.22, (0.22, 0.24, 0.23)),
-    ("https://cdn.3dassets.dev/assets/27547/v1/model.glb", "shotgun.dfm.gz", "weapon", 0.88, (0.28, 0.25, 0.23)),
-    ("https://polyfork.dev/cdn/pistol-42de05.glb", "pistol.dfm.gz", "weapon", 0.30, (0.26, 0.27, 0.29)),
-    ("https://cdn.3dassets.dev/assets/28239/v1/model.glb", "grenade.dfm.gz", "center", 0.16, (0.30, 0.36, 0.27)),
-    ("https://cdn.3dassets.dev/assets/27446/v1/model.glb", "crate.dfm.gz", "ground_max_xz", 1.35, (0.38, 0.40, 0.30)),
+    ("https://cdn.3dassets.dev/assets/36367/v1/model.glb", "soldier.dfm", "ground_y", 1.80, (0.34, 0.39, 0.32)),
+    ("https://cdn.3dassets.dev/assets/19437/v1/model.glb", "rifle.dfm", "weapon", 0.92, (0.25, 0.27, 0.29)),
+    ("https://cdn.3dassets.dev/assets/19438/v1/model.glb", "sniper.dfm", "weapon", 1.22, (0.22, 0.24, 0.23)),
+    ("https://cdn.3dassets.dev/assets/27547/v1/model.glb", "shotgun.dfm", "weapon", 0.88, (0.28, 0.25, 0.23)),
+    ("https://polyfork.dev/cdn/pistol-42de05.glb", "pistol.dfm", "weapon", 0.30, (0.26, 0.27, 0.29)),
+    ("https://cdn.3dassets.dev/assets/28239/v1/model.glb", "grenade.dfm", "center", 0.16, (0.30, 0.36, 0.27)),
+    ("https://cdn.3dassets.dev/assets/27446/v1/model.glb", "crate.dfm", "ground_max_xz", 1.35, (0.38, 0.40, 0.30)),
 ]
 
 def download(url, dest):
@@ -95,11 +94,11 @@ def normalize_mesh(V, N, mode, target_size):
     N = N / np.where(nlen < 1e-6, 1.0, nlen)
     return V.astype(np.float32), N.astype(np.float32)
 
-def save_dfm_gz(out_path, V, N, C, I):
+def save_dfm(out_path, V, N, C, I):
     vcount, icount = len(V), len(I)
     use_u32 = 1 if vcount > 65535 else 0
     interleaved = np.hstack([V, N, C]).astype("<f4")
-    with gzip.open(out_path, "wb", compresslevel=9) as f:
+    with open(out_path, "wb") as f:
         f.write(struct.pack("<4sIII", b"DFM1", vcount, icount, use_u32))
         f.write(interleaved.tobytes())
         f.write(I.astype("<u4" if use_u32 else "<u2").tobytes())
@@ -122,11 +121,11 @@ def main():
         if os.path.exists(out_p):
             print(f"SKIP {dst_name} (already exists)")
             continue
-        tmp_glb = os.path.join("/tmp/dfw_raw", dst_name.replace(".dfm.gz", ".glb"))
+        tmp_glb = os.path.join("/tmp/dfw_raw", dst_name.replace(".dfm", ".glb"))
         download(url, tmp_glb)
         V, N, C, I = extract_mesh_with_colors(tmp_glb, rgb)
         V, N = normalize_mesh(V, N, mode, size)
-        save_dfm_gz(out_p, V, N, C, I)
+        save_dfm(out_p, V, N, C, I)
         print(f"BAKED {dst_name}: verts={len(V)} tris={len(I)//3} size={os.path.getsize(out_p)/1024:.1f}KB")
 
 if __name__ == "__main__":

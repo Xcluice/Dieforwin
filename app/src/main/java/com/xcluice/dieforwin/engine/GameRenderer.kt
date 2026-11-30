@@ -38,6 +38,7 @@ class GameRenderer(
     private var aspect = 16f / 9f
     private var lastTimeNs = 0L
     private var animTime = 0f
+    private var ready = false
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.56f, 0.62f, 0.68f, 1.0f)
@@ -49,18 +50,19 @@ class GameRenderer(
         fxShader = FxShader()
 
         mapMesh = world.map.buildGpuMesh()
-        soldierMesh = MeshLoader.loadDfmGz(context, "models/soldier.dfm.gz")
-        crateMesh = MeshLoader.loadDfmGz(context, "models/crate.dfm.gz")
-        grenadeMesh = MeshLoader.loadDfmGz(context, "models/grenade.dfm.gz")
+        soldierMesh = MeshLoader.loadDfm(context, "models/soldier.dfm")
+        crateMesh = MeshLoader.loadDfm(context, "models/crate.dfm")
+        grenadeMesh = MeshLoader.loadDfm(context, "models/grenade.dfm")
         weaponMeshes = mapOf(
-            WeaponType.RIFLE to MeshLoader.loadDfmGz(context, "models/rifle.dfm.gz"),
-            WeaponType.SHOTGUN to MeshLoader.loadDfmGz(context, "models/shotgun.dfm.gz"),
-            WeaponType.SNIPER to MeshLoader.loadDfmGz(context, "models/sniper.dfm.gz"),
-            WeaponType.PISTOL to MeshLoader.loadDfmGz(context, "models/pistol.dfm.gz")
+            WeaponType.RIFLE to MeshLoader.loadDfm(context, "models/rifle.dfm"),
+            WeaponType.SHOTGUN to MeshLoader.loadDfm(context, "models/shotgun.dfm"),
+            WeaponType.SNIPER to MeshLoader.loadDfm(context, "models/sniper.dfm"),
+            WeaponType.PISTOL to MeshLoader.loadDfm(context, "models/pistol.dfm")
         )
         sphereMesh = MeshLoader.buildUnitSphere()
         cubeMesh = MeshLoader.buildUnitCube()
         lastTimeNs = System.nanoTime()
+        ready = true
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -69,6 +71,7 @@ class GameRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (!ready) return
         val now = System.nanoTime()
         val dt = ((now - lastTimeNs) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
         lastTimeNs = now

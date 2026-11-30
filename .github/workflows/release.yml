@@ -27,15 +27,10 @@ jobs:
         run: |
           pip3 install --user trimesh numpy pillow
           python3 scripts/bake_models.py app/src/main/assets/models
-          ls -lh app/src/main/assets/models/*.dfm.gz
+          ls -lh app/src/main/assets/models/*.dfm
 
       - name: Build signed release APK
-        run: |
-          if ! gradle assembleRelease --no-daemon > /tmp/gradle.log 2>&1; then
-            cat /tmp/gradle.log
-            grep -v "^> Task" /tmp/gradle.log | grep -E "e: |error:|Exception|FAILURE|What went wrong|^> " | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
-            exit 1
-          fi
+        run: gradle assembleRelease --no-daemon
 
       - name: Copy & inspect APK size
         run: |
@@ -50,12 +45,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Dieforwin v1.0.0 — Outpost 3D
+          tag_name: v1.0.1
+          name: Dieforwin v1.0.1 — Launch Crash Fix
           body: |
-            - Full 3D native Android third-person tactical shooter (Kotlin + OpenGL ES 3.0, Android 8.0+)
-            - Grounded 3D Outpost arena with central 2-story bunker, ramps, underground flank tunnel, sniper watchtower, and supply yard
-            - Real 3D models for soldiers, M4 Battle Rifle, Pump Shotgun, Bolt-Action Sniper (with scope zoom), Tactical Pistol, Frag Grenades, and Military Crates
-            - Offline Bot Deathmatch (Recruit / Veteran / Commando), melee, crouch, jump, health regen, tactical minimap, and procedural SFX
-            - Permanent signing keystore + built-in Force Update screen with What's New notes
+            - Fixed instant launch crash caused by Android AAPT2 stripping .gz extensions from bundled 3D .dfm model assets
+            - Direct raw .dfm binary mesh loading for faster startup on Android 8.0+
           files: Dieforwin-release.apk

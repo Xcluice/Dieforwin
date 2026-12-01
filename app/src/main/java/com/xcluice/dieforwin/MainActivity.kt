@@ -52,18 +52,16 @@ class MainActivity : Activity() {
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
 
-    private lateinit var menuAudioPill: TextView
-    private lateinit var menuViewPill: TextView
-    private lateinit var menuLeftWeaponTitle: TextView
-    private lateinit var menuLeftRulesSub: TextView
-    private lateinit var menuRightArenaBadge: TextView
-    private lateinit var menuRightMapSub: TextView
-    private lateinit var menuRightSkirmishSub: TextView
-    private lateinit var menuBottomArenaTab: TextView
-    private lateinit var menuBottomRulesTab: TextView
-    private lateinit var menuLeftStack: LinearLayout
-    private lateinit var menuRightStack: LinearLayout
-    private lateinit var menuBottomBar: LinearLayout
+    // Dynamic borderless lobby & screen labels
+    private lateinit var menuAudioBtn: TextView
+    private lateinit var menuViewBtn: TextView
+    private lateinit var menuMapValue: TextView
+    private lateinit var menuLoadoutValue: TextView
+    private lateinit var menuRulesValue: TextView
+    private lateinit var menuDeployMeta: TextView
+    private lateinit var menuLeftCol: LinearLayout
+    private lateinit var menuRightCol: LinearLayout
+    private lateinit var menuBottomRow: LinearLayout
 
     private lateinit var pauseTelemetry: TextView
     private lateinit var pauseViewBtn: TextView
@@ -71,7 +69,7 @@ class MainActivity : Activity() {
 
     private lateinit var matchOverBanner: TextView
     private lateinit var matchOverSub: TextView
-    private lateinit var matchOverHeaderBar: View
+    private lateinit var matchOverRule: View
     private lateinit var matchOverTable: LinearLayout
 
     private lateinit var lanRoomsContainer: LinearLayout
@@ -93,25 +91,21 @@ class MainActivity : Activity() {
     private val lanRefreshRunnable = object : Runnable {
         override fun run() {
             if (lanMenuOpen) {
+                refreshDynamicLabels()
                 refreshLanRoomsUi()
                 uiHandler.postDelayed(this, 1000)
             }
         }
     }
 
-    private val colScrim = Color.parseColor("#DC090C11")
-    private val colGlass = Color.parseColor("#990D1118")
-    private val colGlassLight = Color.parseColor("#B8161C26")
-    private val colCard = Color.parseColor("#EA10151D")
-    private val colCardDark = Color.parseColor("#C80A0D12")
-    private val colStroke = Color.parseColor("#55F0F4F8")
+    // Pure borderless AAA typographic palette — zero boxy button fills!
+    private val colFullScrim = Color.parseColor("#E0070A0F")
+    private val colHairline = Color.parseColor("#38FFFFFF")
     private val colText = Color.parseColor("#F5F7FA")
-    private val colMuted = Color.parseColor("#AAB4C2")
-    private val colGoldTop = Color.parseColor("#FFE454")
-    private val colGoldBot = Color.parseColor("#E2A910")
+    private val colMuted = Color.parseColor("#9DA8B8")
     private val colGold = Color.parseColor("#F5C836")
-    private val colCrimson = Color.parseColor("#D9423A")
-    private val colDarkInk = Color.parseColor("#0C0F14")
+    private val colCrimson = Color.parseColor("#E04B42")
+    private val colDarkInk = Color.parseColor("#080B10")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,25 +152,27 @@ class MainActivity : Activity() {
             }
         )
 
-        menuOverlay = buildCodMobileLobby()
-        loadoutOverlay = buildLoadoutOverlay()
-        lanOverlay = buildLanOverlay()
-        pauseOverlay = buildPauseOverlay()
-        matchOverOverlay = buildMatchOverOverlay()
+        menuOverlay = buildBorderlessLobby()
+        loadoutOverlay = buildLoadoutScreen()
+        lanOverlay = buildLanScreen()
+        pauseOverlay = buildPauseScreen()
+        matchOverOverlay = buildMatchOverScreen()
 
         rootLayout.addView(glView, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(hudView, FrameLayout.LayoutParams(-1, -1))
-        camTogglePill = codText("1P FPS", 9.5f, colGold, true).apply {
-            background = codBox(fill = colGlass, stroke = colStroke)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+
+        // Background-free floating 1P/3P camera switch right below circular radar
+        camTogglePill = cleanText("1P FPS", 10.5f, colGold, true).apply {
+            setPadding(dp(4), dp(4), dp(8), dp(4))
             setOnClickListener {
                 renderer.firstPerson = !renderer.firstPerson
                 refreshDynamicLabels()
             }
         }
         rootLayout.addView(camTogglePill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(16); topMargin = dp(110)
+            leftMargin = dp(20); topMargin = dp(104)
         })
+
         rootLayout.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(loadoutOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
@@ -189,53 +185,67 @@ class MainActivity : Activity() {
 
         UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME) { updateInfo ->
             if (updateInfo != null) {
-                runOnUiThread { showForceUpdateOverlay(updateInfo) }
+                runOnUiThread { showForceUpdateScreen(updateInfo) }
             }
         }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun codBox(fill: Int = colGlass, stroke: Int = colStroke, radiusDp: Int = 2): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(1), stroke)
-        }
-
-    private fun codGoldGradient(radiusDp: Int = 2): GradientDrawable =
-        GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(colGoldTop, colGoldBot)
-        ).apply {
-            cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(1), Color.parseColor("#FFF6C4"))
-        }
-
-    private fun codText(text: String, sizeSp: Float, color: Int = colText, bold: Boolean = true): TextView =
+    /** Crisp floating typography with subtle drop shadow so it pops cleanly over any scene with ZERO box */
+    private fun cleanText(text: String, sizeSp: Float, color: Int = colText, bold: Boolean = true): TextView =
         TextView(this).apply {
             this.text = text
             textSize = sizeSp
             setTextColor(color)
             typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(215, 0, 0, 0))
         }
 
-    private fun codActionBtn(label: String, primaryGold: Boolean, danger: Boolean = false, onClick: () -> Unit): TextView =
-        codText(label, 12.5f, if (primaryGold) colDarkInk else colText, true).apply {
-            letterSpacing = 0.10f
-            gravity = Gravity.CENTER
-            background = when {
-                primaryGold -> codGoldGradient(2)
-                danger -> codBox(fill = Color.parseColor("#993A1515"), stroke = colCrimson, radiusDp = 2)
-                else -> codBox(fill = colGlassLight, stroke = colStroke, radiusDp = 2)
-            }
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+    /** Background-free clickable text button with subtle press glide and optional gold underline */
+    private fun ghostButton(
+        label: String,
+        sizeSp: Float = 13f,
+        color: Int = colText,
+        underlineColor: Int? = null,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(8), dp(6), dp(6))
             setOnClickListener {
-                animate().scaleX(0.95f).scaleY(0.95f).setDuration(55).withEndAction {
-                    animate().scaleX(1f).scaleY(1f).setDuration(80).start()
+                animate().alpha(0.55f).scaleX(0.96f).scaleY(0.96f).setDuration(60).withEndAction {
+                    animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(90).start()
                     onClick()
                 }.start()
             }
+        }
+        val tv = cleanText(label, sizeSp, color, true).apply { letterSpacing = 0.14f }
+        wrap.addView(tv)
+        if (underlineColor != null) {
+            wrap.addView(View(this).apply { setBackgroundColor(underlineColor) }, LinearLayout.LayoutParams(-1, dp(2)).apply {
+                topMargin = dp(4)
+            })
+        }
+        return wrap
+    }
+
+    private fun hairlineH(color: Int = colHairline): View = View(this).apply { setBackgroundColor(color) }
+
+    /** Clean underlined input field with zero boxed background */
+    private fun underlinedInput(hintText: String, initial: String = ""): EditText =
+        EditText(this).apply {
+            if (initial.isNotEmpty()) setText(initial)
+            hint = hintText
+            setTextColor(colText)
+            setHintTextColor(colMuted)
+            textSize = 13f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(0, dp(6), 0, dp(6))
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
         }
 
     private fun cycleArena() {
@@ -268,7 +278,7 @@ class MainActivity : Activity() {
 
     private fun openLanLobby() {
         lanMenuOpen = true
-        lanIpLabel.text = "YOUR WI-FI IP: ${lan.getLocalIpAddress()}"
+        lanIpLabel.text = "LOCAL WI-FI IP  ·  ${lan.getLocalIpAddress()}"
         lan.startDiscoveryListener()
         refreshDynamicLabels()
         syncOverlays()
@@ -281,46 +291,40 @@ class MainActivity : Activity() {
             camTogglePill.text = fpsLabel
             camTogglePill.setTextColor(if (renderer.firstPerson) colGold else colText)
         }
-        if (::menuAudioPill.isInitialized) {
-            menuAudioPill.text = if (sound.muted) "SFX: OFF" else "SFX: ON"
-            menuAudioPill.setTextColor(if (sound.muted) colMuted else colGold)
+        if (::menuAudioBtn.isInitialized) {
+            menuAudioBtn.text = if (sound.muted) "AUDIO OFF" else "AUDIO ON"
+            menuAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
         }
-        if (::menuViewPill.isInitialized) {
-            menuViewPill.text = "CAM: $fpsLabel"
+        if (::menuViewBtn.isInitialized) {
+            menuViewBtn.text = fpsLabel
         }
-        if (::menuLeftWeaponTitle.isInitialized) {
-            menuLeftWeaponTitle.text = selectedPrimary.displayName
+        if (::menuMapValue.isInitialized) {
+            menuMapValue.text = "${selectedArena.displayName}  ·  ${selectedArena.subtitle}"
         }
-        if (::menuLeftRulesSub.isInitialized) {
-            menuLeftRulesSub.text = "${selectedDifficulty.label} • $selectedKills KILLS"
+        if (::menuLoadoutValue.isInitialized) {
+            menuLoadoutValue.text = "${selectedPrimary.displayName}  +  PISTOL"
         }
-        if (::menuRightArenaBadge.isInitialized) {
-            menuRightArenaBadge.text = "MAP  •  ${selectedArena.displayName}"
+        if (::menuRulesValue.isInitialized) {
+            menuRulesValue.text = "${selectedDifficulty.label}  ·  $selectedKills KILLS"
         }
-        if (::menuRightMapSub.isInitialized) {
-            menuRightMapSub.text = "${selectedArena.displayName}  (${selectedArena.subtitle})"
-        }
-        if (::menuRightSkirmishSub.isInitialized) {
-            menuRightSkirmishSub.text = "${selectedDifficulty.label} BOTS • $selectedKills KILLS"
-        }
-        if (::menuBottomArenaTab.isInitialized) {
-            menuBottomArenaTab.text = selectedArena.displayName
-        }
-        if (::menuBottomRulesTab.isInitialized) {
-            menuBottomRulesTab.text = selectedDifficulty.label
+        if (::menuDeployMeta.isInitialized) {
+            menuDeployMeta.text = "${selectedArena.displayName}  /  ${selectedPrimary.shortName}  /  ${selectedDifficulty.label}"
         }
         if (::lanArenaBtn.isInitialized) {
-            lanArenaBtn.text = "MAP: ${selectedArena.displayName}"
+            lanArenaBtn.text = "ARENA: ${selectedArena.displayName}"
         }
         if (::pauseViewBtn.isInitialized) {
-            pauseViewBtn.text = "CAMERA: $fpsLabel"
+            pauseViewBtn.text = "CAMERA  ·  $fpsLabel"
         }
         if (::pauseAudioBtn.isInitialized) {
-            pauseAudioBtn.text = if (sound.muted) "AUDIO: MUTED" else "AUDIO: ON"
+            pauseAudioBtn.text = if (sound.muted) "AUDIO  ·  MUTED" else "AUDIO  ·  ON"
         }
     }
 
-    private fun buildCodMobileLobby(): FrameLayout {
+    // =========================================================================
+    // 1. BORDERLESS CINEMATIC MAIN LOBBY (ZERO BUTTON BACKGROUNDS!)
+    // =========================================================================
+    private fun buildBorderlessLobby(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colDarkInk) }
 
         val bg = ImageView(this).apply {
@@ -329,380 +333,310 @@ class MainActivity : Activity() {
         }
         wrap.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
+        // Atmospheric edge vignettes so pure floating typography is razor-sharp while hero shines dead-center
         wrap.addView(View(this).apply {
             background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#B8080B10"), Color.TRANSPARENT)
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#C806080C"), Color.parseColor("#4406080C"), Color.TRANSPARENT, Color.parseColor("#B806080C"))
             )
-        }, FrameLayout.LayoutParams(-1, dp(70), Gravity.TOP))
+        }, FrameLayout.LayoutParams(-1, -1))
 
         wrap.addView(View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.parseColor("#D4080B10"), Color.TRANSPARENT)
+                intArrayOf(Color.parseColor("#D406080C"), Color.TRANSPARENT)
             )
-        }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
+        }, FrameLayout.LayoutParams(-1, dp(105), Gravity.BOTTOM))
 
-        val profileWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = Color.parseColor("#C40B0E14"), stroke = Color.parseColor("#70F5C836"), radiusDp = 2)
-        }
-        val profileRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(5), dp(14), dp(5))
-        }
-        val avatar = codText("DFW", 10.5f, colDarkInk, true).apply {
-            gravity = Gravity.CENTER
-            background = codGoldGradient(1)
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-        }
-        val nameCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, 0, 0)
-        }
-        nameCol.addView(codText("OPERATOR", 11f, colText, true).apply { letterSpacing = 0.06f })
-        nameCol.addView(codText("★ 01   DIEFORWIN", 9f, colGold, true))
-        profileRow.addView(avatar)
-        profileRow.addView(nameCol)
-        profileWrap.addView(profileRow)
-        profileWrap.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(-1, dp(3)))
-        wrap.addView(profileWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(12); topMargin = dp(10)
+        // Top-Left: Floating Operator Header + thin gold accent bar (no box!)
+        val topLeft = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topLeft.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(3), dp(28)))
+        val idCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+        idCol.addView(cleanText("DIEFORWIN", 15f, colText, true).apply { letterSpacing = 0.22f })
+        idCol.addView(cleanText("OPERATOR  ·  RANK 01", 9f, colGold, true).apply { letterSpacing = 0.12f })
+        topLeft.addView(idCol)
+        wrap.addView(topLeft, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(20); topMargin = dp(14)
         })
 
-        val topRight = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Top-Right: Floating borderless utility links
+        val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        menuViewBtn = cleanText("1P FPS", 10.5f, colText, true).apply {
+            letterSpacing = 0.10f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
         }
-        menuViewPill = codText("CAM: 1P FPS", 9.5f, colText, true).apply {
-            background = codBox(fill = colGlass, stroke = colStroke)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            setOnClickListener {
-                renderer.firstPerson = !renderer.firstPerson
-                refreshDynamicLabels()
-            }
+        menuAudioBtn = cleanText("AUDIO ON", 10.5f, colGold, true).apply {
+            letterSpacing = 0.10f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
-        menuAudioPill = codText("SFX: ON", 9.5f, colGold, true).apply {
-            background = codBox(fill = colGlass, stroke = colStroke)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            setOnClickListener {
-                sound.muted = !sound.muted
-                refreshDynamicLabels()
-            }
+        val verText = cleanText("v${BuildConfig.VERSION_NAME}", 10f, colMuted, false).apply {
+            setPadding(dp(8), dp(6), 0, dp(6))
         }
-        val verPill = codText("v${BuildConfig.VERSION_NAME}", 9.5f, colMuted, true).apply {
-            background = codBox(fill = colGlass, stroke = colStroke)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-        }
-        topRight.addView(menuViewPill, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-        topRight.addView(menuAudioPill, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-        topRight.addView(verPill)
+        topRight.addView(menuViewBtn)
+        topRight.addView(cleanText("·", 12f, colMuted, false))
+        topRight.addView(menuAudioBtn)
+        topRight.addView(cleanText("·", 12f, colMuted, false))
+        topRight.addView(verText)
         wrap.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            rightMargin = dp(12); topMargin = dp(10)
+            rightMargin = dp(20); topMargin = dp(14)
         })
 
-        menuLeftStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Left floating borderless configuration stack (zero boxes!)
+        menuLeftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        val leftWeaponCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = Color.parseColor("#B010151E"), stroke = colStroke, radiusDp = 2)
-            setOnClickListener {
-                loadoutMenuOpen = true
-                syncOverlays()
-            }
-        }
-        val activeTag = codText("EQUIPPED", 8f, colText, true).apply {
-            setBackgroundColor(colCrimson)
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-        }
-        leftWeaponCard.addView(activeTag, LinearLayout.LayoutParams(-2, -2))
-        menuLeftWeaponTitle = codText(selectedPrimary.displayName, 10.5f, colText, true).apply {
-            setPadding(dp(8), dp(8), dp(8), dp(2))
-        }
-        leftWeaponCard.addView(menuLeftWeaponTitle)
-        leftWeaponCard.addView(codText("TAP TO CUSTOMIZE GUNSMITH", 8f, colGold, true).apply {
-            setBackgroundColor(Color.parseColor("#CC090C11"))
-            setPadding(dp(8), dp(4), dp(8), dp(5))
-        }, LinearLayout.LayoutParams(-1, -2))
-        menuLeftStack.addView(leftWeaponCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
-        val leftRulesCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = Color.parseColor("#B010151E"), stroke = colStroke, radiusDp = 2)
-            setOnClickListener { cycleRules() }
-        }
-        leftRulesCard.addView(codText("SEASON 1  •  RULES", 8f, colDarkInk, true).apply {
-            setBackgroundColor(colGold)
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-        }, LinearLayout.LayoutParams(-2, -2))
-        menuLeftRulesSub = codText("${selectedDifficulty.label} • $selectedKills KILLS", 10f, colText, true).apply {
-            setPadding(dp(8), dp(7), dp(8), dp(6))
-        }
-        leftRulesCard.addView(menuLeftRulesSub)
-        menuLeftStack.addView(leftRulesCard, LinearLayout.LayoutParams(-1, -2))
-
-        wrap.addView(menuLeftStack, FrameLayout.LayoutParams(dp(158), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
-            leftMargin = dp(12)
-        })
-
-        menuRightStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        menuRightArenaBadge = codText("MAP  •  ${selectedArena.displayName}", 9.5f, colDarkInk, true).apply {
-            letterSpacing = 0.08f
-            gravity = Gravity.CENTER
-            background = codGoldGradient(2)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            setOnClickListener { cycleArena() }
-        }
-        menuRightStack.addView(menuRightArenaBadge, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-
-        fun codModeCard(codeBadge: String, title: String, sub: String, accentGold: Boolean, onClick: () -> Unit): Pair<LinearLayout, TextView> {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = codBox(
-                    fill = Color.parseColor("#C20F141D"),
-                    stroke = if (accentGold) colGold else colStroke,
-                    radiusDp = 2
-                )
-                setPadding(dp(10), dp(9), dp(10), dp(9))
+        fun floatingItem(tag: String, value: String, accent: Boolean, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), dp(10), dp(8))
                 setOnClickListener {
-                    animate().scaleX(0.96f).scaleY(0.96f).setDuration(55).withEndAction {
-                        animate().scaleX(1f).scaleY(1f).setDuration(80).start()
+                    animate().translationX(dp(6).toFloat()).setDuration(55).withEndAction {
+                        animate().translationX(0f).setDuration(85).start()
                         onClick()
                     }.start()
                 }
             }
-            val iconBox = codText(codeBadge, 11f, if (accentGold) colDarkInk else colText, true).apply {
-                gravity = Gravity.CENTER
-                background = if (accentGold) codGoldGradient(1) else codBox(fill = Color.parseColor("#2A3240"), stroke = colStroke, radiusDp = 1)
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+            val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            if (accent) {
+                titleRow.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(12), dp(2)).apply { rightMargin = dp(7) })
             }
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(9), 0, 0, 0)
+            titleRow.addView(cleanText(tag, 13f, if (accent) colGold else colText, true).apply { letterSpacing = 0.14f })
+            val valTv = cleanText(value, 9.5f, colMuted, false).apply {
+                letterSpacing = 0.06f
+                setPadding(if (accent) dp(19) else 0, dp(2), 0, 0)
             }
-            col.addView(codText(title, 12f, colText, true).apply { letterSpacing = 0.08f })
-            val subTv = codText(sub, 8.5f, if (accentGold) colGold else colMuted, false)
-            col.addView(subTv)
-            card.addView(iconBox, LinearLayout.LayoutParams(dp(34), dp(34)))
-            card.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-            return Pair(card, subTv)
+            item.addView(titleRow)
+            item.addView(valTv)
+            return Pair(item, valTv)
         }
 
-        val (mpCard, _) = codModeCard("M", "MULTIPLAYER", "LOCAL WI-FI / HOTSPOT LAN", true) { openLanLobby() }
-        val (skirmishCard, skirmishSub) = codModeCard("DM", "OFFLINE MATCH", "${selectedDifficulty.label} BOTS • $selectedKills KILLS", false) { launchOfflineMatch() }
-        val (mapCard, mapSub) = codModeCard("3D", "SWITCH MAP", "${selectedArena.displayName} (${selectedArena.subtitle})", false) { cycleArena() }
-        menuRightSkirmishSub = skirmishSub
-        menuRightMapSub = mapSub
-
-        menuRightStack.addView(mpCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        menuRightStack.addView(skirmishCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        menuRightStack.addView(mapCard, LinearLayout.LayoutParams(-1, -2))
-
-        wrap.addView(menuRightStack, FrameLayout.LayoutParams(dp(194), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply {
-            rightMargin = dp(12)
-        })
-
-        menuBottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), dp(10))
-        }
-
-        val bottomLeftGold = codActionBtn("LOADOUT", true) {
+        val (mapItem, mapVal) = floatingItem("ARENA MAP", "${selectedArena.displayName}  ·  ${selectedArena.subtitle}", false) { cycleArena() }
+        val (loadoutItem, loadoutVal) = floatingItem("LOADOUT", "${selectedPrimary.displayName}  +  PISTOL", false) {
             loadoutMenuOpen = true
             syncOverlays()
         }
+        val (rulesItem, rulesVal) = floatingItem("MATCH RULES", "${selectedDifficulty.label}  ·  $selectedKills KILLS", false) { cycleRules() }
+        menuMapValue = mapVal
+        menuLoadoutValue = loadoutVal
+        menuRulesValue = rulesVal
 
-        fun centerGlassTab(label: String, sub: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
-            val tab = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = codBox(fill = Color.parseColor("#9A121720"), stroke = colStroke, radiusDp = 1)
-                setPadding(dp(6), dp(6), dp(6), dp(5))
-                setOnClickListener { onClick() }
-            }
-            tab.addView(codText(label, 9.5f, colText, true).apply { letterSpacing = 0.06f })
-            val subTv = codText(sub, 8f, colGold, true)
-            tab.addView(subTv)
-            return Pair(tab, subTv)
+        menuLeftCol.addView(mapItem)
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(160), dp(1)))
+        menuLeftCol.addView(loadoutItem)
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(160), dp(1)))
+        menuLeftCol.addView(rulesItem)
+
+        wrap.addView(menuLeftCol, FrameLayout.LayoutParams(dp(230), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
+            leftMargin = dp(22)
+        })
+
+        // Right floating borderless mode selector (zero boxes!)
+        menuRightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
         }
 
-        val (tab1, _) = centerGlassTab("GUNSMITH", "WEAPONS") { loadoutMenuOpen = true; syncOverlays() }
-        val (tab2, tab2Sub) = centerGlassTab("ARENA", selectedArena.displayName) { cycleArena() }
-        val (tab3, tab3Sub) = centerGlassTab("RULES", selectedDifficulty.label) { cycleRules() }
-        val (tab4, _) = centerGlassTab("LAN ROOM", "WI-FI") { openLanLobby() }
-        menuBottomArenaTab = tab2Sub
-        menuBottomRulesTab = tab3Sub
+        fun rightModeLink(title: String, sub: String, highlightGold: Boolean, onClick: () -> Unit): LinearLayout {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                setPadding(dp(10), dp(10), 0, dp(10))
+                setOnClickListener {
+                    animate().translationX(-dp(6).toFloat()).setDuration(55).withEndAction {
+                        animate().translationX(0f).setDuration(85).start()
+                        onClick()
+                    }.start()
+                }
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(cleanText(title, 15.5f, if (highlightGold) colGold else colText, true).apply { letterSpacing = 0.16f })
+            row.addView(View(this).apply {
+                setBackgroundColor(if (highlightGold) colGold else Color.parseColor("#88FFFFFF"))
+            }, LinearLayout.LayoutParams(dp(3), dp(16)).apply { leftMargin = dp(9) })
+            item.addView(row)
+            item.addView(cleanText(sub, 9f, colMuted, false).apply {
+                letterSpacing = 0.08f
+                setPadding(0, dp(2), dp(12), 0)
+            })
+            return item
+        }
 
-        val bottomRightGold = codActionBtn("PLAY  ▸", true) { launchOfflineMatch() }
+        menuRightCol.addView(rightModeLink("MULTIPLAYER", "LOCAL WI-FI & HOTSPOT LAN", true) { openLanLobby() })
+        menuRightCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(170), dp(1)))
+        menuRightCol.addView(rightModeLink("SKIRMISH", "OFFLINE BOT DEATHMATCH", false) { launchOfflineMatch() })
 
-        menuBottomBar.addView(bottomLeftGold, LinearLayout.LayoutParams(dp(122), dp(42)).apply { rightMargin = dp(10) })
-        menuBottomBar.addView(tab1, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
-        menuBottomBar.addView(tab2, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
-        menuBottomBar.addView(tab3, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
-        menuBottomBar.addView(tab4, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(10) })
-        menuBottomBar.addView(bottomRightGold, LinearLayout.LayoutParams(dp(136), dp(42)))
+        wrap.addView(menuRightCol, FrameLayout.LayoutParams(dp(220), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply {
+            rightMargin = dp(22)
+        })
 
-        wrap.addView(menuBottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // Bottom borderless bar: Left subtle meta, Right iconic gold-underlined PLAY trigger
+        menuBottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), 0, dp(22), dp(14))
+        }
+        menuDeployMeta = cleanText(
+            "${selectedArena.displayName}  /  ${selectedPrimary.shortName}  /  ${selectedDifficulty.label}",
+            10f, colMuted, true
+        ).apply { letterSpacing = 0.12f }
+
+        val playTrigger = ghostButton("DEPLOY  ▸", 17.5f, colGold, colGold) { launchOfflineMatch() }
+
+        menuBottomRow.addView(menuDeployMeta, LinearLayout.LayoutParams(0, -2, 1f))
+        menuBottomRow.addView(playTrigger)
+        wrap.addView(menuBottomRow, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
         return wrap
     }
 
-    private fun buildLoadoutOverlay(): FrameLayout {
-        val wrap = FrameLayout(this).apply { setBackgroundColor(colScrim) }
-        val card = LinearLayout(this).apply {
+    // =========================================================================
+    // 2. BORDERLESS FULL-SCREEN GUNSMITH / LOADOUT SCREEN
+    // =========================================================================
+    private fun buildLoadoutScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCard, stroke = colStroke, radiusDp = 2)
-        }
-        card.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(-1, dp(3)))
-
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(16))
+            setPadding(dp(32), dp(22), dp(32), dp(22))
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(codText("GUNSMITH  //  LOADOUT", 16.5f, colText, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(codActionBtn("EQUIP & BACK", true) {
+        header.addView(cleanText("LOADOUT", 22f, colText, true).apply { letterSpacing = 0.20f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("DONE  ▸", 13.5f, colGold, colGold) {
             loadoutMenuOpen = false
             refreshDynamicLabels()
             syncOverlays()
         })
-        body.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        root.addView(header)
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(18) })
 
         val primaries = listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)
-        val weaponCards = mutableListOf<LinearLayout>()
-        val equipBadges = mutableListOf<TextView>()
+        val topBars = mutableListOf<View>()
+        val titleViews = mutableListOf<TextView>()
+        val eqLabels = mutableListOf<TextView>()
 
-        fun refreshWeaponSelection() {
+        fun refreshSelection() {
             primaries.forEachIndexed { idx, wt ->
                 val active = wt == selectedPrimary
-                weaponCards[idx].background = codBox(
-                    fill = if (active) Color.parseColor("#2E2816") else colCardDark,
-                    stroke = if (active) colGold else colStroke,
-                    radiusDp = 2
-                )
-                equipBadges[idx].visibility = if (active) View.VISIBLE else View.INVISIBLE
+                topBars[idx].setBackgroundColor(if (active) colGold else colHairline)
+                titleViews[idx].setTextColor(if (active) colGold else colText)
+                eqLabels[idx].text = if (active) "EQUIPPED" else "TAP TO EQUIP"
+                eqLabels[idx].setTextColor(if (active) colGold else colMuted)
             }
         }
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (wt in primaries) {
-            val wCard = LinearLayout(this).apply {
+            val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setPadding(dp(12), dp(6), dp(12), dp(6))
                 setOnClickListener {
                     selectedPrimary = wt
-                    refreshWeaponSelection()
+                    refreshSelection()
                     refreshDynamicLabels()
                 }
             }
-            val topLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            topLine.addView(codText(wt.shortName, 12.5f, colText, true).apply { letterSpacing = 0.08f }, LinearLayout.LayoutParams(0, -2, 1f))
-            val eqBadge = codText("EQUIPPED", 8f, colDarkInk, true).apply {
-                setBackgroundColor(colGold)
-                setPadding(dp(5), dp(2), dp(5), dp(2))
-            }
-            equipBadges.add(eqBadge)
-            topLine.addView(eqBadge)
-            wCard.addView(topLine)
+            val topBar = View(this)
+            topBars.add(topBar)
+            col.addView(topBar, LinearLayout.LayoutParams(-1, dp(2)).apply { bottomMargin = dp(10) })
+
+            val tView = cleanText(wt.shortName, 16f, colText, true).apply { letterSpacing = 0.14f }
+            titleViews.add(tView)
+            col.addView(tView)
 
             val roleDesc = when (wt) {
-                WeaponType.RIFLE -> "FULL-AUTO • MID RANGE"
-                WeaponType.SHOTGUN -> "7 PELLETS • CQC BREACH"
-                WeaponType.SNIPER -> "OPTIC SCOPE • 1-TAP DMG"
+                WeaponType.RIFLE -> "FULL-AUTO  ·  VERSATILE"
+                WeaponType.SHOTGUN -> "7 PELLETS  ·  CLOSE QUARTERS"
+                WeaponType.SNIPER -> "OPTIC SCOPE  ·  HIGH IMPACT"
                 else -> "SIDEARM"
             }
-            wCard.addView(codText(roleDesc, 8.5f, colGold, true).apply { setPadding(0, dp(2), 0, dp(8)) })
+            col.addView(cleanText(roleDesc, 9f, colMuted, false).apply { setPadding(0, dp(2), 0, dp(12)) })
 
             fun addStat(name: String, frac: Float) {
-                wCard.addView(codText(name, 8f, colMuted, true))
-                val track = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#252C36")) }
-                val bar = View(this).apply { setBackgroundColor(colGold) }
-                track.addView(bar, FrameLayout.LayoutParams((dp(120) * frac.coerceIn(0.15f, 1f)).toInt(), dp(4)))
-                wCard.addView(track, LinearLayout.LayoutParams(-1, dp(4)).apply { topMargin = dp(2); bottomMargin = dp(6) })
+                col.addView(cleanText(name, 8.5f, colMuted, true).apply { letterSpacing = 0.08f })
+                val track = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2AFFFFFF")) }
+                val fill = View(this).apply { setBackgroundColor(colGold) }
+                track.addView(fill, FrameLayout.LayoutParams((dp(140) * frac.coerceIn(0.15f, 1f)).toInt(), dp(3)))
+                col.addView(track, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(3); bottomMargin = dp(9) })
             }
             addStat("DAMAGE", (wt.damage * wt.pellets) / 115f)
             addStat("FIRE RATE", (0.14f / wt.fireInterval).coerceIn(0.15f, 1f))
             addStat("RANGE", wt.range / 95f)
-            addStat("MAGAZINE (${wt.magSize})", wt.magSize / 30f)
+            addStat("MAGAZINE  (${wt.magSize})", wt.magSize / 30f)
 
-            weaponCards.add(wCard)
-            row.addView(wCard, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+            val eqTv = cleanText("", 9.5f, colGold, true).apply {
+                letterSpacing = 0.14f
+                setPadding(0, dp(6), 0, 0)
+            }
+            eqLabels.add(eqTv)
+            col.addView(eqTv)
+
+            cols.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(14) })
         }
-        refreshWeaponSelection()
-        body.addView(row)
-        body.addView(codText("SECONDARY: TACTICAL PISTOL (12 RD)   •   LETHAL: 3× FRAG GRENADE   •   MELEE: COMBAT KNIFE", 9f, colMuted, false).apply {
-            setPadding(0, dp(10), 0, 0)
-        })
+        refreshSelection()
+        root.addView(cols, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        card.addView(body)
-        wrap.addView(card, FrameLayout.LayoutParams(dp(560), -2, Gravity.CENTER))
+        root.addView(cleanText("SECONDARY: TACTICAL PISTOL (12 RD)   ·   LETHAL: 3× FRAG GRENADE", 9.5f, colMuted, false))
+        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
         return wrap
     }
 
-    private fun buildLanOverlay(): FrameLayout {
-        val wrap = FrameLayout(this).apply { setBackgroundColor(colScrim) }
-        val card = LinearLayout(this).apply {
+    // =========================================================================
+    // 3. BORDERLESS FULL-SCREEN LOCAL WI-FI / LAN LOBBY
+    // =========================================================================
+    private fun buildLanScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCard, stroke = colStroke, radiusDp = 2)
-        }
-        card.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(-1, dp(3)))
-
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(16))
+            setPadding(dp(32), dp(20), dp(32), dp(20))
         }
 
-        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        headerRow.addView(codText("MULTIPLAYER  //  LOCAL WI-FI LAN", 16.5f, colText, true).apply { letterSpacing = 0.08f }, LinearLayout.LayoutParams(0, -2, 1f))
-        headerRow.addView(codActionBtn("BACK", false) {
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(cleanText("LOCAL WI-FI  //  LAN", 20f, colText, true).apply { letterSpacing = 0.16f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("BACK", 12.5f, colMuted, null) {
             lanMenuOpen = false
             lan.stop()
             syncOverlays()
         })
-        body.addView(headerRow)
-
-        lanIpLabel = codText("YOUR WI-FI IP: ...", 10.5f, colGold, true).apply { setPadding(0, dp(4), 0, dp(10)) }
-        body.addView(lanIpLabel)
+        root.addView(header)
+        lanIpLabel = cleanText("LOCAL WI-FI IP  ·  ...", 10.5f, colGold, true).apply {
+            letterSpacing = 0.10f
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(lanIpLabel)
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(16) })
 
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-        val leftCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCardDark, stroke = colStroke, radiusDp = 2)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        leftCol.addView(codText("HOST PRIVATE ROOM", 10f, colGold, true).apply { setPadding(0, 0, 0, dp(8)) })
+        // Left: Host Setup (no boxes!)
+        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        leftCol.addView(cleanText("HOST MATCH", 11f, colGold, true).apply { letterSpacing = 0.14f; setPadding(0, 0, 0, dp(8)) })
 
-        callsignInput = EditText(this).apply {
-            setText("SOLDIER")
-            hint = "CALLSIGN"
-            setTextColor(colText)
-            setHintTextColor(colMuted)
-            textSize = 12f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            background = codBox(fill = Color.parseColor("#141922"), stroke = colStroke)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            isSingleLine = true
-        }
-        leftCol.addView(callsignInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        callsignInput = underlinedInput("CALLSIGN", "SOLDIER")
+        leftCol.addView(callsignInput, LinearLayout.LayoutParams(-1, -2))
+        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
 
-        val optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val botOptions = listOf(0, 2, 4)
-        val botBtn = codActionBtn("BOTS: $lanBotCount", false) {}
-        botBtn.setOnClickListener {
-            lanBotCount = botOptions[(botOptions.indexOf(lanBotCount) + 1) % botOptions.size]
-            botBtn.text = "BOTS: $lanBotCount"
+        val botTv = cleanText("BOTS: $lanBotCount", 12f, colText, true).apply {
+            letterSpacing = 0.10f
+            setPadding(0, dp(6), dp(16), dp(6))
+            setOnClickListener {
+                lanBotCount = botOptions[(botOptions.indexOf(lanBotCount) + 1) % botOptions.size]
+                text = "BOTS: $lanBotCount"
+            }
         }
-        lanArenaBtn = codActionBtn("MAP: ${selectedArena.displayName}", false) { cycleArena() }
-        optRow.addView(botBtn, LinearLayout.LayoutParams(0, -2, 0.85f).apply { rightMargin = dp(6) })
-        optRow.addView(lanArenaBtn, LinearLayout.LayoutParams(0, -2, 1.15f))
-        leftCol.addView(optRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        lanArenaBtn = cleanText("ARENA: ${selectedArena.displayName}", 12f, colText, true).apply {
+            letterSpacing = 0.10f
+            setPadding(dp(8), dp(6), 0, dp(6))
+            setOnClickListener { cycleArena() }
+        }
+        optRow.addView(botTv)
+        optRow.addView(cleanText("·", 12f, colMuted, false))
+        optRow.addView(lanArenaBtn)
+        leftCol.addView(optRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
 
-        leftCol.addView(codActionBtn("HOST MATCH  ▸", true) {
+        leftCol.addView(ghostButton("HOST & DEPLOY  ▸", 15f, colGold, colGold) {
             lanMenuOpen = false
             world.map.loadArena(selectedArena)
             lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
@@ -710,27 +644,16 @@ class MainActivity : Activity() {
             world.player.activeSlot = 0
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
-        }, LinearLayout.LayoutParams(-1, -2))
+        }, LinearLayout.LayoutParams(-2, -2))
 
-        val rightCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCardDark, stroke = colStroke, radiusDp = 2)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        rightCol.addView(codText("JOIN NEARBY ROOM", 10f, colGold, true).apply { setPadding(0, 0, 0, dp(8)) })
+        // Right: Join Setup
+        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rightCol.addView(cleanText("JOIN NEARBY MATCH", 11f, colGold, true).apply { letterSpacing = 0.14f; setPadding(0, 0, 0, dp(8)) })
 
-        val joinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        manualIpInput = EditText(this).apply {
-            hint = "HOST IP (192.168.x.x)"
-            setTextColor(colText)
-            setHintTextColor(colMuted)
-            textSize = 11.5f
-            inputType = InputType.TYPE_CLASS_TEXT
-            background = codBox(fill = Color.parseColor("#141922"), stroke = colStroke)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            isSingleLine = true
-        }
-        val joinIpBtn = codActionBtn("JOIN", false) {
+        val joinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        manualIpInput = underlinedInput("HOST IP (e.g. 192.168.43.1)")
+        joinRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) })
+        joinRow.addView(ghostButton("JOIN  ▸", 13f, colGold, colGold) {
             val ip = manualIpInput.text.toString().trim()
             if (ip.isNotEmpty()) {
                 lanMenuOpen = false
@@ -741,22 +664,21 @@ class MainActivity : Activity() {
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
-        }
-        joinRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1.6f).apply { rightMargin = dp(6) })
-        joinRow.addView(joinIpBtn, LinearLayout.LayoutParams(0, -2, 0.8f))
-        rightCol.addView(joinRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        })
+        rightCol.addView(joinRow)
+        rightCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
 
         val scroll = ScrollView(this)
         lanRoomsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(lanRoomsContainer)
-        rightCol.addView(scroll, LinearLayout.LayoutParams(-1, dp(86)))
+        rightCol.addView(scroll, LinearLayout.LayoutParams(-1, dp(110)))
 
-        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
-        cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1.1f))
-        body.addView(cols)
+        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(24) })
+        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(175)).apply { rightMargin = dp(24) })
+        cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1.15f))
+        root.addView(cols)
 
-        card.addView(body)
-        wrap.addView(card, FrameLayout.LayoutParams(dp(580), -2, Gravity.CENTER))
+        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
         return wrap
     }
 
@@ -764,11 +686,11 @@ class MainActivity : Activity() {
         lanRoomsContainer.removeAllViews()
         val rooms = lan.discoveredRooms
         if (rooms.isEmpty()) {
-            lanRoomsContainer.addView(codText("Scanning same Wi-Fi / Hotspot for hosts...", 10.5f, colMuted, false))
+            lanRoomsContainer.addView(cleanText("Scanning same Wi-Fi / Hotspot for hosts...", 11f, colMuted, false))
             return
         }
         for (r in rooms) {
-            val row = codActionBtn("${r.hostName}  •  ${r.hostIp} (${r.playerCount}/${r.maxPlayers})", false) {
+            val row = ghostButton("${r.hostName}  ·  ${r.hostIp}  (${r.playerCount}/${r.maxPlayers})  ▸", 12f, colText, colHairline) {
                 lanMenuOpen = false
                 world.map.loadArena(selectedArena)
                 lan.joinHost(r.hostIp, callsignInput.text.toString())
@@ -777,51 +699,53 @@ class MainActivity : Activity() {
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
-            lanRoomsContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            lanRoomsContainer.addView(row, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) })
         }
     }
 
-    private fun buildPauseOverlay(): FrameLayout {
-        val wrap = FrameLayout(this).apply { setBackgroundColor(colScrim) }
-        val card = LinearLayout(this).apply {
+    // =========================================================================
+    // 4. BORDERLESS FULL-SCREEN PAUSE MENU (ZERO BOXES!)
+    // =========================================================================
+    private fun buildPauseScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCard, stroke = colStroke, radiusDp = 2)
-        }
-        card.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(-1, dp(3)))
-
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(18), dp(24), dp(20))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(32), dp(24), dp(32), dp(24))
         }
 
-        body.addView(codText("MATCH PAUSED", 20f, colText, true).apply { letterSpacing = 0.14f })
-        pauseTelemetry = codText("", 10f, colGold, true).apply {
-            letterSpacing = 0.06f
-            setPadding(0, dp(3), 0, dp(16))
+        col.addView(cleanText("PAUSED", 28f, colText, true).apply { letterSpacing = 0.28f })
+        pauseTelemetry = cleanText("", 10.5f, colGold, true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(4), 0, dp(10))
         }
-        body.addView(pauseTelemetry)
+        col.addView(pauseTelemetry)
+        col.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(48), dp(2)).apply { bottomMargin = dp(18) })
 
-        body.addView(codActionBtn("RESUME  MATCH  ▸", true) {
+        col.addView(ghostButton("RESUME  MATCH  ▸", 16f, colGold, colGold) {
             world.phase = MatchPhase.PLAYING
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
 
-        val togglesRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        pauseViewBtn = codActionBtn("CAMERA: 1P FPS", false) {
-            renderer.firstPerson = !renderer.firstPerson
-            refreshDynamicLabels()
+        val midRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        pauseViewBtn = cleanText("CAMERA  ·  1P FPS", 12.5f, colText, true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
         }
-        pauseAudioBtn = codActionBtn("AUDIO: ON", false) {
-            sound.muted = !sound.muted
-            refreshDynamicLabels()
+        pauseAudioBtn = cleanText("AUDIO  ·  ON", 12.5f, colText, true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
-        togglesRow.addView(pauseViewBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        togglesRow.addView(pauseAudioBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        body.addView(togglesRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        midRow.addView(pauseViewBtn)
+        midRow.addView(cleanText("·", 14f, colMuted, false))
+        midRow.addView(pauseAudioBtn)
+        col.addView(midRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(10) })
 
-        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bottomRow.addView(codActionBtn("RESTART", false) {
+        val botRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        botRow.addView(ghostButton("RESTART ARENA", 12f, colMuted, null) {
             if (lan.role == NetRole.OFFLINE) {
                 launchOfflineMatch()
             } else {
@@ -829,73 +753,64 @@ class MainActivity : Activity() {
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        bottomRow.addView(codActionBtn("QUIT TO LOBBY", false, danger = true) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
+        botRow.addView(ghostButton("QUIT TO LOBBY", 12f, colCrimson, null) {
             lan.stop()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        body.addView(bottomRow)
+        })
+        col.addView(botRow)
 
-        card.addView(body)
-        wrap.addView(card, FrameLayout.LayoutParams(dp(420), -2, Gravity.CENTER))
+        wrap.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         return wrap
     }
 
-    private fun buildMatchOverOverlay(): FrameLayout {
-        val wrap = FrameLayout(this).apply { setBackgroundColor(colScrim) }
-        val card = LinearLayout(this).apply {
+    // =========================================================================
+    // 5. BORDERLESS FULL-SCREEN VICTORY / DEFEAT SCOREBOARD
+    // =========================================================================
+    private fun buildMatchOverScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCard, stroke = colStroke, radiusDp = 2)
-        }
-        matchOverHeaderBar = View(this).apply { setBackgroundColor(colGold) }
-        card.addView(matchOverHeaderBar, LinearLayout.LayoutParams(-1, dp(4)))
-
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(16), dp(24), dp(18))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(44), dp(20), dp(44), dp(20))
         }
 
-        matchOverBanner = codText("VICTORY", 28f, colGold, true).apply {
-            letterSpacing = 0.22f
-            gravity = Gravity.CENTER
+        matchOverBanner = cleanText("VICTORY", 32f, colGold, true).apply { letterSpacing = 0.28f }
+        matchOverSub = cleanText("", 10.5f, colMuted, true).apply {
+            letterSpacing = 0.14f
+            setPadding(0, dp(2), 0, dp(8))
         }
-        matchOverSub = codText("OUTPOST  •  FREE-FOR-ALL", 10.5f, colMuted, true).apply {
-            letterSpacing = 0.12f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, dp(12))
-        }
-        body.addView(matchOverBanner)
-        body.addView(matchOverSub)
+        matchOverRule = View(this).apply { setBackgroundColor(colGold) }
+        root.addView(matchOverBanner)
+        root.addView(matchOverSub)
+        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(64), dp(2)).apply { bottomMargin = dp(14) })
 
-        val colHead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#22FFFFFF"))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-        }
-        colHead.addView(codText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(28), -2))
-        colHead.addView(codText("OPERATOR", 9.5f, colMuted, true), LinearLayout.LayoutParams(0, -2, 1.6f))
-        colHead.addView(codText("KILLS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        colHead.addView(codText("DEATHS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-        colHead.addView(codText("K/D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        body.addView(colHead)
+        val colHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(6)) }
+        colHead.addView(cleanText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(28), -2))
+        colHead.addView(cleanText("OPERATOR", 9.5f, colMuted, true), LinearLayout.LayoutParams(0, -2, 1.6f))
+        colHead.addView(cleanText("KILLS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+        colHead.addView(cleanText("DEATHS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
+        colHead.addView(cleanText("K/D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+        root.addView(colHead, LinearLayout.LayoutParams(dp(460), -2))
+        root.addView(hairlineH(), LinearLayout.LayoutParams(dp(460), dp(1)))
 
         val scroll = ScrollView(this)
         matchOverTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(matchOverTable)
-        body.addView(scroll, LinearLayout.LayoutParams(-1, dp(132)).apply { bottomMargin = dp(14) })
+        root.addView(scroll, LinearLayout.LayoutParams(dp(460), dp(126)).apply { bottomMargin = dp(14) })
 
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnRow.addView(codActionBtn("RETURN TO LOBBY", false) {
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        btnRow.addView(ghostButton("LOBBY", 13f, colMuted, null) {
             lan.stop()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
-        btnRow.addView(codActionBtn("PLAY AGAIN  ▸", true) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(32) })
+        btnRow.addView(ghostButton("PLAY AGAIN  ▸", 15f, colGold, colGold) {
             world.map.loadArena(selectedArena)
             if (lan.role == NetRole.HOST) {
                 lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
@@ -907,21 +822,20 @@ class MainActivity : Activity() {
             world.player.activeSlot = 0
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
-        }, LinearLayout.LayoutParams(0, -2, 1.15f))
-        body.addView(btnRow)
+        })
+        root.addView(btnRow)
 
-        card.addView(body)
-        wrap.addView(card, FrameLayout.LayoutParams(dp(490), -2, Gravity.CENTER))
+        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
         return wrap
     }
 
     private fun populateMatchOverScoreboard() {
         val won = world.winnerName == world.player.name
         val accent = if (won) colGold else colCrimson
-        matchOverHeaderBar.setBackgroundColor(accent)
+        matchOverRule.setBackgroundColor(accent)
         matchOverBanner.text = if (won) "VICTORY" else "DEFEAT"
         matchOverBanner.setTextColor(accent)
-        matchOverSub.text = "${selectedArena.displayName}  •  WINNER: ${world.winnerName}"
+        matchOverSub.text = "${selectedArena.displayName}  ·  WINNER: ${world.winnerName}"
 
         matchOverTable.removeAllViews()
         val ranked = world.soldiers.sortedByDescending { it.kills }
@@ -929,60 +843,47 @@ class MainActivity : Activity() {
             val isMe = s.isPlayer
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(
-                    if (isMe) Color.parseColor("#38F5C836")
-                    else if (idx % 2 == 0) Color.parseColor("#14FFFFFF")
-                    else Color.TRANSPARENT
-                )
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setPadding(dp(4), dp(6), dp(4), dp(6))
             }
             val kd = if (s.deaths == 0) s.kills.toFloat() else s.kills.toFloat() / s.deaths.toFloat()
             val tc = if (isMe) colGold else colText
-            row.addView(codText("${idx + 1}", 11f, tc, true), LinearLayout.LayoutParams(dp(28), -2))
-            row.addView(codText(if (isMe) "${s.name} (YOU)" else s.name, 11f, tc, isMe), LinearLayout.LayoutParams(0, -2, 1.6f))
-            row.addView(codText("${s.kills}", 11f, tc, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-            row.addView(codText("${s.deaths}", 11f, colMuted, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-            row.addView(codText(String.format("%.2f", kd), 11f, tc, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+            row.addView(cleanText("${idx + 1}", 11.5f, tc, true), LinearLayout.LayoutParams(dp(28), -2))
+            row.addView(cleanText(if (isMe) "${s.name} (YOU)" else s.name, 11.5f, tc, isMe), LinearLayout.LayoutParams(0, -2, 1.6f))
+            row.addView(cleanText("${s.kills}", 11.5f, tc, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+            row.addView(cleanText("${s.deaths}", 11.5f, colMuted, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
+            row.addView(cleanText(String.format("%.2f", kd), 11.5f, tc, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
             matchOverTable.addView(row)
+            matchOverTable.addView(hairlineH(Color.parseColor("#1EFFFFFF")), LinearLayout.LayoutParams(-1, dp(1)))
         }
     }
 
-    private fun showForceUpdateOverlay(info: ReleaseUpdateInfo) {
+    // =========================================================================
+    // 6. BORDERLESS FULL-SCREEN FORCE UPDATE SCREEN
+    // =========================================================================
+    private fun showForceUpdateScreen(info: ReleaseUpdateInfo) {
         val wrap = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F2090C11"))
+            setBackgroundColor(Color.parseColor("#F0070A0F"))
             isClickable = true
             isFocusable = true
         }
-        val card = LinearLayout(this).apply {
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCard, stroke = colGold, radiusDp = 2)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(40), dp(24), dp(40), dp(24))
         }
-        card.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(-1, dp(3)))
+        col.addView(cleanText("UPDATE AVAILABLE  ·  v${info.latestVersion}", 18f, colGold, true).apply { letterSpacing = 0.14f })
+        col.addView(cleanText(info.title, 12.5f, colText, false).apply { setPadding(0, dp(4), 0, dp(10)) })
+        col.addView(hairlineH(), LinearLayout.LayoutParams(dp(420), dp(1)).apply { bottomMargin = dp(12) })
 
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(18), dp(24), dp(20))
-        }
-        body.addView(codText("UPDATE REQUIRED  •  v${info.latestVersion}", 16.5f, colGold, true).apply { letterSpacing = 0.08f })
-        body.addView(codText(info.title, 12.5f, colText, true).apply { setPadding(0, dp(4), 0, dp(12)) })
-
-        val notesBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = codBox(fill = colCardDark, stroke = colStroke)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        notesBox.addView(codText("WHAT'S NEW", 10f, colGold, true).apply { setPadding(0, 0, 0, dp(6)) })
         val scroll = ScrollView(this)
-        scroll.addView(codText(info.changelog, 11f, colText, false))
-        notesBox.addView(scroll, LinearLayout.LayoutParams(-1, dp(110)))
+        scroll.addView(cleanText(info.changelog, 11.5f, colMuted, false))
+        col.addView(scroll, LinearLayout.LayoutParams(dp(420), dp(115)).apply { bottomMargin = dp(16) })
 
-        body.addView(notesBox, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-        body.addView(codActionBtn("DOWNLOAD UPDATE APK  ▸", true) {
+        col.addView(ghostButton("DOWNLOAD UPDATE APK  ▸", 15f, colGold, colGold) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
-        }, LinearLayout.LayoutParams(-1, -2))
+        })
 
-        card.addView(body)
-        wrap.addView(card, FrameLayout.LayoutParams(dp(440), -2, Gravity.CENTER))
+        wrap.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         wrap.alpha = 0f
         rootLayout.addView(wrap, FrameLayout.LayoutParams(-1, -1))
         wrap.animate().alpha(1f).setDuration(220).start()
@@ -992,19 +893,19 @@ class MainActivity : Activity() {
         val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen
         animateVisibility(menuOverlay, showMain)
         if (showMain) {
-            menuLeftStack.translationX = -dp(18).toFloat(); menuLeftStack.alpha = 0f
-            menuLeftStack.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-            menuRightStack.translationX = dp(18).toFloat(); menuRightStack.alpha = 0f
-            menuRightStack.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-            menuBottomBar.translationY = dp(16).toFloat(); menuBottomBar.alpha = 0f
-            menuBottomBar.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+            menuLeftCol.translationX = -dp(16).toFloat(); menuLeftCol.alpha = 0f
+            menuLeftCol.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+            menuRightCol.translationX = dp(16).toFloat(); menuRightCol.alpha = 0f
+            menuRightCol.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+            menuBottomRow.translationY = dp(14).toFloat(); menuBottomRow.alpha = 0f
+            menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
         }
         animateVisibility(loadoutOverlay, world.phase == MatchPhase.MENU && loadoutMenuOpen)
         animateVisibility(lanOverlay, world.phase == MatchPhase.MENU && lanMenuOpen)
 
         val paused = world.phase == MatchPhase.PAUSED
         if (paused) {
-            pauseTelemetry.text = "${selectedArena.displayName}  •  KILLS ${world.player.kills}/${world.killTarget}  •  ${world.player.activeWeapon.type.shortName}"
+            pauseTelemetry.text = "${selectedArena.displayName}  ·  KILLS ${world.player.kills}/${world.killTarget}  ·  ${world.player.activeWeapon.type.shortName}"
             refreshDynamicLabels()
         }
         animateVisibility(pauseOverlay, paused)

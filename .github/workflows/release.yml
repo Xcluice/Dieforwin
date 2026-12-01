@@ -45,9 +45,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.5.0
-          name: Dieforwin v1.5.0 — Complete Call of Duty Mobile Menu Overhaul
+          tag_name: v1.6.0
+          name: Dieforwin v1.6.0 — Borderless AAA UI & Background-Free Floating Controls
           body: |
-            - Completely rebuilt the Main Lobby to match Call of Duty Mobile's signature layout: center-framed golden-dusk operator backdrop, top-left profile plate with yellow XP bar, left feature cards (Equipped Loadout & Match Rules), right stacked Mode Cards (Multiplayer LAN, Offline Match, Switch Map), and bottom bar with bright COD gold-yellow LOADOUT & PLAY buttons flanking a 4-tab glass strip
-            - Overhauled EVERY screen to match COD Mobile: Gunsmith Loadout (with EQUIPPED badges & gold stat bars), 2-column Private Room LAN Lobby, Pause Menu (with live match telemetry & camera/audio quick toggles), Victory/Defeat Post-Match Scoreboard (with RANK / OPERATOR / KILLS / DEATHS / K/D table), and Force Update screen
+            - Removed all boxy button backgrounds and modal cards across the entire game for a clean, cinematic borderless AAA interface
+            - Restyled in-game HUD controls into pure floating realistic SVG icons directly over the 3D arena (zero dark button circles), paired with a circular radar, floating HP bar, and crisp shadow-backed typography
+            - Restyled Main Lobby, Loadout, Local Wi-Fi LAN, Pause, Victory/Defeat Scoreboard, and Update screens with open full-screen layouts, hairline dividers, underlined inputs, and crisp gold-underlined action triggers
           files: Dieforwin-release.apk

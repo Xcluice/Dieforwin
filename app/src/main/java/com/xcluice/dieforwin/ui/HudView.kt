@@ -18,18 +18,16 @@ class HudView(
 ) : View(context) {
 
     private val dp = resources.displayMetrics.density
-    private val codGold = Color.rgb(244, 200, 66)
-    private val offWhite = Color.rgb(242, 245, 248)
-    private val mutedSlate = Color.rgb(168, 176, 186)
-    private val glassPanel = Color.argb(138, 10, 14, 19)
-    private val btnGlass = Color.argb(92, 12, 16, 22)
-    private val btnRim = Color.argb(155, 238, 242, 248)
+    private val codGold = Color.rgb(245, 200, 54)
+    private val offWhite = Color.rgb(244, 246, 248)
+    private val mutedSlate = Color.rgb(190, 198, 208)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = offWhite
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        setShadowLayer(4f * dp, 0f, 1.5f * dp, Color.argb(210, 0, 0, 0))
     }
 
     private val iconFire: Drawable? = loadVector(R.drawable.ic_hud_fire)
@@ -88,21 +86,21 @@ class HudView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val rMain = 43f * dp
-        val rMed = 27f * dp
+        val rMain = 42f * dp
+        val rMed = 26f * dp
         val rSmall = 22f * dp
 
-        btnFire.apply { cx = w - 82f * dp; cy = h - 94f * dp; radius = rMain }
-        btnScope.apply { cx = w - 160f * dp; cy = h - 152f * dp; radius = rMed }
-        btnJump.apply { cx = w - 58f * dp; cy = h - 188f * dp; radius = rMed }
-        btnCrouch.apply { cx = w - 156f * dp; cy = h - 72f * dp; radius = rSmall }
-        btnMelee.apply { cx = w - 216f * dp; cy = h - 98f * dp; radius = rSmall }
-        btnGrenade.apply { cx = w - 218f * dp; cy = h - 164f * dp; radius = rSmall }
-        btnReload.apply { cx = w - 114f * dp; cy = h - 226f * dp; radius = rSmall }
-        btnSwap.apply { cx = w - 180f * dp; cy = h - 226f * dp; radius = rSmall }
+        btnFire.apply { cx = w - 80f * dp; cy = h - 92f * dp; radius = rMain }
+        btnScope.apply { cx = w - 158f * dp; cy = h - 150f * dp; radius = rMed }
+        btnJump.apply { cx = w - 56f * dp; cy = h - 186f * dp; radius = rMed }
+        btnCrouch.apply { cx = w - 154f * dp; cy = h - 70f * dp; radius = rSmall }
+        btnMelee.apply { cx = w - 214f * dp; cy = h - 96f * dp; radius = rSmall }
+        btnGrenade.apply { cx = w - 216f * dp; cy = h - 162f * dp; radius = rSmall }
+        btnReload.apply { cx = w - 112f * dp; cy = h - 224f * dp; radius = rSmall }
+        btnSwap.apply { cx = w - 178f * dp; cy = h - 224f * dp; radius = rSmall }
 
-        btnPause.apply { cx = w - 32f * dp; cy = 30f * dp; radius = 19f * dp }
-        btnMute.apply { cx = w - 80f * dp; cy = 30f * dp; radius = 19f * dp }
+        btnPause.apply { cx = w - 30f * dp; cy = 28f * dp; radius = 18f * dp }
+        btnMute.apply { cx = w - 76f * dp; cy = 28f * dp; radius = 18f * dp }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -207,7 +205,7 @@ class HudView(
     private fun findButton(x: Float, y: Float): ActionBtn? {
         for (b in allButtons) {
             val dx = x - b.cx; val dy = y - b.cy
-            if (dx * dx + dy * dy <= (b.radius * 1.15f) * (b.radius * 1.15f)) return b
+            if (dx * dx + dy * dy <= (b.radius * 1.18f) * (b.radius * 1.18f)) return b
         }
         return null
     }
@@ -232,32 +230,27 @@ class HudView(
 
         if (world.damageVignette > 0.02f) {
             val a = (world.damageVignette * 145f).toInt().coerceIn(0, 160)
-            strokePaint.color = Color.argb(a, 208, 48, 38)
-            strokePaint.strokeWidth = 22f * dp
+            strokePaint.color = Color.argb(a, 212, 46, 38)
+            strokePaint.strokeWidth = 20f * dp
             canvas.drawRect(0f, 0f, w, h, strokePaint)
         }
 
-        drawMinimap(canvas, 16f * dp, 14f * dp, 90f * dp)
-        drawTopBar(canvas, w)
-        drawKillFeed(canvas, w - 16f * dp, 62f * dp)
+        drawMinimap(canvas, 16f * dp, 14f * dp, 84f * dp)
+        drawTopStatus(canvas, w)
+        drawKillFeed(canvas, w - 16f * dp, 58f * dp)
         drawBottomStatus(canvas, w, h)
         drawJoystick(canvas, h)
-        drawActionButtons(canvas)
+        drawFloatingControls(canvas)
 
         if (!p.alive) {
-            fillPaint.color = Color.argb(180, 10, 13, 17)
-            canvas.drawRect(w * 0.5f - 140f * dp, h * 0.42f, w * 0.5f + 140f * dp, h * 0.58f, fillPaint)
-            strokePaint.color = codGold
-            strokePaint.strokeWidth = 1.5f * dp
-            canvas.drawRect(w * 0.5f - 140f * dp, h * 0.42f, w * 0.5f + 140f * dp, h * 0.58f, strokePaint)
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = 18f * dp
+            textPaint.textSize = 24f * dp
             textPaint.color = offWhite
-            canvas.drawText("ELIMINATED", w * 0.5f, h * 0.49f, textPaint)
-            textPaint.textSize = 12.5f * dp
+            canvas.drawText("ELIMINATED", w * 0.5f, h * 0.48f, textPaint)
+            textPaint.textSize = 13f * dp
             textPaint.color = codGold
             val sub = if (world.isLanClientMode) "WAITING FOR RESPAWN..." else "RESPAWNING IN ${String.format("%.1f", p.respawnTimer)}s"
-            canvas.drawText(sub, w * 0.5f, h * 0.54f, textPaint)
+            canvas.drawText(sub, w * 0.5f, h * 0.535f, textPaint)
         }
     }
 
@@ -281,10 +274,10 @@ class HudView(
             addRect(0f, 0f, w, h, Path.Direction.CW)
             addCircle(cx, cy, r, Path.Direction.CCW)
         }
-        fillPaint.color = Color.argb(240, 8, 10, 12)
+        fillPaint.color = Color.argb(242, 7, 9, 12)
         c.drawPath(path, fillPaint)
 
-        strokePaint.color = Color.argb(210, 232, 236, 242)
+        strokePaint.color = Color.argb(215, 232, 236, 242)
         strokePaint.strokeWidth = 1.1f * dp
         c.drawCircle(cx, cy, r, strokePaint)
         c.drawLine(cx - r, cy, cx + r, cy, strokePaint)
@@ -311,64 +304,56 @@ class HudView(
     }
 
     private fun drawMinimap(c: Canvas, left: Float, top: Float, size: Float) {
-        fillPaint.color = glassPanel
-        c.drawRect(left, top, left + size, top + size, fillPaint)
-        strokePaint.color = Color.argb(115, 240, 244, 248)
-        strokePaint.strokeWidth = 1.0f * dp
-        c.drawRect(left, top, left + size, top + size, strokePaint)
-
+        // Ultra-subtle circular radar — no boxy square background
         val cx = left + size * 0.5f
         val cy = top + size * 0.5f
-        val scale = (size * 0.45f) / world.map.halfSize
+        val rad = size * 0.5f
+        fillPaint.color = Color.argb(72, 8, 11, 16)
+        c.drawCircle(cx, cy, rad, fillPaint)
+        strokePaint.color = Color.argb(105, 240, 244, 248)
+        strokePaint.strokeWidth = 1.0f * dp
+        c.drawCircle(cx, cy, rad, strokePaint)
 
+        val scale = (rad * 0.86f) / world.map.halfSize
         for (i in 1 until world.soldiers.size) {
             val b = world.soldiers[i]
             if (!b.alive) continue
-            val bx = (cx + b.pos.x * scale).coerceIn(left + 4f * dp, left + size - 4f * dp)
-            val by = (cy + b.pos.z * scale).coerceIn(top + 4f * dp, top + size - 4f * dp)
-            fillPaint.color = if (b.isRemoteHuman) codGold else Color.rgb(225, 76, 62)
-            c.drawCircle(bx, by, if (b.isRemoteHuman) 3.4f * dp else 2.5f * dp, fillPaint)
+            val dx = (b.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
+            val dy = (b.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
+            fillPaint.color = if (b.isRemoteHuman) codGold else Color.rgb(232, 72, 60)
+            c.drawCircle(cx + dx, cy + dy, if (b.isRemoteHuman) 3.2f * dp else 2.4f * dp, fillPaint)
         }
 
         val p = world.player
-        val px = (cx + p.pos.x * scale).coerceIn(left + 4f * dp, left + size - 4f * dp)
-        val py = (cy + p.pos.z * scale).coerceIn(top + 4f * dp, top + size - 4f * dp)
+        val px = cx + (p.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
+        val py = cy + (p.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
         fillPaint.color = offWhite
-        c.drawCircle(px, py, 3.2f * dp, fillPaint)
+        c.drawCircle(px, py, 3.0f * dp, fillPaint)
         strokePaint.color = codGold
         strokePaint.strokeWidth = 1.6f * dp
         c.drawLine(px, py, px - sin(p.yaw) * 8f * dp, py - cos(p.yaw) * 8f * dp, strokePaint)
     }
 
-    private fun drawTopBar(c: Canvas, w: Float) {
-        val barW = 240f * dp
-        val barH = 30f * dp
-        val left = (w - barW) * 0.5f
-        val top = 12f * dp
-        fillPaint.color = glassPanel
-        c.drawRect(left, top, left + barW, top + barH, fillPaint)
-        fillPaint.color = codGold
-        c.drawRect(left, top, left + barW, top + 2f * dp, fillPaint)
-
+    /** Borderless floating top status — zero background box */
+    private fun drawTopStatus(c: Canvas, w: Float) {
         val mins = (world.matchTimeRemaining / 60f).toInt()
         val secs = (world.matchTimeRemaining % 60f).toInt()
         val timeStr = String.format("%d:%02d", mins, secs)
 
-        textPaint.textSize = 12.5f * dp
-        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 14f * dp
         textPaint.color = codGold
-        c.drawText("KILLS ${world.player.kills}/${world.killTarget}", left + 12f * dp, top + 20f * dp, textPaint)
+        c.drawText("${world.player.kills} / ${world.killTarget}", w * 0.5f - 54f * dp, 28f * dp, textPaint)
 
-        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.textSize = 12f * dp
         textPaint.color = offWhite
-        c.drawText("${world.map.arenaType.displayName}  $timeStr", left + barW - 12f * dp, top + 20f * dp, textPaint)
+        c.drawText("${world.map.arenaType.displayName}   $timeStr", w * 0.5f + 42f * dp, 28f * dp, textPaint)
 
         val banner = world.lanBannerText
         if (banner.isNotEmpty()) {
-            textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 10f * dp
             textPaint.color = mutedSlate
-            c.drawText(banner, w * 0.5f, top + barH + 14f * dp, textPaint)
+            c.drawText(banner, w * 0.5f, 44f * dp, textPaint)
         }
     }
 
@@ -383,56 +368,45 @@ class HudView(
         }
     }
 
+    /** Borderless floating HP bar & ammo counter — zero background box */
     private fun drawBottomStatus(c: Canvas, w: Float, h: Float) {
         val p = world.player
-        val panelW = 236f * dp
-        val panelH = 48f * dp
-        val left = (w - panelW) * 0.5f
-        val top = h - panelH - 12f * dp
+        val barW = 196f * dp
+        val left = (w - barW) * 0.5f
+        val barY = h - 42f * dp
 
-        fillPaint.color = glassPanel
-        c.drawRect(left, top, left + panelW, top + panelH, fillPaint)
-        strokePaint.color = Color.argb(85, 240, 244, 248)
-        strokePaint.strokeWidth = 0.9f * dp
-        c.drawRect(left, top, left + panelW, top + panelH, strokePaint)
-
-        val hpBarL = left + 10f * dp
-        val hpBarT = top + 8f * dp
-        val hpBarW = panelW - 20f * dp
-        val hpBarH = 5.5f * dp
-        fillPaint.color = Color.argb(110, 70, 76, 84)
-        c.drawRect(hpBarL, hpBarT, hpBarL + hpBarW, hpBarT + hpBarH, fillPaint)
+        fillPaint.color = Color.argb(95, 0, 0, 0)
+        c.drawRect(left, barY, left + barW, barY + 4f * dp, fillPaint)
         val hpFrac = (p.hp / p.maxHp).coerceIn(0f, 1f)
         fillPaint.color = if (hpFrac > 0.35f) offWhite else Color.rgb(232, 68, 56)
-        c.drawRect(hpBarL, hpBarT, hpBarL + hpBarW * hpFrac, hpBarT + hpBarH, fillPaint)
+        c.drawRect(left, barY, left + barW * hpFrac, barY + 4f * dp, fillPaint)
 
         val slot = p.activeWeapon
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = 11f * dp
         textPaint.color = if (p.reloadTimer > 0f) codGold else mutedSlate
-        val statusLabel = if (p.reloadTimer > 0f) "RELOADING..." else slot.type.displayName
-        c.drawText(statusLabel, hpBarL, top + 34f * dp, textPaint)
+        val statusLabel = if (p.reloadTimer > 0f) "RELOADING" else slot.type.shortName
+        c.drawText(statusLabel, left, h - 18f * dp, textPaint)
 
         textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.textSize = 15.5f * dp
+        textPaint.textSize = 16.5f * dp
         textPaint.color = offWhite
-        c.drawText("${slot.ammoInMag} / ${slot.ammoReserve}", left + panelW - 10f * dp, top + 35f * dp, textPaint)
+        c.drawText("${slot.ammoInMag} / ${slot.ammoReserve}", left + barW, h - 16f * dp, textPaint)
     }
 
     private fun drawJoystick(c: Canvas, h: Float) {
-        val baseX = if (movePointerId != -1) moveOriginX else 92f * dp
-        val baseY = if (movePointerId != -1) moveOriginY else h - 92f * dp
+        val baseX = if (movePointerId != -1) moveOriginX else 90f * dp
+        val baseY = if (movePointerId != -1) moveOriginY else h - 90f * dp
         val thumbX = if (movePointerId != -1) moveThumbX else baseX
         val thumbY = if (movePointerId != -1) moveThumbY else baseY
 
-        fillPaint.color = Color.argb(52, 12, 16, 22)
-        c.drawCircle(baseX, baseY, 52f * dp, fillPaint)
-        strokePaint.color = Color.argb(110, 235, 240, 245)
-        strokePaint.strokeWidth = 1.1f * dp
-        c.drawCircle(baseX, baseY, 52f * dp, strokePaint)
+        // Pure ghost outline — zero filled dark background circle
+        strokePaint.color = Color.argb(if (movePointerId != -1) 135 else 75, 240, 244, 248)
+        strokePaint.strokeWidth = 1.2f * dp
+        c.drawCircle(baseX, baseY, 50f * dp, strokePaint)
 
-        fillPaint.color = if (movePointerId != -1) Color.argb(200, 244, 200, 66) else Color.argb(135, 238, 242, 246)
-        c.drawCircle(thumbX, thumbY, 18f * dp, fillPaint)
+        fillPaint.color = if (movePointerId != -1) Color.argb(215, 245, 200, 54) else Color.argb(145, 240, 244, 248)
+        c.drawCircle(thumbX, thumbY, 15f * dp, fillPaint)
     }
 
     private fun iconForButton(id: String): Drawable? = when (id) {
@@ -449,7 +423,12 @@ class HudView(
         else -> null
     }
 
-    private fun drawActionButtons(c: Canvas) {
+    /**
+     * Completely background-free floating tactical SVG controls:
+     * Zero opaque or dark button backgrounds — pure crisp floating vector icons
+     * with a subtle minimal ring only on Fire or active toggle states.
+     */
+    private fun drawFloatingControls(c: Canvas) {
         val p = world.player
         for (b in allButtons) {
             val active = b.pressed
@@ -458,35 +437,25 @@ class HudView(
                 || (b.id == "mute" && muted)
                 || (b.id == "reload" && p.reloadTimer > 0f)
 
-            fillPaint.color = when {
-                b.id == "fire" && active -> Color.argb(195, 244, 200, 66)
-                b.id == "fire" -> Color.argb(118, 244, 200, 66)
-                active -> Color.argb(95, 244, 200, 66)
-                else -> btnGlass
-            }
-            c.drawCircle(b.cx, b.cy, b.radius, fillPaint)
-
-            strokePaint.color = when {
-                b.id == "fire" -> codGold
-                active -> codGold
-                else -> btnRim
-            }
-            strokePaint.strokeWidth = (if (b.id == "fire") 2.0f else if (active) 1.8f else 1.1f) * dp
-            c.drawCircle(b.cx, b.cy, b.radius, strokePaint)
-
+            // Only draw a razor-thin minimalist ring when active/pressed (or subtle gold reticle ring on Fire)
             if (b.id == "fire") {
-                strokePaint.color = Color.argb(120, 245, 248, 250)
-                strokePaint.strokeWidth = 0.9f * dp
-                c.drawCircle(b.cx, b.cy, b.radius + 3.5f * dp, strokePaint)
+                strokePaint.color = if (active) codGold else Color.argb(150, 245, 200, 54)
+                strokePaint.strokeWidth = (if (active) 2.2f else 1.3f) * dp
+                c.drawCircle(b.cx, b.cy, b.radius * 0.92f, strokePaint)
+            } else if (active) {
+                strokePaint.color = codGold
+                strokePaint.strokeWidth = 1.6f * dp
+                c.drawCircle(b.cx, b.cy, b.radius * 0.92f, strokePaint)
             }
 
+            // Pure floating SVG icon directly over the 3D viewport
             val icon = iconForButton(b.id)
             if (icon != null) {
-                val pressScale = if (b.pressed) 0.88f else 1.0f
+                val pressScale = if (b.pressed) 0.86f else 1.0f
                 val iconRatio = when (b.id) {
-                    "fire" -> 0.70f
-                    "pause", "mute" -> 0.62f
-                    else -> 0.66f
+                    "fire" -> 0.78f
+                    "pause", "mute" -> 0.72f
+                    else -> 0.78f
                 }
                 val half = (b.radius * iconRatio * pressScale).toInt()
                 val left = (b.cx - half).toInt()
@@ -499,22 +468,18 @@ class HudView(
                     val spinDeg = ((System.currentTimeMillis() % 900L) / 900f) * 360f
                     c.rotate(spinDeg, b.cx, b.cy)
                 }
-                icon.alpha = if (b.id == "grenade" && p.grenades <= 0) 105 else 245
+                icon.alpha = if (b.id == "grenade" && p.grenades <= 0) 95 else 245
                 icon.setBounds(left, top, right, bottom)
                 icon.draw(c)
                 c.restore()
             }
 
+            // Clean floating grenade count number (no circle background)
             if (b.id == "grenade") {
-                val badgeR = 8f * dp
-                val bx = b.cx + b.radius * 0.68f
-                val by = b.cy + b.radius * 0.68f
-                fillPaint.color = if (p.grenades > 0) codGold else Color.rgb(65, 72, 80)
-                c.drawCircle(bx, by, badgeR, fillPaint)
                 textPaint.textAlign = Paint.Align.CENTER
-                textPaint.textSize = 9.5f * dp
-                textPaint.color = Color.rgb(12, 15, 19)
-                c.drawText("${p.grenades}", bx, by + textPaint.textSize * 0.35f, textPaint)
+                textPaint.textSize = 11f * dp
+                textPaint.color = if (p.grenades > 0) codGold else mutedSlate
+                c.drawText("${p.grenades}", b.cx + b.radius * 0.65f, b.cy + b.radius * 0.72f, textPaint)
             }
         }
     }

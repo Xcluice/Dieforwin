@@ -45,10 +45,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6.0
-          name: Dieforwin v1.6.0 — Borderless AAA UI & Background-Free Floating Controls
+          tag_name: v1.7.0
+          name: Dieforwin v1.7.0 — Settings, Customize Controls, Free Fire Gun Bar & Tap-Only HUD
           body: |
-            - Removed all boxy button backgrounds and modal cards across the entire game for a clean, cinematic borderless AAA interface
-            - Restyled in-game HUD controls into pure floating realistic SVG icons directly over the 3D arena (zero dark button circles), paired with a circular radar, floating HP bar, and crisp shadow-backed typography
-            - Restyled Main Lobby, Loadout, Local Wi-Fi LAN, Pause, Victory/Defeat Scoreboard, and Update screens with open full-screen layouts, hairline dividers, underlined inputs, and crisp gold-underlined action triggers
+            - Added a Settings screen on the Home lobby with adjustable Camera Sensitivity (30%–250%) and an interactive drag-and-drop Customize Controls HUD editor
+            - Added tap-only swipe protection so swiping across HUD buttons rotates the camera instead of accidentally triggering actions
+            - Replaced the bottom swap button with a Free Fire style dual-slot gun switcher at the top-right
+            - Moved the player HP bar to the top-center (top-medium) under the match score and timer
+            - Locked the movement joystick to a fixed anchor position so tapping elsewhere on the left no longer teleports it
           files: Dieforwin-release.apk

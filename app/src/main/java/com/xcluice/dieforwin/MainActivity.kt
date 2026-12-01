@@ -1,7 +1,10 @@
 package com.xcluice.dieforwin
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import com.xcluice.dieforwin.engine.GameRenderer
 import com.xcluice.dieforwin.engine.SoundEngine
@@ -37,6 +41,7 @@ import com.xcluice.dieforwin.ui.ReleaseUpdateInfo
 import com.xcluice.dieforwin.ui.UpdateChecker
 
 class MainActivity : Activity() {
+    private lateinit var prefs: SharedPreferences
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var camTogglePill: TextView
@@ -48,6 +53,8 @@ class MainActivity : Activity() {
 
     private lateinit var menuOverlay: FrameLayout
     private lateinit var loadoutOverlay: FrameLayout
+    private lateinit var settingsOverlay: FrameLayout
+    private lateinit var customizeOverlay: FrameLayout
     private lateinit var lanOverlay: FrameLayout
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
@@ -62,6 +69,13 @@ class MainActivity : Activity() {
     private lateinit var menuLeftCol: LinearLayout
     private lateinit var menuRightCol: LinearLayout
     private lateinit var menuBottomRow: LinearLayout
+
+    // Settings screen controls
+    private lateinit var sensValueLabel: TextView
+    private lateinit var sensSeekBar: SeekBar
+    private lateinit var settingsCamBtn: TextView
+    private lateinit var settingsAudioBtn: TextView
+    private lateinit var settingsLayoutStatus: TextView
 
     private lateinit var pauseTelemetry: TextView
     private lateinit var pauseViewBtn: TextView
@@ -86,6 +100,9 @@ class MainActivity : Activity() {
     private var lastObservedPhase = MatchPhase.MENU
     private var lanMenuOpen = false
     private var loadoutMenuOpen = false
+    private var settingsMenuOpen = false
+    private var customizeHudOpen = false
+    private var savedLayoutBackup = ""
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val lanRefreshRunnable = object : Runnable {
@@ -112,6 +129,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
 
+        prefs = getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
         sound = SoundEngine(this)
         val map = OutpostMap()
         world = GameWorld(map, sound)
@@ -150,10 +168,15 @@ class MainActivity : Activity() {
                 refreshDynamicLabels()
                 sound.muted
             }
-        )
+        ).apply {
+            cameraSensitivity = prefs.getFloat("cam_sensitivity", 1.0f).coerceIn(0.30f, 2.50f)
+            importLayoutString(prefs.getString("hud_layout_v1", "") ?: "")
+        }
 
         menuOverlay = buildBorderlessLobby()
         loadoutOverlay = buildLoadoutScreen()
+        settingsOverlay = buildSettingsScreen()
+        customizeOverlay = buildCustomizeControlsBar()
         lanOverlay = buildLanScreen()
         pauseOverlay = buildPauseScreen()
         matchOverOverlay = buildMatchOverScreen()
@@ -175,6 +198,8 @@ class MainActivity : Activity() {
 
         rootLayout.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(loadoutOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(settingsOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(customizeOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(pauseOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(matchOverOverlay, FrameLayout.LayoutParams(-1, -1))
@@ -319,6 +344,26 @@ class MainActivity : Activity() {
         if (::pauseAudioBtn.isInitialized) {
             pauseAudioBtn.text = if (sound.muted) "AUDIO  ·  MUTED" else "AUDIO  ·  ON"
         }
+        if (::sensValueLabel.isInitialized) {
+            val pct = (hudView.cameraSensitivity * 100f).toInt()
+            val tier = when {
+                pct < 75 -> "LOW"
+                pct <= 125 -> "STANDARD"
+                pct <= 185 -> "HIGH"
+                else -> "ULTRA"
+            }
+            sensValueLabel.text = "$pct%  ($tier)"
+        }
+        if (::settingsCamBtn.isInitialized) {
+            settingsCamBtn.text = "CAMERA  ·  $fpsLabel"
+        }
+        if (::settingsAudioBtn.isInitialized) {
+            settingsAudioBtn.text = if (sound.muted) "AUDIO  ·  OFF" else "AUDIO  ·  ON"
+            settingsAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
+        }
+        if (::settingsLayoutStatus.isInitialized) {
+            settingsLayoutStatus.text = if (hudView.hasCustomLayout()) "ACTIVE: CUSTOM LAYOUT" else "ACTIVE: DEFAULT LAYOUT"
+        }
     }
 
     // =========================================================================
@@ -359,7 +404,7 @@ class MainActivity : Activity() {
             leftMargin = dp(20); topMargin = dp(14)
         })
 
-        // Top-Right: Floating borderless utility links
+        // Top-Right: Floating borderless utility links + SETTINGS button on Home Screen
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         menuViewBtn = cleanText("1P FPS", 10.5f, colText, true).apply {
             letterSpacing = 0.10f
@@ -371,12 +416,23 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
+        val menuSettingsBtn = cleanText("SETTINGS", 10.5f, colText, true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener {
+                settingsMenuOpen = true
+                refreshDynamicLabels()
+                syncOverlays()
+            }
+        }
         val verText = cleanText("v${BuildConfig.VERSION_NAME}", 10f, colMuted, false).apply {
             setPadding(dp(8), dp(6), 0, dp(6))
         }
         topRight.addView(menuViewBtn)
         topRight.addView(cleanText("·", 12f, colMuted, false))
         topRight.addView(menuAudioBtn)
+        topRight.addView(cleanText("·", 12f, colMuted, false))
+        topRight.addView(menuSettingsBtn)
         topRight.addView(cleanText("·", 12f, colMuted, false))
         topRight.addView(verText)
         wrap.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
@@ -487,6 +543,171 @@ class MainActivity : Activity() {
         menuBottomRow.addView(playTrigger)
         wrap.addView(menuBottomRow, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
+        return wrap
+    }
+
+    // =========================================================================
+    // 1B. BORDERLESS SETTINGS SCREEN (CAMERA SENSITIVITY + CUSTOMIZE CONTROLS)
+    // =========================================================================
+    private fun buildSettingsScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(36), dp(22), dp(36), dp(22))
+        }
+
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(cleanText("SETTINGS", 22f, colText, true).apply { letterSpacing = 0.20f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("DONE  ▸", 13.5f, colGold, colGold) {
+            settingsMenuOpen = false
+            prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
+            refreshDynamicLabels()
+            syncOverlays()
+        })
+        root.addView(header)
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(20) })
+
+        val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        // Left column: Camera Sensitivity
+        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        leftCol.addView(cleanText("CAMERA SENSITIVITY", 12f, colGold, true).apply { letterSpacing = 0.14f })
+        sensValueLabel = cleanText("100%  (STANDARD)", 14f, colText, true).apply {
+            letterSpacing = 0.08f
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        leftCol.addView(sensValueLabel)
+
+        sensSeekBar = SeekBar(this).apply {
+            max = 220 // 30% to 250% -> progress 0..220 => (30 + progress) / 100f
+            progress = ((hudView.cameraSensitivity * 100f).toInt() - 30).coerceIn(0, 220)
+            progressTintList = ColorStateList.valueOf(colGold)
+            thumbTintList = ColorStateList.valueOf(colGold)
+            progressBackgroundTintList = ColorStateList.valueOf(colHairline)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
+                    hudView.cameraSensitivity = (30 + prog) / 100f
+                    refreshDynamicLabels()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
+                }
+            })
+        }
+        leftCol.addView(sensSeekBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val sensStepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sensStepRow.addView(ghostButton("-10%", 11.5f, colMuted, null) {
+            val next = (hudView.cameraSensitivity - 0.10f).coerceIn(0.30f, 2.50f)
+            hudView.cameraSensitivity = next
+            sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
+            prefs.edit().putFloat("cam_sensitivity", next).apply()
+            refreshDynamicLabels()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        sensStepRow.addView(ghostButton("RESET 100%", 11.5f, colText, null) {
+            hudView.cameraSensitivity = 1.0f
+            sensSeekBar.progress = 70
+            prefs.edit().putFloat("cam_sensitivity", 1.0f).apply()
+            refreshDynamicLabels()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        sensStepRow.addView(ghostButton("+10%", 11.5f, colMuted, null) {
+            val next = (hudView.cameraSensitivity + 0.10f).coerceIn(0.30f, 2.50f)
+            hudView.cameraSensitivity = next
+            sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
+            prefs.edit().putFloat("cam_sensitivity", next).apply()
+            refreshDynamicLabels()
+        })
+        leftCol.addView(sensStepRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+
+        // Quick camera & audio switches
+        val prefRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        settingsCamBtn = cleanText("CAMERA  ·  1P FPS", 11.5f, colText, true).apply {
+            letterSpacing = 0.10f
+            setPadding(0, dp(6), dp(14), dp(6))
+            setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
+        }
+        settingsAudioBtn = cleanText("AUDIO  ·  ON", 11.5f, colGold, true).apply {
+            letterSpacing = 0.10f
+            setPadding(dp(10), dp(6), 0, dp(6))
+            setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
+        }
+        prefRow.addView(settingsCamBtn)
+        prefRow.addView(cleanText("·", 12f, colMuted, false))
+        prefRow.addView(settingsAudioBtn)
+        leftCol.addView(prefRow)
+
+        // Right column: Customize Controls (Interactive Drag & Drop HUD Editor)
+        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rightCol.addView(cleanText("CUSTOMIZE CONTROLS", 12f, colGold, true).apply { letterSpacing = 0.14f })
+        settingsLayoutStatus = cleanText("ACTIVE: DEFAULT LAYOUT", 11f, colMuted, false).apply {
+            letterSpacing = 0.08f
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        rightCol.addView(settingsLayoutStatus)
+        rightCol.addView(cleanText(
+            "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Fixed Joystick, and the Free Fire Gun Bar anywhere on screen.",
+            11f, colText, false
+        ).apply { setPadding(0, 0, 0, dp(16)) })
+
+        rightCol.addView(ghostButton("EDIT HUD LAYOUT  ▸", 14.5f, colGold, colGold) {
+            savedLayoutBackup = hudView.exportLayoutString()
+            settingsMenuOpen = false
+            customizeHudOpen = true
+            hudView.editMode = true
+            syncOverlays()
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(10) })
+
+        rightCol.addView(ghostButton("RESET DEFAULT CONTROLS", 11.5f, colMuted, null) {
+            hudView.resetLayoutToDefaults()
+            prefs.edit().remove("hud_layout_v1").apply()
+            refreshDynamicLabels()
+        }, LinearLayout.LayoutParams(-2, -2))
+
+        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(28) })
+        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(195)).apply { rightMargin = dp(28) })
+        cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(cols)
+
+        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
+        return wrap
+    }
+
+    /** Floating borderless top-center toolbar while dragging controls in Customize Controls mode */
+    private fun buildCustomizeControlsBar(): FrameLayout {
+        val wrap = FrameLayout(this)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+        }
+        bar.addView(cleanText("DRAG ANY CONTROL TO MOVE", 11f, colText, true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, 0, dp(18), 0)
+        })
+        bar.addView(ghostButton("RESET", 11.5f, colMuted, null) {
+            hudView.resetLayoutToDefaults()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        bar.addView(ghostButton("CANCEL", 11.5f, colCrimson, null) {
+            hudView.importLayoutString(savedLayoutBackup)
+            hudView.editMode = false
+            customizeHudOpen = false
+            settingsMenuOpen = true
+            refreshDynamicLabels()
+            syncOverlays()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
+        bar.addView(ghostButton("SAVE LAYOUT  ▸", 12.5f, colGold, colGold) {
+            prefs.edit().putString("hud_layout_v1", hudView.exportLayoutString()).apply()
+            hudView.editMode = false
+            customizeHudOpen = false
+            settingsMenuOpen = true
+            refreshDynamicLabels()
+            syncOverlays()
+        })
+
+        wrap.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(14)
+        })
         return wrap
     }
 
@@ -890,7 +1111,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncOverlays() {
-        val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen
+        val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen
         animateVisibility(menuOverlay, showMain)
         if (showMain) {
             menuLeftCol.translationX = -dp(16).toFloat(); menuLeftCol.alpha = 0f
@@ -901,6 +1122,8 @@ class MainActivity : Activity() {
             menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
         }
         animateVisibility(loadoutOverlay, world.phase == MatchPhase.MENU && loadoutMenuOpen)
+        animateVisibility(settingsOverlay, world.phase == MatchPhase.MENU && settingsMenuOpen)
+        animateVisibility(customizeOverlay, world.phase == MatchPhase.MENU && customizeHudOpen)
         animateVisibility(lanOverlay, world.phase == MatchPhase.MENU && lanMenuOpen)
 
         val paused = world.phase == MatchPhase.PAUSED
@@ -958,6 +1181,8 @@ class MainActivity : Activity() {
         super.onDestroy()
         lanMenuOpen = false
         loadoutMenuOpen = false
+        settingsMenuOpen = false
+        customizeHudOpen = false
         lan.stop()
         sound.release()
     }

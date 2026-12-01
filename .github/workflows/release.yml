@@ -45,10 +45,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: Dieforwin v1.4.0 — Exact COD UI/Buttons & 3 Playable 3D Maps
+          tag_name: v1.5.0
+          name: Dieforwin v1.5.0 — Complete Call of Duty Mobile Menu Overhaul
           body: |
-            - Replaced muddy rust accent with authentic Call of Duty Tactical Gold (#F4C842), crisp hairline white borders, sharp 2dp military buttons, and frosted translucent glass panels so the operator hangar backdrop shines cleanly
-            - Upgraded in-game HUD to exact COD Mobile translucent smoky-glass control buttons with crisp off-white rims, golden-glass Fire halo ring, and clean top/bottom tactical bars
-            - Added 3 playable 3D Arena Maps selectable right from the COD Lobby: OUTPOST (Bunker/Tunnel/Tower), SHIPMENT (tight COD-style shipping container CQC chaos with climbable roofs), and CATACOMBS (Mini Militia multi-level sunken pit, elevated catwalks, and skybridge)
+            - Completely rebuilt the Main Lobby to match Call of Duty Mobile's signature layout: center-framed golden-dusk operator backdrop, top-left profile plate with yellow XP bar, left feature cards (Equipped Loadout & Match Rules), right stacked Mode Cards (Multiplayer LAN, Offline Match, Switch Map), and bottom bar with bright COD gold-yellow LOADOUT & PLAY buttons flanking a 4-tab glass strip
+            - Overhauled EVERY screen to match COD Mobile: Gunsmith Loadout (with EQUIPPED badges & gold stat bars), 2-column Private Room LAN Lobby, Pause Menu (with live match telemetry & camera/audio quick toggles), Victory/Defeat Post-Match Scoreboard (with RANK / OPERATOR / KILLS / DEATHS / K/D table), and Force Update screen
           files: Dieforwin-release.apk

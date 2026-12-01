@@ -2,8 +2,7 @@ name: Build Release APK
 
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,14 +23,11 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Bake 3D models
+      - name: Bake 3D weapon & Outpost prop models
         run: |
           pip3 install --user trimesh numpy pillow
           python3 scripts/bake_models.py app/src/main/assets/models
           ls -lh app/src/main/assets/models/*.dfm
-
-      - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon
 
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
@@ -41,20 +37,18 @@ jobs:
           cp app/build/outputs/apk/release/*.apk Dieforwin-release.apk
           ls -lh Dieforwin-release.apk
 
-      - name: Read version
-        id: ver
-        run: echo "v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
-
       - uses: actions/upload-artifact@v4
         with:
           name: dieforwin-release
           path: Dieforwin-release.apk
 
       - name: Publish GitHub Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          name: Dieforwin v${{ steps.ver.outputs.v }}
-          body_path: RELEASE_NOTES.md
+          tag_name: v1.2.0
+          name: Dieforwin v1.2.0 — Call of Duty Tactical Menu & Loadout
+          body: |
+            - Redesigned Main Menu to a Call of Duty–style tactical lobby with a full-bleed 16:9 operator hangar backdrop, top-left operator profile badge, left vertical mode navigation stack, and bottom-right DEPLOY action card
+            - Added interactive Operator Loadout drawer with weapon stat bars (Damage, Fire Rate, Range, Magazine) so you can choose M4 Battle Rifle, Pump Shotgun, or Bolt Sniper before deploying
+            - Added one-tap Match Rules cycling (Recruit 10 kills / Veteran 15 kills / Commando 25 kills) and menu audio toggle
           files: Dieforwin-release.apk

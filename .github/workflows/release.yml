@@ -45,12 +45,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.0
-          name: Dieforwin v1.7.0 — Settings, Customize Controls, Free Fire Gun Bar & Tap-Only HUD
+          tag_name: v1.7.1
+          name: Dieforwin v1.7.1 — Compact Menu Buttons & Fixed Screen Alignment
           body: |
-            - Added a Settings screen on the Home lobby with adjustable Camera Sensitivity (30%–250%) and an interactive drag-and-drop Customize Controls HUD editor
-            - Added tap-only swipe protection so swiping across HUD buttons rotates the camera instead of accidentally triggering actions
-            - Replaced the bottom swap button with a Free Fire style dual-slot gun switcher at the top-right
-            - Moved the player HP bar to the top-center (top-medium) under the match score and timer
-            - Locked the movement joystick to a fixed anchor position so tapping elsewhere on the left no longer teleports it
+            - Fixed all menu and overlay buttons stretching too wide by attaching crisp gold underlines directly to compact wrap-content labels
+            - Re-anchored the Home Lobby into a clean 3-band layout (Top Bar, Left/Right Side Columns, Bottom Bar) so buttons stay properly positioned on every landscape phone aspect ratio
+            - Tightened button sizing, spacing, and alignment across Settings, Loadout, Local Wi-Fi LAN, Pause, Victory/Defeat, Customize Controls, and Update screens
           files: Dieforwin-release.apk

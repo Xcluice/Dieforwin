@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Bundle
@@ -116,7 +117,7 @@ class MainActivity : Activity() {
     }
 
     // Pure borderless AAA typographic palette — zero boxy button fills!
-    private val colFullScrim = Color.parseColor("#E0070A0F")
+    private val colFullScrim = Color.parseColor("#E4070A0F")
     private val colHairline = Color.parseColor("#38FFFFFF")
     private val colText = Color.parseColor("#F5F7FA")
     private val colMuted = Color.parseColor("#9DA8B8")
@@ -224,36 +225,38 @@ class MainActivity : Activity() {
             textSize = sizeSp
             setTextColor(color)
             typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(215, 0, 0, 0))
+            setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(220, 0, 0, 0))
+            isSingleLine = true
         }
 
-    /** Background-free clickable text button with subtle press glide and optional gold underline */
+    /** Underline-only drawable attached directly to TextView so it NEVER stretches wider than the text */
+    private fun underlineDrawable(color: Int): LayerDrawable {
+        val bar = GradientDrawable().apply { setColor(color) }
+        return LayerDrawable(arrayOf(bar)).apply {
+            setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+            setLayerHeight(0, dp(2))
+        }
+    }
+
+    /** Compact, background-free clickable text button (strictly wraps text width, never stretches) */
     private fun ghostButton(
         label: String,
         sizeSp: Float = 13f,
         color: Int = colText,
         underlineColor: Int? = null,
         onClick: () -> Unit
-    ): LinearLayout {
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(6), dp(8), dp(6), dp(6))
-            setOnClickListener {
-                animate().alpha(0.55f).scaleX(0.96f).scaleY(0.96f).setDuration(60).withEndAction {
-                    animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(90).start()
-                    onClick()
-                }.start()
-            }
-        }
-        val tv = cleanText(label, sizeSp, color, true).apply { letterSpacing = 0.14f }
-        wrap.addView(tv)
+    ): TextView = cleanText(label, sizeSp, color, true).apply {
+        letterSpacing = 0.06f
+        setPadding(dp(4), dp(6), dp(4), if (underlineColor != null) dp(8) else dp(6))
         if (underlineColor != null) {
-            wrap.addView(View(this).apply { setBackgroundColor(underlineColor) }, LinearLayout.LayoutParams(-1, dp(2)).apply {
-                topMargin = dp(4)
-            })
+            background = underlineDrawable(underlineColor)
         }
-        return wrap
+        setOnClickListener {
+            animate().alpha(0.55f).scaleX(0.95f).scaleY(0.95f).setDuration(55).withEndAction {
+                animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(85).start()
+                onClick()
+            }.start()
+        }
     }
 
     private fun hairlineH(color: Int = colHairline): View = View(this).apply { setBackgroundColor(color) }
@@ -303,7 +306,7 @@ class MainActivity : Activity() {
 
     private fun openLanLobby() {
         lanMenuOpen = true
-        lanIpLabel.text = "LOCAL WI-FI IP  ·  ${lan.getLocalIpAddress()}"
+        lanIpLabel.text = "LOCAL WI-FI IP · ${lan.getLocalIpAddress()}"
         lan.startDiscoveryListener()
         refreshDynamicLabels()
         syncOverlays()
@@ -317,57 +320,57 @@ class MainActivity : Activity() {
             camTogglePill.setTextColor(if (renderer.firstPerson) colGold else colText)
         }
         if (::menuAudioBtn.isInitialized) {
-            menuAudioBtn.text = if (sound.muted) "AUDIO OFF" else "AUDIO ON"
+            menuAudioBtn.text = if (sound.muted) "SFX OFF" else "SFX ON"
             menuAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
         }
         if (::menuViewBtn.isInitialized) {
             menuViewBtn.text = fpsLabel
         }
         if (::menuMapValue.isInitialized) {
-            menuMapValue.text = "${selectedArena.displayName}  ·  ${selectedArena.subtitle}"
+            menuMapValue.text = "${selectedArena.displayName} · ${selectedArena.subtitle}"
         }
         if (::menuLoadoutValue.isInitialized) {
-            menuLoadoutValue.text = "${selectedPrimary.displayName}  +  PISTOL"
+            menuLoadoutValue.text = "${selectedPrimary.shortName} + PISTOL"
         }
         if (::menuRulesValue.isInitialized) {
-            menuRulesValue.text = "${selectedDifficulty.label}  ·  $selectedKills KILLS"
+            menuRulesValue.text = "${selectedDifficulty.label} · $selectedKills KILLS"
         }
         if (::menuDeployMeta.isInitialized) {
-            menuDeployMeta.text = "${selectedArena.displayName}  /  ${selectedPrimary.shortName}  /  ${selectedDifficulty.label}"
+            menuDeployMeta.text = "${selectedArena.displayName} / ${selectedPrimary.shortName} / ${selectedDifficulty.label}"
         }
         if (::lanArenaBtn.isInitialized) {
-            lanArenaBtn.text = "ARENA: ${selectedArena.displayName}"
+            lanArenaBtn.text = "MAP: ${selectedArena.displayName}"
         }
         if (::pauseViewBtn.isInitialized) {
-            pauseViewBtn.text = "CAMERA  ·  $fpsLabel"
+            pauseViewBtn.text = "CAM · $fpsLabel"
         }
         if (::pauseAudioBtn.isInitialized) {
-            pauseAudioBtn.text = if (sound.muted) "AUDIO  ·  MUTED" else "AUDIO  ·  ON"
+            pauseAudioBtn.text = if (sound.muted) "SFX · OFF" else "SFX · ON"
         }
         if (::sensValueLabel.isInitialized) {
             val pct = (hudView.cameraSensitivity * 100f).toInt()
             val tier = when {
                 pct < 75 -> "LOW"
-                pct <= 125 -> "STANDARD"
+                pct <= 125 -> "NORMAL"
                 pct <= 185 -> "HIGH"
                 else -> "ULTRA"
             }
-            sensValueLabel.text = "$pct%  ($tier)"
+            sensValueLabel.text = "$pct% ($tier)"
         }
         if (::settingsCamBtn.isInitialized) {
-            settingsCamBtn.text = "CAMERA  ·  $fpsLabel"
+            settingsCamBtn.text = "CAM · $fpsLabel"
         }
         if (::settingsAudioBtn.isInitialized) {
-            settingsAudioBtn.text = if (sound.muted) "AUDIO  ·  OFF" else "AUDIO  ·  ON"
+            settingsAudioBtn.text = if (sound.muted) "SFX · OFF" else "SFX · ON"
             settingsAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
         }
         if (::settingsLayoutStatus.isInitialized) {
-            settingsLayoutStatus.text = if (hudView.hasCustomLayout()) "ACTIVE: CUSTOM LAYOUT" else "ACTIVE: DEFAULT LAYOUT"
+            settingsLayoutStatus.text = if (hudView.hasCustomLayout()) "CUSTOM HUD ACTIVE" else "DEFAULT HUD ACTIVE"
         }
     }
 
     // =========================================================================
-    // 1. BORDERLESS CINEMATIC MAIN LOBBY (ZERO BUTTON BACKGROUNDS!)
+    // 1. BORDERLESS CINEMATIC MAIN LOBBY (COMPACT, PROPERLY ANCHORED)
     // =========================================================================
     private fun buildBorderlessLobby(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colDarkInk) }
@@ -378,171 +381,166 @@ class MainActivity : Activity() {
         }
         wrap.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
-        // Atmospheric edge vignettes so pure floating typography is razor-sharp while hero shines dead-center
+        // Atmospheric edge vignettes so floating typography stays sharp while hero shines in the center
         wrap.addView(View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#C806080C"), Color.parseColor("#4406080C"), Color.TRANSPARENT, Color.parseColor("#B806080C"))
+                intArrayOf(Color.parseColor("#CC06080C"), Color.parseColor("#3806080C"), Color.TRANSPARENT, Color.parseColor("#C006080C"))
             )
         }, FrameLayout.LayoutParams(-1, -1))
 
         wrap.addView(View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.parseColor("#D406080C"), Color.TRANSPARENT)
+                intArrayOf(Color.parseColor("#D806080C"), Color.TRANSPARENT)
             )
-        }, FrameLayout.LayoutParams(-1, dp(105), Gravity.BOTTOM))
+        }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
 
-        // Top-Left: Floating Operator Header + thin gold accent bar (no box!)
+        // Structured 3-band layout (Top Bar -> Middle Side Columns -> Bottom Bar) so nothing overlaps
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+        }
+
+        // --- TOP BAR ---
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         val topLeft = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        topLeft.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(3), dp(28)))
-        val idCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
-        idCol.addView(cleanText("DIEFORWIN", 15f, colText, true).apply { letterSpacing = 0.22f })
-        idCol.addView(cleanText("OPERATOR  ·  RANK 01", 9f, colGold, true).apply { letterSpacing = 0.12f })
+        topLeft.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(3), dp(24)))
+        val idCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        idCol.addView(cleanText("DIEFORWIN", 14f, colText, true).apply { letterSpacing = 0.12f })
+        idCol.addView(cleanText("RANK 01 · v${BuildConfig.VERSION_NAME}", 9f, colGold, true).apply { letterSpacing = 0.06f })
         topLeft.addView(idCol)
-        wrap.addView(topLeft, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(20); topMargin = dp(14)
-        })
 
-        // Top-Right: Floating borderless utility links + SETTINGS button on Home Screen
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        menuViewBtn = cleanText("1P FPS", 10.5f, colText, true).apply {
-            letterSpacing = 0.10f
+        menuViewBtn = cleanText("1P FPS", 11f, colText, true).apply {
+            letterSpacing = 0.05f
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
         }
-        menuAudioBtn = cleanText("AUDIO ON", 10.5f, colGold, true).apply {
-            letterSpacing = 0.10f
+        menuAudioBtn = cleanText("SFX ON", 11f, colGold, true).apply {
+            letterSpacing = 0.05f
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
-        val menuSettingsBtn = cleanText("SETTINGS", 10.5f, colText, true).apply {
-            letterSpacing = 0.12f
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            setOnClickListener {
-                settingsMenuOpen = true
-                refreshDynamicLabels()
-                syncOverlays()
-            }
-        }
-        val verText = cleanText("v${BuildConfig.VERSION_NAME}", 10f, colMuted, false).apply {
-            setPadding(dp(8), dp(6), 0, dp(6))
+        val menuSettingsBtn = ghostButton("SETTINGS", 11f, colText, colGold) {
+            settingsMenuOpen = true
+            refreshDynamicLabels()
+            syncOverlays()
         }
         topRight.addView(menuViewBtn)
-        topRight.addView(cleanText("·", 12f, colMuted, false))
+        topRight.addView(cleanText("·", 11f, colMuted, false))
         topRight.addView(menuAudioBtn)
-        topRight.addView(cleanText("·", 12f, colMuted, false))
-        topRight.addView(menuSettingsBtn)
-        topRight.addView(cleanText("·", 12f, colMuted, false))
-        topRight.addView(verText)
-        wrap.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            rightMargin = dp(20); topMargin = dp(14)
-        })
+        topRight.addView(cleanText("·", 11f, colMuted, false).apply { setPadding(0, 0, dp(6), 0) })
+        topRight.addView(menuSettingsBtn, LinearLayout.LayoutParams(-2, -2))
 
-        // Left floating borderless configuration stack (zero boxes!)
+        topBar.addView(topLeft, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(topRight, LinearLayout.LayoutParams(-2, -2))
+        shell.addView(topBar, LinearLayout.LayoutParams(-1, -2))
+
+        // --- MIDDLE BAND (Left Stack + Center Hero Open Space + Right Stack) ---
+        val midRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         menuLeftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        fun floatingItem(tag: String, value: String, accent: Boolean, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        fun leftMenuItem(tag: String, value: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(8), dp(10), dp(8))
+                setPadding(0, dp(7), dp(12), dp(7))
                 setOnClickListener {
-                    animate().translationX(dp(6).toFloat()).setDuration(55).withEndAction {
+                    animate().translationX(dp(5).toFloat()).setDuration(55).withEndAction {
                         animate().translationX(0f).setDuration(85).start()
                         onClick()
                     }.start()
                 }
             }
-            val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            if (accent) {
-                titleRow.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(12), dp(2)).apply { rightMargin = dp(7) })
-            }
-            titleRow.addView(cleanText(tag, 13f, if (accent) colGold else colText, true).apply { letterSpacing = 0.14f })
+            item.addView(cleanText(tag, 12.5f, colText, true).apply { letterSpacing = 0.08f })
             val valTv = cleanText(value, 9.5f, colMuted, false).apply {
-                letterSpacing = 0.06f
-                setPadding(if (accent) dp(19) else 0, dp(2), 0, 0)
+                letterSpacing = 0.03f
+                setPadding(0, dp(1), 0, 0)
             }
-            item.addView(titleRow)
             item.addView(valTv)
             return Pair(item, valTv)
         }
 
-        val (mapItem, mapVal) = floatingItem("ARENA MAP", "${selectedArena.displayName}  ·  ${selectedArena.subtitle}", false) { cycleArena() }
-        val (loadoutItem, loadoutVal) = floatingItem("LOADOUT", "${selectedPrimary.displayName}  +  PISTOL", false) {
+        val (mapItem, mapVal) = leftMenuItem("MAP", "${selectedArena.displayName} · ${selectedArena.subtitle}") { cycleArena() }
+        val (loadoutItem, loadoutVal) = leftMenuItem("LOADOUT", "${selectedPrimary.shortName} + PISTOL") {
             loadoutMenuOpen = true
             syncOverlays()
         }
-        val (rulesItem, rulesVal) = floatingItem("MATCH RULES", "${selectedDifficulty.label}  ·  $selectedKills KILLS", false) { cycleRules() }
+        val (rulesItem, rulesVal) = leftMenuItem("RULES", "${selectedDifficulty.label} · $selectedKills KILLS") { cycleRules() }
         menuMapValue = mapVal
         menuLoadoutValue = loadoutVal
         menuRulesValue = rulesVal
 
-        menuLeftCol.addView(mapItem)
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(160), dp(1)))
-        menuLeftCol.addView(loadoutItem)
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(160), dp(1)))
-        menuLeftCol.addView(rulesItem)
+        menuLeftCol.addView(mapItem, LinearLayout.LayoutParams(-2, -2))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(120), dp(1)))
+        menuLeftCol.addView(loadoutItem, LinearLayout.LayoutParams(-2, -2))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(120), dp(1)))
+        menuLeftCol.addView(rulesItem, LinearLayout.LayoutParams(-2, -2))
 
-        wrap.addView(menuLeftCol, FrameLayout.LayoutParams(dp(230), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
-            leftMargin = dp(22)
-        })
-
-        // Right floating borderless mode selector (zero boxes!)
         menuRightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
         }
 
-        fun rightModeLink(title: String, sub: String, highlightGold: Boolean, onClick: () -> Unit): LinearLayout {
+        fun rightModeItem(title: String, sub: String, highlightGold: Boolean, onClick: () -> Unit): LinearLayout {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
-                setPadding(dp(10), dp(10), 0, dp(10))
+                setPadding(dp(12), dp(8), 0, dp(8))
                 setOnClickListener {
-                    animate().translationX(-dp(6).toFloat()).setDuration(55).withEndAction {
+                    animate().translationX(-dp(5).toFloat()).setDuration(55).withEndAction {
                         animate().translationX(0f).setDuration(85).start()
                         onClick()
                     }.start()
                 }
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            row.addView(cleanText(title, 15.5f, if (highlightGold) colGold else colText, true).apply { letterSpacing = 0.16f })
+            row.addView(cleanText(title, 14f, if (highlightGold) colGold else colText, true).apply { letterSpacing = 0.08f })
             row.addView(View(this).apply {
                 setBackgroundColor(if (highlightGold) colGold else Color.parseColor("#88FFFFFF"))
-            }, LinearLayout.LayoutParams(dp(3), dp(16)).apply { leftMargin = dp(9) })
-            item.addView(row)
+            }, LinearLayout.LayoutParams(dp(3), dp(14)).apply { leftMargin = dp(8) })
+            item.addView(row, LinearLayout.LayoutParams(-2, -2))
             item.addView(cleanText(sub, 9f, colMuted, false).apply {
-                letterSpacing = 0.08f
-                setPadding(0, dp(2), dp(12), 0)
+                letterSpacing = 0.04f
+                setPadding(0, dp(1), dp(11), 0)
             })
             return item
         }
 
-        menuRightCol.addView(rightModeLink("MULTIPLAYER", "LOCAL WI-FI & HOTSPOT LAN", true) { openLanLobby() })
-        menuRightCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(170), dp(1)))
-        menuRightCol.addView(rightModeLink("SKIRMISH", "OFFLINE BOT DEATHMATCH", false) { launchOfflineMatch() })
+        menuRightCol.addView(rightModeItem("MULTIPLAYER", "LOCAL WI-FI LAN", true) { openLanLobby() }, LinearLayout.LayoutParams(-2, -2))
+        menuRightCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(125), dp(1)))
+        menuRightCol.addView(rightModeItem("SKIRMISH", "OFFLINE BOTS", false) { launchOfflineMatch() }, LinearLayout.LayoutParams(-2, -2))
 
-        wrap.addView(menuRightCol, FrameLayout.LayoutParams(dp(220), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply {
-            rightMargin = dp(22)
-        })
+        midRow.addView(menuLeftCol, LinearLayout.LayoutParams(-2, -2))
+        midRow.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
+        midRow.addView(menuRightCol, LinearLayout.LayoutParams(-2, -2))
+        shell.addView(midRow, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Bottom borderless bar: Left subtle meta, Right iconic gold-underlined PLAY trigger
+        // --- BOTTOM BAR ---
         menuBottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), 0, dp(22), dp(14))
         }
         menuDeployMeta = cleanText(
-            "${selectedArena.displayName}  /  ${selectedPrimary.shortName}  /  ${selectedDifficulty.label}",
+            "${selectedArena.displayName} / ${selectedPrimary.shortName} / ${selectedDifficulty.label}",
             10f, colMuted, true
-        ).apply { letterSpacing = 0.12f }
+        ).apply { letterSpacing = 0.06f }
 
-        val playTrigger = ghostButton("DEPLOY  ▸", 17.5f, colGold, colGold) { launchOfflineMatch() }
+        val playTrigger = ghostButton("DEPLOY ▸", 16f, colGold, colGold) { launchOfflineMatch() }
 
         menuBottomRow.addView(menuDeployMeta, LinearLayout.LayoutParams(0, -2, 1f))
-        menuBottomRow.addView(playTrigger)
-        wrap.addView(menuBottomRow, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        menuBottomRow.addView(playTrigger, LinearLayout.LayoutParams(-2, -2))
+        shell.addView(menuBottomRow, LinearLayout.LayoutParams(-1, -2))
 
+        wrap.addView(shell, FrameLayout.LayoutParams(-1, -1))
         return wrap
     }
 
@@ -553,33 +551,32 @@ class MainActivity : Activity() {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(36), dp(22), dp(36), dp(22))
+            setPadding(dp(28), dp(16), dp(28), dp(16))
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(cleanText("SETTINGS", 22f, colText, true).apply { letterSpacing = 0.20f }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(ghostButton("DONE  ▸", 13.5f, colGold, colGold) {
+        header.addView(cleanText("SETTINGS", 18f, colText, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("DONE ▸", 12.5f, colGold, colGold) {
             settingsMenuOpen = false
             prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
             refreshDynamicLabels()
             syncOverlays()
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
         root.addView(header)
-        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(20) })
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(16) })
 
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
         // Left column: Camera Sensitivity
         val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        leftCol.addView(cleanText("CAMERA SENSITIVITY", 12f, colGold, true).apply { letterSpacing = 0.14f })
-        sensValueLabel = cleanText("100%  (STANDARD)", 14f, colText, true).apply {
-            letterSpacing = 0.08f
-            setPadding(0, dp(6), 0, dp(10))
+        leftCol.addView(cleanText("CAMERA SENSITIVITY", 11f, colGold, true).apply { letterSpacing = 0.08f })
+        sensValueLabel = cleanText("100% (NORMAL)", 13.5f, colText, true).apply {
+            setPadding(0, dp(4), 0, dp(8))
         }
         leftCol.addView(sensValueLabel)
 
         sensSeekBar = SeekBar(this).apply {
-            max = 220 // 30% to 250% -> progress 0..220 => (30 + progress) / 100f
+            max = 220 // 30%..250%
             progress = ((hudView.cameraSensitivity * 100f).toInt() - 30).coerceIn(0, 220)
             progressTintList = ColorStateList.valueOf(colGold)
             thumbTintList = ColorStateList.valueOf(colGold)
@@ -598,74 +595,75 @@ class MainActivity : Activity() {
         leftCol.addView(sensSeekBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         val sensStepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        sensStepRow.addView(ghostButton("-10%", 11.5f, colMuted, null) {
+        sensStepRow.addView(ghostButton("-10%", 11f, colMuted, null) {
             val next = (hudView.cameraSensitivity - 0.10f).coerceIn(0.30f, 2.50f)
             hudView.cameraSensitivity = next
             sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
             prefs.edit().putFloat("cam_sensitivity", next).apply()
             refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
-        sensStepRow.addView(ghostButton("RESET 100%", 11.5f, colText, null) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
+        sensStepRow.addView(ghostButton("RESET", 11f, colText, null) {
             hudView.cameraSensitivity = 1.0f
             sensSeekBar.progress = 70
             prefs.edit().putFloat("cam_sensitivity", 1.0f).apply()
             refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
-        sensStepRow.addView(ghostButton("+10%", 11.5f, colMuted, null) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
+        sensStepRow.addView(ghostButton("+10%", 11f, colMuted, null) {
             val next = (hudView.cameraSensitivity + 0.10f).coerceIn(0.30f, 2.50f)
             hudView.cameraSensitivity = next
             sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
             prefs.edit().putFloat("cam_sensitivity", next).apply()
             refreshDynamicLabels()
-        })
-        leftCol.addView(sensStepRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+        }, LinearLayout.LayoutParams(-2, -2))
+        leftCol.addView(sensStepRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(14) })
 
-        // Quick camera & audio switches
         val prefRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        settingsCamBtn = cleanText("CAMERA  ·  1P FPS", 11.5f, colText, true).apply {
-            letterSpacing = 0.10f
-            setPadding(0, dp(6), dp(14), dp(6))
+        settingsCamBtn = cleanText("CAM · 1P FPS", 11f, colText, true).apply {
+            setPadding(0, dp(6), dp(12), dp(6))
             setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
         }
-        settingsAudioBtn = cleanText("AUDIO  ·  ON", 11.5f, colGold, true).apply {
-            letterSpacing = 0.10f
+        settingsAudioBtn = cleanText("SFX · ON", 11f, colGold, true).apply {
             setPadding(dp(10), dp(6), 0, dp(6))
             setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
         prefRow.addView(settingsCamBtn)
-        prefRow.addView(cleanText("·", 12f, colMuted, false))
+        prefRow.addView(cleanText("·", 11f, colMuted, false))
         prefRow.addView(settingsAudioBtn)
-        leftCol.addView(prefRow)
+        leftCol.addView(prefRow, LinearLayout.LayoutParams(-2, -2))
 
-        // Right column: Customize Controls (Interactive Drag & Drop HUD Editor)
+        // Right column: Customize Controls
         val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rightCol.addView(cleanText("CUSTOMIZE CONTROLS", 12f, colGold, true).apply { letterSpacing = 0.14f })
-        settingsLayoutStatus = cleanText("ACTIVE: DEFAULT LAYOUT", 11f, colMuted, false).apply {
-            letterSpacing = 0.08f
-            setPadding(0, dp(6), 0, dp(6))
+        rightCol.addView(cleanText("CUSTOMIZE CONTROLS", 11f, colGold, true).apply { letterSpacing = 0.08f })
+        settingsLayoutStatus = cleanText("DEFAULT HUD ACTIVE", 10.5f, colMuted, false).apply {
+            setPadding(0, dp(4), 0, dp(6))
         }
         rightCol.addView(settingsLayoutStatus)
-        rightCol.addView(cleanText(
-            "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Fixed Joystick, and the Free Fire Gun Bar anywhere on screen.",
-            11f, colText, false
-        ).apply { setPadding(0, 0, 0, dp(16)) })
+        val descTv = TextView(this).apply {
+            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Joystick, and Gun Bar anywhere."
+            textSize = 11f
+            setTextColor(colText)
+            setPadding(0, 0, 0, dp(14))
+        }
+        rightCol.addView(descTv)
 
-        rightCol.addView(ghostButton("EDIT HUD LAYOUT  ▸", 14.5f, colGold, colGold) {
+        val ctrlBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        ctrlBtnRow.addView(ghostButton("EDIT HUD ▸", 13f, colGold, colGold) {
             savedLayoutBackup = hudView.exportLayoutString()
             settingsMenuOpen = false
             customizeHudOpen = true
             hudView.editMode = true
             syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(10) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(20) })
 
-        rightCol.addView(ghostButton("RESET DEFAULT CONTROLS", 11.5f, colMuted, null) {
+        ctrlBtnRow.addView(ghostButton("RESET HUD", 11.5f, colMuted, null) {
             hudView.resetLayoutToDefaults()
             prefs.edit().remove("hud_layout_v1").apply()
             refreshDynamicLabels()
         }, LinearLayout.LayoutParams(-2, -2))
+        rightCol.addView(ctrlBtnRow, LinearLayout.LayoutParams(-2, -2))
 
-        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(28) })
-        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(195)).apply { rightMargin = dp(28) })
+        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(24) })
+        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(170)).apply { rightMargin = dp(24) })
         cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(cols)
 
@@ -673,21 +671,17 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    /** Floating borderless top-center toolbar while dragging controls in Customize Controls mode */
+    /** Compact floating toolbar at bottom-center while dragging controls in Customize Controls mode */
     private fun buildCustomizeControlsBar(): FrameLayout {
         val wrap = FrameLayout(this)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(8))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
-        bar.addView(cleanText("DRAG ANY CONTROL TO MOVE", 11f, colText, true).apply {
-            letterSpacing = 0.12f
-            setPadding(0, 0, dp(18), 0)
-        })
         bar.addView(ghostButton("RESET", 11.5f, colMuted, null) {
             hudView.resetLayoutToDefaults()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
         bar.addView(ghostButton("CANCEL", 11.5f, colCrimson, null) {
             hudView.importLayoutString(savedLayoutBackup)
             hudView.editMode = false
@@ -695,18 +689,18 @@ class MainActivity : Activity() {
             settingsMenuOpen = true
             refreshDynamicLabels()
             syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
-        bar.addView(ghostButton("SAVE LAYOUT  ▸", 12.5f, colGold, colGold) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        bar.addView(ghostButton("SAVE ▸", 12.5f, colGold, colGold) {
             prefs.edit().putString("hud_layout_v1", hudView.exportLayoutString()).apply()
             hudView.editMode = false
             customizeHudOpen = false
             settingsMenuOpen = true
             refreshDynamicLabels()
             syncOverlays()
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
 
         wrap.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(14)
+            bottomMargin = dp(12)
         })
         return wrap
     }
@@ -718,18 +712,18 @@ class MainActivity : Activity() {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(22), dp(32), dp(22))
+            setPadding(dp(28), dp(16), dp(28), dp(16))
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(cleanText("LOADOUT", 22f, colText, true).apply { letterSpacing = 0.20f }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(ghostButton("DONE  ▸", 13.5f, colGold, colGold) {
+        header.addView(cleanText("LOADOUT", 18f, colText, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("DONE ▸", 12.5f, colGold, colGold) {
             loadoutMenuOpen = false
             refreshDynamicLabels()
             syncOverlays()
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
         root.addView(header)
-        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(18) })
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(14) })
 
         val primaries = listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)
         val topBars = mutableListOf<View>()
@@ -741,7 +735,7 @@ class MainActivity : Activity() {
                 val active = wt == selectedPrimary
                 topBars[idx].setBackgroundColor(if (active) colGold else colHairline)
                 titleViews[idx].setTextColor(if (active) colGold else colText)
-                eqLabels[idx].text = if (active) "EQUIPPED" else "TAP TO EQUIP"
+                eqLabels[idx].text = if (active) "EQUIPPED" else "EQUIP"
                 eqLabels[idx].setTextColor(if (active) colGold else colMuted)
             }
         }
@@ -750,7 +744,7 @@ class MainActivity : Activity() {
         for (wt in primaries) {
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
                 setOnClickListener {
                     selectedPrimary = wt
                     refreshSelection()
@@ -759,45 +753,45 @@ class MainActivity : Activity() {
             }
             val topBar = View(this)
             topBars.add(topBar)
-            col.addView(topBar, LinearLayout.LayoutParams(-1, dp(2)).apply { bottomMargin = dp(10) })
+            col.addView(topBar, LinearLayout.LayoutParams(-1, dp(2)).apply { bottomMargin = dp(8) })
 
-            val tView = cleanText(wt.shortName, 16f, colText, true).apply { letterSpacing = 0.14f }
+            val tView = cleanText(wt.shortName, 14.5f, colText, true).apply { letterSpacing = 0.08f }
             titleViews.add(tView)
             col.addView(tView)
 
             val roleDesc = when (wt) {
-                WeaponType.RIFLE -> "FULL-AUTO  ·  VERSATILE"
-                WeaponType.SHOTGUN -> "7 PELLETS  ·  CLOSE QUARTERS"
-                WeaponType.SNIPER -> "OPTIC SCOPE  ·  HIGH IMPACT"
+                WeaponType.RIFLE -> "AUTO · VERSATILE"
+                WeaponType.SHOTGUN -> "7 PELLETS · CQB"
+                WeaponType.SNIPER -> "OPTIC · HIGH DMG"
                 else -> "SIDEARM"
             }
-            col.addView(cleanText(roleDesc, 9f, colMuted, false).apply { setPadding(0, dp(2), 0, dp(12)) })
+            col.addView(cleanText(roleDesc, 9f, colMuted, false).apply { setPadding(0, dp(2), 0, dp(10)) })
 
             fun addStat(name: String, frac: Float) {
-                col.addView(cleanText(name, 8.5f, colMuted, true).apply { letterSpacing = 0.08f })
+                col.addView(cleanText(name, 8.5f, colMuted, true))
                 val track = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2AFFFFFF")) }
                 val fill = View(this).apply { setBackgroundColor(colGold) }
-                track.addView(fill, FrameLayout.LayoutParams((dp(140) * frac.coerceIn(0.15f, 1f)).toInt(), dp(3)))
-                col.addView(track, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(3); bottomMargin = dp(9) })
+                track.addView(fill, FrameLayout.LayoutParams((dp(120) * frac.coerceIn(0.15f, 1f)).toInt(), dp(3)))
+                col.addView(track, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(3); bottomMargin = dp(7) })
             }
             addStat("DAMAGE", (wt.damage * wt.pellets) / 115f)
             addStat("FIRE RATE", (0.14f / wt.fireInterval).coerceIn(0.15f, 1f))
             addStat("RANGE", wt.range / 95f)
-            addStat("MAGAZINE  (${wt.magSize})", wt.magSize / 30f)
+            addStat("MAG (${wt.magSize})", wt.magSize / 30f)
 
             val eqTv = cleanText("", 9.5f, colGold, true).apply {
-                letterSpacing = 0.14f
-                setPadding(0, dp(6), 0, 0)
+                letterSpacing = 0.08f
+                setPadding(0, dp(4), 0, 0)
             }
             eqLabels.add(eqTv)
             col.addView(eqTv)
 
-            cols.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(14) })
+            cols.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) })
         }
         refreshSelection()
         root.addView(cols, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        root.addView(cleanText("SECONDARY: TACTICAL PISTOL (12 RD)   ·   LETHAL: 3× FRAG GRENADE", 9.5f, colMuted, false))
+        root.addView(cleanText("SECONDARY: PISTOL (12 RD) · LETHAL: 3× GRENADE", 9.5f, colMuted, false))
         wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
         return wrap
     }
@@ -809,55 +803,52 @@ class MainActivity : Activity() {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(20), dp(32), dp(20))
+            setPadding(dp(28), dp(16), dp(28), dp(16))
         }
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(cleanText("LOCAL WI-FI  //  LAN", 20f, colText, true).apply { letterSpacing = 0.16f }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(ghostButton("BACK", 12.5f, colMuted, null) {
+        header.addView(cleanText("LOCAL WI-FI LAN", 18f, colText, true).apply { letterSpacing = 0.10f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("BACK", 12f, colMuted, null) {
             lanMenuOpen = false
             lan.stop()
             syncOverlays()
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
         root.addView(header)
-        lanIpLabel = cleanText("LOCAL WI-FI IP  ·  ...", 10.5f, colGold, true).apply {
-            letterSpacing = 0.10f
-            setPadding(0, dp(4), 0, dp(8))
+        lanIpLabel = cleanText("LOCAL WI-FI IP · ...", 10f, colGold, true).apply {
+            setPadding(0, dp(2), 0, dp(6))
         }
         root.addView(lanIpLabel)
-        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(16) })
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(14) })
 
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-        // Left: Host Setup (no boxes!)
+        // Left: Host Setup
         val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        leftCol.addView(cleanText("HOST MATCH", 11f, colGold, true).apply { letterSpacing = 0.14f; setPadding(0, 0, 0, dp(8)) })
+        leftCol.addView(cleanText("HOST MATCH", 10.5f, colGold, true).apply { setPadding(0, 0, 0, dp(6)) })
 
         callsignInput = underlinedInput("CALLSIGN", "SOLDIER")
         leftCol.addView(callsignInput, LinearLayout.LayoutParams(-1, -2))
-        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
+        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(10) })
 
         val optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val botOptions = listOf(0, 2, 4)
-        val botTv = cleanText("BOTS: $lanBotCount", 12f, colText, true).apply {
-            letterSpacing = 0.10f
-            setPadding(0, dp(6), dp(16), dp(6))
+        val botTv = cleanText("BOTS: $lanBotCount", 11.5f, colText, true).apply {
+            setPadding(0, dp(6), dp(12), dp(6))
             setOnClickListener {
                 lanBotCount = botOptions[(botOptions.indexOf(lanBotCount) + 1) % botOptions.size]
                 text = "BOTS: $lanBotCount"
             }
         }
-        lanArenaBtn = cleanText("ARENA: ${selectedArena.displayName}", 12f, colText, true).apply {
-            letterSpacing = 0.10f
+        lanArenaBtn = cleanText("MAP: ${selectedArena.displayName}", 11.5f, colText, true).apply {
             setPadding(dp(8), dp(6), 0, dp(6))
             setOnClickListener { cycleArena() }
         }
         optRow.addView(botTv)
-        optRow.addView(cleanText("·", 12f, colMuted, false))
+        optRow.addView(cleanText("·", 11.5f, colMuted, false))
         optRow.addView(lanArenaBtn)
-        leftCol.addView(optRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        leftCol.addView(optRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(14) })
 
-        leftCol.addView(ghostButton("HOST & DEPLOY  ▸", 15f, colGold, colGold) {
+        leftCol.addView(ghostButton("HOST & PLAY ▸", 13.5f, colGold, colGold) {
             lanMenuOpen = false
             world.map.loadArena(selectedArena)
             lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
@@ -869,12 +860,12 @@ class MainActivity : Activity() {
 
         // Right: Join Setup
         val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rightCol.addView(cleanText("JOIN NEARBY MATCH", 11f, colGold, true).apply { letterSpacing = 0.14f; setPadding(0, 0, 0, dp(8)) })
+        rightCol.addView(cleanText("JOIN NEARBY MATCH", 10.5f, colGold, true).apply { setPadding(0, 0, 0, dp(6)) })
 
         val joinRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        manualIpInput = underlinedInput("HOST IP (e.g. 192.168.43.1)")
-        joinRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) })
-        joinRow.addView(ghostButton("JOIN  ▸", 13f, colGold, colGold) {
+        manualIpInput = underlinedInput("HOST IP (192.168.43.1)")
+        joinRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(10) })
+        joinRow.addView(ghostButton("JOIN ▸", 12.5f, colGold, colGold) {
             val ip = manualIpInput.text.toString().trim()
             if (ip.isNotEmpty()) {
                 lanMenuOpen = false
@@ -885,17 +876,17 @@ class MainActivity : Activity() {
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
         rightCol.addView(joinRow)
-        rightCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
+        rightCol.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(10) })
 
         val scroll = ScrollView(this)
         lanRoomsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(lanRoomsContainer)
-        rightCol.addView(scroll, LinearLayout.LayoutParams(-1, dp(110)))
+        rightCol.addView(scroll, LinearLayout.LayoutParams(-1, dp(105)))
 
-        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(24) })
-        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(175)).apply { rightMargin = dp(24) })
+        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(20) })
+        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(165)).apply { rightMargin = dp(20) })
         cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1.15f))
         root.addView(cols)
 
@@ -907,11 +898,11 @@ class MainActivity : Activity() {
         lanRoomsContainer.removeAllViews()
         val rooms = lan.discoveredRooms
         if (rooms.isEmpty()) {
-            lanRoomsContainer.addView(cleanText("Scanning same Wi-Fi / Hotspot for hosts...", 11f, colMuted, false))
+            lanRoomsContainer.addView(cleanText("Scanning same Wi-Fi / Hotspot...", 11f, colMuted, false))
             return
         }
         for (r in rooms) {
-            val row = ghostButton("${r.hostName}  ·  ${r.hostIp}  (${r.playerCount}/${r.maxPlayers})  ▸", 12f, colText, colHairline) {
+            val row = ghostButton("${r.hostName} · ${r.hostIp} (${r.playerCount}/${r.maxPlayers}) ▸", 11.5f, colText, colHairline) {
                 lanMenuOpen = false
                 world.map.loadArena(selectedArena)
                 lan.joinHost(r.hostIp, callsignInput.text.toString())
@@ -925,48 +916,45 @@ class MainActivity : Activity() {
     }
 
     // =========================================================================
-    // 4. BORDERLESS FULL-SCREEN PAUSE MENU (ZERO BOXES!)
+    // 4. BORDERLESS FULL-SCREEN PAUSE MENU (COMPACT & CENTERED)
     // =========================================================================
     private fun buildPauseScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(32), dp(24), dp(32), dp(24))
+            setPadding(dp(24), dp(18), dp(24), dp(18))
         }
 
-        col.addView(cleanText("PAUSED", 28f, colText, true).apply { letterSpacing = 0.28f })
+        col.addView(cleanText("PAUSED", 24f, colText, true).apply { letterSpacing = 0.16f }, LinearLayout.LayoutParams(-2, -2))
         pauseTelemetry = cleanText("", 10.5f, colGold, true).apply {
-            letterSpacing = 0.12f
-            setPadding(0, dp(4), 0, dp(10))
+            setPadding(0, dp(4), 0, dp(8))
         }
-        col.addView(pauseTelemetry)
-        col.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(48), dp(2)).apply { bottomMargin = dp(18) })
+        col.addView(pauseTelemetry, LinearLayout.LayoutParams(-2, -2))
+        col.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(44), dp(2)).apply { bottomMargin = dp(16) })
 
-        col.addView(ghostButton("RESUME  MATCH  ▸", 16f, colGold, colGold) {
+        col.addView(ghostButton("RESUME ▸", 15f, colGold, colGold) {
             world.phase = MatchPhase.PLAYING
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
         }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
 
         val midRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        pauseViewBtn = cleanText("CAMERA  ·  1P FPS", 12.5f, colText, true).apply {
-            letterSpacing = 0.12f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        pauseViewBtn = cleanText("CAM · 1P FPS", 12f, colText, true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
         }
-        pauseAudioBtn = cleanText("AUDIO  ·  ON", 12.5f, colText, true).apply {
-            letterSpacing = 0.12f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        pauseAudioBtn = cleanText("SFX · ON", 12f, colText, true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
         }
         midRow.addView(pauseViewBtn)
-        midRow.addView(cleanText("·", 14f, colMuted, false))
+        midRow.addView(cleanText("·", 12f, colMuted, false))
         midRow.addView(pauseAudioBtn)
         col.addView(midRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(10) })
 
         val botRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        botRow.addView(ghostButton("RESTART ARENA", 12f, colMuted, null) {
+        botRow.addView(ghostButton("RESTART", 11.5f, colMuted, null) {
             if (lan.role == NetRole.OFFLINE) {
                 launchOfflineMatch()
             } else {
@@ -975,16 +963,16 @@ class MainActivity : Activity() {
                 syncOverlays()
             }
         }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
-        botRow.addView(ghostButton("QUIT TO LOBBY", 12f, colCrimson, null) {
+        botRow.addView(ghostButton("QUIT", 11.5f, colCrimson, null) {
             lan.stop()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
-        })
-        col.addView(botRow)
+        }, LinearLayout.LayoutParams(-2, -2))
+        col.addView(botRow, LinearLayout.LayoutParams(-2, -2))
 
-        wrap.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        wrap.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         return wrap
     }
 
@@ -996,42 +984,41 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(44), dp(20), dp(44), dp(20))
+            setPadding(dp(36), dp(16), dp(36), dp(16))
         }
 
-        matchOverBanner = cleanText("VICTORY", 32f, colGold, true).apply { letterSpacing = 0.28f }
-        matchOverSub = cleanText("", 10.5f, colMuted, true).apply {
-            letterSpacing = 0.14f
-            setPadding(0, dp(2), 0, dp(8))
+        matchOverBanner = cleanText("VICTORY", 26f, colGold, true).apply { letterSpacing = 0.16f }
+        matchOverSub = cleanText("", 10f, colMuted, true).apply {
+            setPadding(0, dp(2), 0, dp(6))
         }
         matchOverRule = View(this).apply { setBackgroundColor(colGold) }
-        root.addView(matchOverBanner)
-        root.addView(matchOverSub)
-        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(64), dp(2)).apply { bottomMargin = dp(14) })
+        root.addView(matchOverBanner, LinearLayout.LayoutParams(-2, -2))
+        root.addView(matchOverSub, LinearLayout.LayoutParams(-2, -2))
+        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(52), dp(2)).apply { bottomMargin = dp(12) })
 
-        val colHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(6)) }
-        colHead.addView(cleanText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(28), -2))
-        colHead.addView(cleanText("OPERATOR", 9.5f, colMuted, true), LinearLayout.LayoutParams(0, -2, 1.6f))
-        colHead.addView(cleanText("KILLS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        colHead.addView(cleanText("DEATHS", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-        colHead.addView(cleanText("K/D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        root.addView(colHead, LinearLayout.LayoutParams(dp(460), -2))
-        root.addView(hairlineH(), LinearLayout.LayoutParams(dp(460), dp(1)))
+        val colHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(5)) }
+        colHead.addView(cleanText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(26), -2))
+        colHead.addView(cleanText("PLAYER", 9.5f, colMuted, true), LinearLayout.LayoutParams(0, -2, 1.6f))
+        colHead.addView(cleanText("K", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+        colHead.addView(cleanText("D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+        colHead.addView(cleanText("K/D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
+        root.addView(colHead, LinearLayout.LayoutParams(dp(420), -2))
+        root.addView(hairlineH(), LinearLayout.LayoutParams(dp(420), dp(1)))
 
         val scroll = ScrollView(this)
         matchOverTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(matchOverTable)
-        root.addView(scroll, LinearLayout.LayoutParams(dp(460), dp(126)).apply { bottomMargin = dp(14) })
+        root.addView(scroll, LinearLayout.LayoutParams(dp(420), dp(116)).apply { bottomMargin = dp(12) })
 
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        btnRow.addView(ghostButton("LOBBY", 13f, colMuted, null) {
+        btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) {
             lan.stop()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(32) })
-        btnRow.addView(ghostButton("PLAY AGAIN  ▸", 15f, colGold, colGold) {
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(28) })
+        btnRow.addView(ghostButton("PLAY AGAIN ▸", 14f, colGold, colGold) {
             world.map.loadArena(selectedArena)
             if (lan.role == NetRole.HOST) {
                 lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
@@ -1043,8 +1030,8 @@ class MainActivity : Activity() {
             world.player.activeSlot = 0
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
-        })
-        root.addView(btnRow)
+        }, LinearLayout.LayoutParams(-2, -2))
+        root.addView(btnRow, LinearLayout.LayoutParams(-2, -2))
 
         wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
         return wrap
@@ -1056,7 +1043,7 @@ class MainActivity : Activity() {
         matchOverRule.setBackgroundColor(accent)
         matchOverBanner.text = if (won) "VICTORY" else "DEFEAT"
         matchOverBanner.setTextColor(accent)
-        matchOverSub.text = "${selectedArena.displayName}  ·  WINNER: ${world.winnerName}"
+        matchOverSub.text = "${selectedArena.displayName} · WINNER: ${world.winnerName}"
 
         matchOverTable.removeAllViews()
         val ranked = world.soldiers.sortedByDescending { it.kills }
@@ -1064,15 +1051,15 @@ class MainActivity : Activity() {
             val isMe = s.isPlayer
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(4), dp(6), dp(4), dp(6))
+                setPadding(dp(4), dp(5), dp(4), dp(5))
             }
             val kd = if (s.deaths == 0) s.kills.toFloat() else s.kills.toFloat() / s.deaths.toFloat()
             val tc = if (isMe) colGold else colText
-            row.addView(cleanText("${idx + 1}", 11.5f, tc, true), LinearLayout.LayoutParams(dp(28), -2))
+            row.addView(cleanText("${idx + 1}", 11.5f, tc, true), LinearLayout.LayoutParams(dp(26), -2))
             row.addView(cleanText(if (isMe) "${s.name} (YOU)" else s.name, 11.5f, tc, isMe), LinearLayout.LayoutParams(0, -2, 1.6f))
             row.addView(cleanText("${s.kills}", 11.5f, tc, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-            row.addView(cleanText("${s.deaths}", 11.5f, colMuted, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-            row.addView(cleanText(String.format("%.2f", kd), 11.5f, tc, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+            row.addView(cleanText("${s.deaths}", 11.5f, colMuted, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
+            row.addView(cleanText(String.format("%.2f", kd), 11.5f, tc, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
             matchOverTable.addView(row)
             matchOverTable.addView(hairlineH(Color.parseColor("#1EFFFFFF")), LinearLayout.LayoutParams(-1, dp(1)))
         }
@@ -1090,21 +1077,26 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(40), dp(24), dp(40), dp(24))
+            setPadding(dp(36), dp(20), dp(36), dp(20))
         }
-        col.addView(cleanText("UPDATE AVAILABLE  ·  v${info.latestVersion}", 18f, colGold, true).apply { letterSpacing = 0.14f })
-        col.addView(cleanText(info.title, 12.5f, colText, false).apply { setPadding(0, dp(4), 0, dp(10)) })
-        col.addView(hairlineH(), LinearLayout.LayoutParams(dp(420), dp(1)).apply { bottomMargin = dp(12) })
+        col.addView(cleanText("UPDATE AVAILABLE · v${info.latestVersion}", 16.5f, colGold, true), LinearLayout.LayoutParams(-2, -2))
+        col.addView(cleanText(info.title, 12f, colText, false).apply { setPadding(0, dp(4), 0, dp(8)) }, LinearLayout.LayoutParams(-2, -2))
+        col.addView(hairlineH(), LinearLayout.LayoutParams(dp(400), dp(1)).apply { bottomMargin = dp(10) })
 
         val scroll = ScrollView(this)
-        scroll.addView(cleanText(info.changelog, 11.5f, colMuted, false))
-        col.addView(scroll, LinearLayout.LayoutParams(dp(420), dp(115)).apply { bottomMargin = dp(16) })
+        val logTv = TextView(this).apply {
+            text = info.changelog
+            textSize = 11.5f
+            setTextColor(colMuted)
+        }
+        scroll.addView(logTv)
+        col.addView(scroll, LinearLayout.LayoutParams(dp(400), dp(110)).apply { bottomMargin = dp(14) })
 
-        col.addView(ghostButton("DOWNLOAD UPDATE APK  ▸", 15f, colGold, colGold) {
+        col.addView(ghostButton("DOWNLOAD APK ▸", 14f, colGold, colGold) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
-        })
+        }, LinearLayout.LayoutParams(-2, -2))
 
-        wrap.addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        wrap.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         wrap.alpha = 0f
         rootLayout.addView(wrap, FrameLayout.LayoutParams(-1, -1))
         wrap.animate().alpha(1f).setDuration(220).start()
@@ -1114,12 +1106,12 @@ class MainActivity : Activity() {
         val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen
         animateVisibility(menuOverlay, showMain)
         if (showMain) {
-            menuLeftCol.translationX = -dp(16).toFloat(); menuLeftCol.alpha = 0f
-            menuLeftCol.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-            menuRightCol.translationX = dp(16).toFloat(); menuRightCol.alpha = 0f
-            menuRightCol.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-            menuBottomRow.translationY = dp(14).toFloat(); menuBottomRow.alpha = 0f
-            menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+            menuLeftCol.translationX = -dp(14).toFloat(); menuLeftCol.alpha = 0f
+            menuLeftCol.animate().translationX(0f).alpha(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
+            menuRightCol.translationX = dp(14).toFloat(); menuRightCol.alpha = 0f
+            menuRightCol.animate().translationX(0f).alpha(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
+            menuBottomRow.translationY = dp(12).toFloat(); menuBottomRow.alpha = 0f
+            menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
         }
         animateVisibility(loadoutOverlay, world.phase == MatchPhase.MENU && loadoutMenuOpen)
         animateVisibility(settingsOverlay, world.phase == MatchPhase.MENU && settingsMenuOpen)
@@ -1128,7 +1120,7 @@ class MainActivity : Activity() {
 
         val paused = world.phase == MatchPhase.PAUSED
         if (paused) {
-            pauseTelemetry.text = "${selectedArena.displayName}  ·  KILLS ${world.player.kills}/${world.killTarget}  ·  ${world.player.activeWeapon.type.shortName}"
+            pauseTelemetry.text = "${selectedArena.displayName} · KILLS ${world.player.kills}/${world.killTarget} · ${world.player.activeWeapon.type.shortName}"
             refreshDynamicLabels()
         }
         animateVisibility(pauseOverlay, paused)

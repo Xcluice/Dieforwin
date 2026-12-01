@@ -6,3 +6,5 @@ local.properties
 .idea/
 raw_assets/
 app/src/main/assets/models/
+__pycache__/
+*.pyc

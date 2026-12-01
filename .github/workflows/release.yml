@@ -45,10 +45,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0
-          name: Dieforwin v1.3.0 — Real Gun Audio, Real 3D Guns & COD 1st-Person View
+          tag_name: v1.4.0
+          name: Dieforwin v1.4.0 — Exact COD UI/Buttons & 3 Playable 3D Maps
           body: |
-            - Replaced synthetic gunshot beeps with 13 real recorded firearm & combat audio effects (M4 rifle, 12-gauge pump shotgun, bolt-action sniper, USP pistol, frag explosion, combat knife, weapon-specific reloads, weapon swap, and hit impact) powered by Android SoundPool with natural pitch variation
-            - Fixed 3D weapon orientation (all 4 guns now point forward along the barrel instead of backwards), lifted dark weapon shaders into crisp multi-tone gunmetal, and boosted weapon proportions so every rifle, sniper, shotgun, and pistol looks like a real firearm
-            - Added Call of Duty First-Person (1P FPS) 3D gun viewmodel with recoil kickback, smooth ADS iron-sight alignment, reload tilt, walk sway, and blazing 3D muzzle flash — plus a live VIEW: 1P FPS / 3P OTS toggle right below the minimap
+            - Replaced muddy rust accent with authentic Call of Duty Tactical Gold (#F4C842), crisp hairline white borders, sharp 2dp military buttons, and frosted translucent glass panels so the operator hangar backdrop shines cleanly
+            - Upgraded in-game HUD to exact COD Mobile translucent smoky-glass control buttons with crisp off-white rims, golden-glass Fire halo ring, and clean top/bottom tactical bars
+            - Added 3 playable 3D Arena Maps selectable right from the COD Lobby: OUTPOST (Bunker/Tunnel/Tower), SHIPMENT (tight COD-style shipping container CQC chaos with climbable roofs), and CATACOMBS (Mini Militia multi-level sunken pit, elevated catwalks, and skybridge)
           files: Dieforwin-release.apk

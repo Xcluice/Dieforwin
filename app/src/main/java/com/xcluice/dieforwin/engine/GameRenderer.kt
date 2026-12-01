@@ -50,6 +50,7 @@ class GameRenderer(
     private var animTime = 0f
     private var ready = false
     private var adsBlend = 0f
+    private var builtMapVersion = -1
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.56f, 0.62f, 0.68f, 1.0f)
@@ -61,6 +62,7 @@ class GameRenderer(
         fxShader = FxShader()
 
         mapMesh = world.map.buildGpuMesh()
+        builtMapVersion = world.map.mapVersion
         bodyA = MeshLoader.loadDfm(context, "models/chibi_body_a.dfm")
         bodyD = MeshLoader.loadDfm(context, "models/chibi_body_d.dfm")
         armA = MeshLoader.loadDfm(context, "models/chibi_arm_a.dfm")
@@ -101,6 +103,12 @@ class GameRenderer(
         val targetAds = if (p.aiming) 1f else 0f
         adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
 
+        if (world.map.mapVersion != builtMapVersion) {
+            mapMesh = world.map.buildGpuMesh()
+            builtMapVersion = world.map.mapVersion
+        }
+        val arena = world.map.arenaType
+        GLES30.glClearColor(arena.skyR, arena.skyG, arena.skyB, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         Matrix.perspectiveM(projMatrix, 0, world.currentFov, aspect, 0.12f, 130f)
@@ -132,7 +140,7 @@ class GameRenderer(
 
         GLES30.glUseProgram(litShader.programId)
         GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
-        GLES30.glUniform3f(litShader.uFogColor, 0.56f, 0.62f, 0.68f)
+        GLES30.glUniform3f(litShader.uFogColor, world.map.arenaType.skyR, world.map.arenaType.skyG, world.map.arenaType.skyB)
 
         Matrix.setIdentityM(modelMatrix, 0)
         drawLitMesh(mapMesh, 1f, 1f, 1f, 0f)
@@ -240,7 +248,7 @@ class GameRenderer(
             Matrix.scaleM(modelMatrix, 0, 0.035f, 0.035f, len)
             val alpha = (tr.life / tr.maxLife).coerceIn(0f, 1f) * 0.85f
             if (tr.isPlayer) {
-                drawFxMesh(cubeMesh, 0.96f, 0.72f, 0.42f, alpha)
+                drawFxMesh(cubeMesh, 0.96f, 0.82f, 0.36f, alpha)
             } else {
                 drawFxMesh(cubeMesh, 0.92f, 0.88f, 0.82f, alpha * 0.75f)
             }
@@ -253,7 +261,7 @@ class GameRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, ex.pos.x, ex.pos.y + 0.4f, ex.pos.z)
             Matrix.scaleM(modelMatrix, 0, rad, rad * 0.85f, rad)
-            drawFxMesh(sphereMesh, 0.88f, 0.52f, 0.24f, alpha * 0.65f)
+            drawFxMesh(sphereMesh, 0.92f, 0.60f, 0.24f, alpha * 0.65f)
         }
 
         GLES30.glDepthMask(true)
@@ -317,7 +325,7 @@ class GameRenderer(
 
         GLES30.glUseProgram(litShader.programId)
         GLES30.glUniform3f(litShader.uCamPos, 0f, 0f, 0f)
-        GLES30.glUniform3f(litShader.uFogColor, 0.56f, 0.62f, 0.68f)
+        GLES30.glUniform3f(litShader.uFogColor, world.map.arenaType.skyR, world.map.arenaType.skyG, world.map.arenaType.skyB)
         Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
@@ -342,7 +350,7 @@ class GameRenderer(
             Matrix.scaleM(modelMatrix, 0, fs, fs, fs * 1.4f)
             Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(fxShader.uMvp, 1, false, mvpMatrix, 0)
-            GLES30.glUniform4f(fxShader.uColor, 1.0f, 0.80f, 0.42f, recoilKick * 0.9f)
+            GLES30.glUniform4f(fxShader.uColor, 1.0f, 0.84f, 0.42f, recoilKick * 0.9f)
             sphereMesh.draw()
 
             GLES30.glDepthMask(true)

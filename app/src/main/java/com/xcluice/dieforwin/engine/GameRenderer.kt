@@ -5,6 +5,7 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.xcluice.dieforwin.game.GameWorld
+import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.WeaponType
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -18,11 +19,12 @@ class GameRenderer(
     private val onFrameTick: () -> Unit
 ) : GLSurfaceView.Renderer {
 
+    @Volatile var firstPerson: Boolean = true
+
     private lateinit var litShader: LitShader
     private lateinit var fxShader: FxShader
 
     private lateinit var mapMesh: GpuMesh
-    // Chibi soldier parts: *A = armor (tinted with team colour), *D = detail (skin/visor/boots, untinted)
     private lateinit var bodyA: GpuMesh
     private lateinit var bodyD: GpuMesh
     private lateinit var armA: GpuMesh
@@ -41,11 +43,13 @@ class GameRenderer(
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
     private val baseMatrix = FloatArray(16)
+    private val vmProjMatrix = FloatArray(16)
 
     private var aspect = 16f / 9f
     private var lastTimeNs = 0L
     private var animTime = 0f
     private var ready = false
+    private var adsBlend = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.56f, 0.62f, 0.68f, 1.0f)
@@ -92,19 +96,42 @@ class GameRenderer(
         world.update(dt)
         onFrameTick()
 
+        val p = world.player
+        val isFpsActive = firstPerson && world.phase == MatchPhase.PLAYING && p.alive
+        val targetAds = if (p.aiming) 1f else 0f
+        adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
+
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        Matrix.perspectiveM(projMatrix, 0, world.currentFov, aspect, 0.15f, 130f)
-        Matrix.setLookAtM(
-            viewMatrix, 0,
-            world.camPos.x, world.camPos.y, world.camPos.z,
-            world.camLookAt.x, world.camLookAt.y, world.camLookAt.z,
-            0f, 1f, 0f
-        )
+        Matrix.perspectiveM(projMatrix, 0, world.currentFov, aspect, 0.12f, 130f)
+
+        var camX = world.camPos.x
+        var camY = world.camPos.y
+        var camZ = world.camPos.z
+        var lookX = world.camLookAt.x
+        var lookY = world.camLookAt.y
+        var lookZ = world.camLookAt.z
+
+        if (isFpsActive) {
+            val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
+            val bobY = sin(p.walkCycle * 2f) * 0.032f * speed01 * (1f - adsBlend * 0.65f)
+            val shakeAmt = world.camShake * 0.06f
+            val sx = sin(animTime * 55f) * shakeAmt
+            val sy = cos(animTime * 47f) * shakeAmt
+            camX = p.pos.x + sx
+            camY = p.pos.y + p.eyeHeight + bobY + sy
+            camZ = p.pos.z
+            val fwd = MathUtil.forwardFromYawPitch(p.yaw, p.pitch)
+            lookX = camX + fwd.x * 20f
+            lookY = camY + fwd.y * 20f
+            lookZ = camZ + fwd.z * 20f
+        }
+
+        Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         GLES30.glUseProgram(litShader.programId)
-        GLES30.glUniform3f(litShader.uCamPos, world.camPos.x, world.camPos.y, world.camPos.z)
+        GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
         GLES30.glUniform3f(litShader.uFogColor, 0.56f, 0.62f, 0.68f)
 
         Matrix.setIdentityM(modelMatrix, 0)
@@ -125,18 +152,18 @@ class GameRenderer(
             Matrix.translateM(modelMatrix, 0, pk.x, pk.y + bob, pk.z)
             Matrix.rotateM(modelMatrix, 0, animTime * 75f, 0f, 1f, 0f)
             if (pk.weaponType != null) {
-                Matrix.scaleM(modelMatrix, 0, 1.25f, 1.25f, 1.25f)
-                drawLitMesh(weaponMeshes[pk.weaponType]!!, 1.15f, 1.08f, 0.95f, 0.18f)
+                Matrix.scaleM(modelMatrix, 0, 1.15f, 1.15f, 1.15f)
+                drawLitMesh(weaponMeshes[pk.weaponType]!!, 1.20f, 1.16f, 1.08f, 0.18f)
             } else {
                 Matrix.scaleM(modelMatrix, 0, 0.42f, 0.30f, 0.42f)
                 drawLitMesh(cubeMesh, 0.88f, 0.88f, 0.86f, 0.12f)
             }
         }
 
-        val hidePlayerForScope = world.player.aiming && world.player.activeWeapon.type.isSniperScope
+        val hidePlayerBody = isFpsActive || (p.aiming && p.activeWeapon.type.isSniperScope)
         for (s in world.soldiers) {
             if (!s.alive) continue
-            if (s.isPlayer && hidePlayerForScope) continue
+            if (s.isPlayer && hidePlayerBody) continue
 
             val crouchScaleY = if (s.crouching) 0.72f else 1.0f
             val speed01 = (s.vel.horizLength() / 6f).coerceIn(0f, 1f)
@@ -152,7 +179,6 @@ class GameRenderer(
             System.arraycopy(modelMatrix, 0, baseMatrix, 0, 16)
             drawSoldierPart(bodyA, bodyD, s)
 
-            // Model +X is the soldier's left. Legs swing opposite each other; both arms hold the weapon forward.
             val legSwing = sin(s.walkCycle) * 42f * speed01
             drawLimb(legA, legD, s, -0.14f, 0.51f, -legSwing)
             drawLimb(legA, legD, s, 0.14f, 0.51f, legSwing)
@@ -167,18 +193,18 @@ class GameRenderer(
             val fwdX = -sin(s.yaw)
             val fwdZ = -cos(s.yaw)
             val meleeOffset = sin(s.meleeAnim * Math.PI.toFloat()) * 0.45f
-            val wx = s.pos.x + rightX * 0.28f + fwdX * (0.36f + meleeOffset)
-            val wy = s.pos.y + s.eyeHeight - 0.24f + walkBob * 0.5f
-            val wz = s.pos.z + rightZ * 0.28f + fwdZ * (0.36f + meleeOffset)
+            val wx = s.pos.x + rightX * 0.24f + fwdX * (0.44f + meleeOffset)
+            val wy = s.pos.y + (1.02f * crouchScaleY) + walkBob * 0.5f
+            val wz = s.pos.z + rightZ * 0.24f + fwdZ * (0.44f + meleeOffset)
 
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, wx, wy, wz)
             Matrix.rotateM(modelMatrix, 0, Math.toDegrees(s.yaw.toDouble()).toFloat(), 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, Math.toDegrees(s.pitch.toDouble()).toFloat(), 1f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
             if (s.meleeAnim > 0.01f) {
                 Matrix.rotateM(modelMatrix, 0, s.meleeAnim * 55f, 0f, 1f, 0f)
             }
-            drawLitMesh(wMesh, 0.95f, 0.95f, 0.95f, s.muzzleFlash * 0.4f)
+            drawLitMesh(wMesh, 1.12f, 1.12f, 1.14f, s.muzzleFlash * 0.45f)
         }
 
         for (g in world.grenades) {
@@ -232,6 +258,96 @@ class GameRenderer(
 
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
+
+        if (isFpsActive && !(p.aiming && p.activeWeapon.type.isSniperScope)) {
+            drawFirstPersonWeapon(p)
+        }
+    }
+
+    private fun drawFirstPersonWeapon(p: com.xcluice.dieforwin.game.SoldierEntity) {
+        val wType = p.activeWeapon.type
+        val wMesh = weaponMeshes[wType] ?: return
+
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        Matrix.perspectiveM(vmProjMatrix, 0, 56f, aspect, 0.04f, 12f)
+
+        val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
+        val swayX = cos(p.walkCycle) * 0.022f * speed01 * (1f - adsBlend * 0.7f)
+        val swayY = absSin(p.walkCycle) * 0.018f * speed01 * (1f - adsBlend * 0.7f)
+        val recoilKick = p.muzzleFlash.coerceIn(0f, 1f)
+        val reloadTilt = if (p.reloadTimer > 0f) 1f else 0f
+        val meleeThrust = sin(p.meleeAnim * Math.PI.toFloat())
+
+        val hipX = when (wType) {
+            WeaponType.PISTOL -> 0.22f
+            WeaponType.SNIPER -> 0.27f
+            else -> 0.26f
+        }
+        val hipY = when (wType) {
+            WeaponType.PISTOL -> -0.20f
+            WeaponType.SNIPER -> -0.25f
+            else -> -0.24f
+        }
+        val hipZ = when (wType) {
+            WeaponType.PISTOL -> -0.44f
+            WeaponType.SNIPER -> -0.78f
+            else -> -0.64f
+        }
+
+        val adsX = 0.0f
+        val adsY = if (wType == WeaponType.PISTOL) -0.13f else -0.155f
+        val adsZ = hipZ + 0.08f
+
+        val gx = hipX + (adsX - hipX) * adsBlend + swayX
+        val gy = hipY + (adsY - hipY) * adsBlend - swayY - reloadTilt * 0.14f + recoilKick * 0.018f
+        val gz = hipZ + (adsZ - hipZ) * adsBlend + recoilKick * 0.075f - meleeThrust * 0.22f
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, gx, gy, gz)
+        Matrix.rotateM(modelMatrix, 0, -2.5f * (1f - adsBlend) + meleeThrust * 28f, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, recoilKick * 8.5f - reloadTilt * 32f, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, reloadTilt * 24f - meleeThrust * 18f, 0f, 0f, 1f)
+
+        val vmScale = when (wType) {
+            WeaponType.PISTOL -> 0.85f
+            WeaponType.SNIPER -> 0.78f
+            else -> 0.82f
+        }
+        Matrix.scaleM(modelMatrix, 0, vmScale, vmScale, vmScale)
+
+        GLES30.glUseProgram(litShader.programId)
+        GLES30.glUniform3f(litShader.uCamPos, 0f, 0f, 0f)
+        GLES30.glUniform3f(litShader.uFogColor, 0.56f, 0.62f, 0.68f)
+        Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
+        GLES30.glUniform3f(litShader.uTint, 1.18f, 1.18f, 1.20f)
+        GLES30.glUniform1f(litShader.uFlash, recoilKick * 0.35f)
+        wMesh.draw()
+
+        if (recoilKick > 0.15f) {
+            val barrelZ = when (wType) {
+                WeaponType.PISTOL -> -0.26f
+                WeaponType.SNIPER -> -0.78f
+                else -> -0.64f
+            }
+            GLES30.glUseProgram(fxShader.programId)
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+            GLES30.glDepthMask(false)
+
+            Matrix.translateM(modelMatrix, 0, 0f, 0.05f, barrelZ)
+            Matrix.rotateM(modelMatrix, 0, animTime * 1400f, 0f, 0f, 1f)
+            val fs = 0.09f + recoilKick * 0.11f
+            Matrix.scaleM(modelMatrix, 0, fs, fs, fs * 1.4f)
+            Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
+            GLES30.glUniformMatrix4fv(fxShader.uMvp, 1, false, mvpMatrix, 0)
+            GLES30.glUniform4f(fxShader.uColor, 1.0f, 0.80f, 0.42f, recoilKick * 0.9f)
+            sphereMesh.draw()
+
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
     }
 
     private fun drawLitMesh(mesh: GpuMesh, r: Float, g: Float, b: Float, flash: Float) {
@@ -248,7 +364,6 @@ class GameRenderer(
         drawLitMesh(detail, 1f, 1f, 1f, s.hitFlash)
     }
 
-    /** Draws a limb mesh (authored around its joint) rotated about X from [baseMatrix]. */
     private fun drawLimb(armor: GpuMesh, detail: GpuMesh, s: com.xcluice.dieforwin.game.SoldierEntity, px: Float, py: Float, angleDeg: Float) {
         System.arraycopy(baseMatrix, 0, modelMatrix, 0, 16)
         Matrix.translateM(modelMatrix, 0, px, py, 0f)

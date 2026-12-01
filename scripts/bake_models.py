@@ -9,12 +9,28 @@ from PIL import Image
 UA = "Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
 
 REMOTE_MODELS = [
-    ("https://cdn.3dassets.dev/assets/19437/v1/model.glb", "rifle.dfm", "weapon", 0.92, (0.25, 0.27, 0.29)),
-    ("https://cdn.3dassets.dev/assets/19438/v1/model.glb", "sniper.dfm", "weapon", 1.22, (0.22, 0.24, 0.23)),
-    ("https://cdn.3dassets.dev/assets/27547/v1/model.glb", "shotgun.dfm", "weapon", 0.88, (0.28, 0.25, 0.23)),
-    ("https://polyfork.dev/cdn/pistol-42de05.glb", "pistol.dfm", "weapon", 0.30, (0.26, 0.27, 0.29)),
-    ("https://cdn.3dassets.dev/assets/28239/v1/model.glb", "grenade.dfm", "center", 0.16, (0.30, 0.36, 0.27)),
+    ("https://cdn.3dassets.dev/assets/19437/v1/model.glb", "rifle.dfm", "weapon", 1.24, (0.42, 0.45, 0.49)),
+    ("https://cdn.3dassets.dev/assets/19438/v1/model.glb", "sniper.dfm", "weapon", 1.48, (0.38, 0.42, 0.40)),
+    ("https://cdn.3dassets.dev/assets/27547/v1/model.glb", "shotgun.dfm", "weapon", 1.16, (0.46, 0.40, 0.36)),
+    ("https://polyfork.dev/cdn/pistol-42de05.glb", "pistol.dfm", "weapon", 0.46, (0.44, 0.47, 0.52)),
+    ("https://cdn.3dassets.dev/assets/28239/v1/model.glb", "grenade.dfm", "center", 0.16, (0.34, 0.40, 0.30)),
     ("https://cdn.3dassets.dev/assets/27446/v1/model.glb", "crate.dfm", "ground_max_xz", 1.35, (0.38, 0.40, 0.30)),
+]
+
+REMOTE_SFX = [
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/auto.ogg", "sfx_rifle.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/shotgun.ogg", "sfx_shotgun.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/sniper.ogg", "sfx_sniper.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/usp.ogg", "sfx_pistol.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/grenade_exp.ogg", "sfx_explosion.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/knife.ogg", "sfx_knife.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/auto_reload.ogg", "sfx_reload_rifle.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/shotgun_reload.ogg", "sfx_reload_shotgun.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/sniper_reload.ogg", "sfx_reload_sniper.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/weapon/pistol_reload.ogg", "sfx_reload_pistol.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/misc/change_gun.ogg", "sfx_swap.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/misc/impact_h.ogg", "sfx_hit.ogg"),
+    ("https://raw.githubusercontent.com/assaultcube/AC/master/packages/audio/misc/pickup_ammo_clip.ogg", "sfx_pickup.ogg"),
 ]
 
 def download(url, dest):
@@ -22,10 +38,20 @@ def download(url, dest):
     with urllib.request.urlopen(req, timeout=30) as resp, open(dest, "wb") as f:
         f.write(resp.read())
 
-def extract_mesh_with_colors(glb_path, default_rgb):
+def download_real_sfx():
+    raw_dir = "app/src/main/res/raw"
+    os.makedirs(raw_dir, exist_ok=True)
+    for url, fname in REMOTE_SFX:
+        dst = os.path.join(raw_dir, fname)
+        if not os.path.exists(dst) or os.path.getsize(dst) < 512:
+            download(url, dst)
+            print(f"FETCHED SFX {fname}: {os.path.getsize(dst)/1024:.1f}KB")
+
+def extract_mesh_with_colors(glb_path, default_rgb, is_weapon=False):
     scene = trimesh.load(glb_path, force="scene")
     all_verts, all_norms, all_cols, all_idx = [], [], [], []
     v_offset = 0
+    part_idx = 0
     for node_name in scene.graph.nodes_geometry:
         transform, geom_name = scene.graph[node_name]
         geom = scene.geometry[geom_name]
@@ -60,13 +86,23 @@ def extract_mesh_with_colors(glb_path, default_rgb):
             except Exception:
                 pass
             cols = np.tile(np.asarray(rgb, dtype=np.float32), (len(verts), 1))
-        if cols.mean() < 0.04:
+
+        if is_weapon:
+            mean_lum = float(cols.mean())
+            if mean_lum < 0.22:
+                shade = 0.28 + (part_idx % 3) * 0.08
+                cols = np.clip(cols * 1.4 + np.array([shade, shade + 0.02, shade + 0.05], dtype=np.float32), 0.0, 0.92)
+            else:
+                cols = np.clip(cols * 1.18 + 0.06, 0.0, 0.95)
+        elif cols.mean() < 0.04:
             cols = np.clip(cols + np.asarray(default_rgb, dtype=np.float32) * 0.45, 0.0, 1.0)
+
         all_verts.append(verts)
         all_norms.append(norms)
         all_cols.append(cols)
         all_idx.append(faces.reshape(-1) + v_offset)
         v_offset += len(verts)
+        part_idx += 1
     return np.vstack(all_verts), np.vstack(all_norms), np.vstack(all_cols), np.concatenate(all_idx)
 
 def normalize_mesh(V, N, mode, target_size):
@@ -85,7 +121,19 @@ def normalize_mesh(V, N, mode, target_size):
             V = np.stack([-V[:, 2], V[:, 1], V[:, 0]], axis=1)
             N = np.stack([-N[:, 2], N[:, 1], N[:, 0]], axis=1)
             ext = V.max(axis=0) - V.min(axis=0)
-        V *= target_size / max(ext.max(), 1e-5)
+        zmin, zmax = V[:, 2].min(), V[:, 2].max()
+        zspan = max(zmax - zmin, 1e-5)
+        neg_end = V[V[:, 2] < zmin + 0.22 * zspan]
+        pos_end = V[V[:, 2] > zmax - 0.22 * zspan]
+        neg_y = (neg_end[:, 1].max() - neg_end[:, 1].min()) if len(neg_end) else 0.0
+        pos_y = (pos_end[:, 1].max() - pos_end[:, 1].min()) if len(pos_end) else 0.0
+        if pos_y < neg_y:
+            V = np.stack([-V[:, 0], V[:, 1], -V[:, 2]], axis=1)
+            N = np.stack([-N[:, 0], N[:, 1], -N[:, 2]], axis=1)
+        scale = target_size / max(ext.max(), 1e-5)
+        V *= scale
+        V[:, 0] *= 1.38
+        V[:, 1] *= 1.18
     else:
         V = V - center
         V *= target_size / max(ext.max(), 1e-5)
@@ -111,16 +159,6 @@ def repair_hdpi_round_icon():
         print("Repaired mipmap-hdpi/ic_launcher_round.png (72x72)")
 
 
-# ---------------------------------------------------------------------------
-# Procedural "chibi" soldier (Mini Militia style): big round head, visor, stubby
-# limbs, backpack. Built from primitives so the repo needs no downloaded art.
-#
-# Every part is baked twice:  *_a.dfm = armor group (the game tints it with the
-# team colour) and *_d.dfm = detail group (skin, visor, boots - drawn untinted).
-# Model space: +Y up, +Z forward, +X = the soldier's LEFT. Limbs are authored
-# around their joint (origin = shoulder / hip, hanging down -Y) so the renderer
-# can swing them with a single rotation.
-# ---------------------------------------------------------------------------
 class PartBuilder:
     def __init__(self):
         self.groups = {"a": [], "d": []}
@@ -134,7 +172,7 @@ class PartBuilder:
             if ln < 1e-9:
                 continue
             n = n / ln
-            if np.dot(n, p.mean(axis=0) - center) < 0:  # outward-facing, CCW
+            if np.dot(n, p.mean(axis=0) - center) < 0:
                 p = p[[0, 2, 1]]
                 n = -n
             self.groups[group].append((p, n, color))
@@ -200,40 +238,35 @@ BELT = (0.26, 0.20, 0.13)
 PACK = (0.30, 0.34, 0.27)
 METAL = (0.55, 0.57, 0.60)
 NOZZLE = (0.12, 0.12, 0.13)
-HIP_Y = 0.51
-SHOULDER_Y = 1.12
 
 
 def build_chibi(out_dir):
-    # Body: torso, head, helmet, visor, backpack (+ little thrusters, a nod to the jetpack).
     b = PartBuilder()
-    b.box("a", (0, 0.86, 0), (0.52, 0.50, 0.34), (0.92, 0.92, 0.92))            # vest / torso
-    b.box("a", (0, 0.58, 0), (0.42, 0.14, 0.30), (0.78, 0.78, 0.78))            # pelvis
+    b.box("a", (0, 0.86, 0), (0.52, 0.50, 0.34), (0.92, 0.92, 0.92))
+    b.box("a", (0, 0.58, 0), (0.42, 0.14, 0.30), (0.78, 0.78, 0.78))
     b.box("d", (0, 0.65, 0), (0.54, 0.07, 0.36), BELT)
-    b.box("d", (0.13, 0.82, 0.19), (0.12, 0.14, 0.05), BELT)                    # chest pouches
+    b.box("d", (0.13, 0.82, 0.19), (0.12, 0.14, 0.05), BELT)
     b.box("d", (-0.13, 0.82, 0.19), (0.12, 0.14, 0.05), BELT)
-    b.sphere("d", (0, 1.44, 0), (0.30, 0.30, 0.30), SKIN)                       # head
-    b.sphere("a", (0, 1.47, -0.01), (0.345, 0.345, 0.345), (1.0, 1.0, 1.0), lat0=10, lat1=90, segs=12, rings=6)  # helmet
-    b.box("d", (0, 1.42, 0.27), (0.46, 0.13, 0.10), VISOR)                      # visor
-    b.box("d", (0.10, 1.425, 0.325), (0.09, 0.07, 0.02), EYE)                   # eyes
+    b.sphere("d", (0, 1.44, 0), (0.30, 0.30, 0.30), SKIN)
+    b.sphere("a", (0, 1.47, -0.01), (0.345, 0.345, 0.345), (1.0, 1.0, 1.0), lat0=10, lat1=90, segs=12, rings=6)
+    b.box("d", (0, 1.42, 0.27), (0.46, 0.13, 0.10), VISOR)
+    b.box("d", (0.10, 1.425, 0.325), (0.09, 0.07, 0.02), EYE)
     b.box("d", (-0.10, 1.425, 0.325), (0.09, 0.07, 0.02), EYE)
-    b.sphere("a", (0.325, 1.40, 0), (0.07, 0.11, 0.11), (0.85, 0.85, 0.85), segs=8, rings=5)   # ear pads
+    b.sphere("a", (0.325, 1.40, 0), (0.07, 0.11, 0.11), (0.85, 0.85, 0.85), segs=8, rings=5)
     b.sphere("a", (-0.325, 1.40, 0), (0.07, 0.11, 0.11), (0.85, 0.85, 0.85), segs=8, rings=5)
-    b.box("d", (0, 0.88, -0.25), (0.36, 0.42, 0.16), PACK)                      # backpack
+    b.box("d", (0, 0.88, -0.25), (0.36, 0.42, 0.16), PACK)
     b.cylinder("d", (0.10, 0.60, -0.30), 0.065, 0.24, METAL)
     b.cylinder("d", (-0.10, 0.60, -0.30), 0.065, 0.24, METAL)
     b.cylinder("d", (0.10, 0.46, -0.30), 0.05, 0.05, NOZZLE)
     b.cylinder("d", (-0.10, 0.46, -0.30), 0.05, 0.05, NOZZLE)
     b.save(out_dir, "chibi_body")
 
-    # Arm: origin at the shoulder, hangs down -Y.
     a = PartBuilder()
-    a.sphere("a", (0, 0, 0), (0.12, 0.11, 0.12), (0.95, 0.95, 0.95), segs=8, rings=5)   # shoulder pad
+    a.sphere("a", (0, 0, 0), (0.12, 0.11, 0.12), (0.95, 0.95, 0.95), segs=8, rings=5)
     a.box("a", (0, -0.20, 0), (0.14, 0.34, 0.14), (0.88, 0.88, 0.88))
     a.sphere("d", (0, -0.42, 0), (0.095, 0.095, 0.095), GLOVE, segs=8, rings=5)
     a.save(out_dir, "chibi_arm")
 
-    # Leg: origin at the hip, hangs down -Y; boots end exactly at the floor (HIP_Y below the hip).
     l = PartBuilder()
     l.box("a", (0, -0.17, 0), (0.17, 0.34, 0.19), (0.80, 0.80, 0.80))
     l.box("d", (0, -0.425, 0.04), (0.21, 0.17, 0.31), BOOT)
@@ -242,18 +275,17 @@ def build_chibi(out_dir):
 
 def main():
     repair_hdpi_round_icon()
+    download_real_sfx()
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "app/src/main/assets/models"
     os.makedirs(out_dir, exist_ok=True)
     build_chibi(out_dir)
     os.makedirs("/tmp/dfw_raw", exist_ok=True)
     for url, dst_name, mode, size, rgb in REMOTE_MODELS:
         out_p = os.path.join(out_dir, dst_name)
-        if os.path.exists(out_p):
-            print(f"SKIP {dst_name} (already exists)")
-            continue
         tmp_glb = os.path.join("/tmp/dfw_raw", dst_name.replace(".dfm", ".glb"))
-        download(url, tmp_glb)
-        V, N, C, I = extract_mesh_with_colors(tmp_glb, rgb)
+        if not os.path.exists(tmp_glb):
+            download(url, tmp_glb)
+        V, N, C, I = extract_mesh_with_colors(tmp_glb, rgb, is_weapon=(mode == "weapon"))
         V, N = normalize_mesh(V, N, mode, size)
         save_dfm(out_p, V, N, C, I)
         print(f"BAKED {dst_name}: verts={len(V)} tris={len(I)//3} size={os.path.getsize(out_p)/1024:.1f}KB")

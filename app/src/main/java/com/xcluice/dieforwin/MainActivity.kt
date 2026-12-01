@@ -37,6 +37,8 @@ import com.xcluice.dieforwin.ui.UpdateChecker
 
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
+    private lateinit var renderer: GameRenderer
+    private lateinit var camTogglePill: TextView
     private lateinit var hudView: HudView
     private lateinit var sound: SoundEngine
     private lateinit var world: GameWorld
@@ -55,7 +57,6 @@ class MainActivity : Activity() {
     private lateinit var callsignInput: EditText
     private lateinit var manualIpInput: EditText
 
-    // Dynamic COD menu labels
     private lateinit var menuLoadoutSub: TextView
     private lateinit var menuRulesSub: TextView
     private lateinit var menuDeployMeta: TextView
@@ -94,7 +95,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
 
-        sound = SoundEngine()
+        sound = SoundEngine(this)
         val map = OutpostMap()
         world = GameWorld(map, sound)
         lan = LanMultiplayer(world)
@@ -105,7 +106,7 @@ class MainActivity : Activity() {
 
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setRenderer(GameRenderer(this@MainActivity, world) {
+            renderer = GameRenderer(this@MainActivity, world) {
                 runOnUiThread {
                     if (lan.role != NetRole.OFFLINE) {
                         world.lanBannerText = lan.statusText
@@ -116,7 +117,8 @@ class MainActivity : Activity() {
                         syncOverlays()
                     }
                 }
-            })
+            }
+            setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
 
@@ -143,6 +145,18 @@ class MainActivity : Activity() {
 
         rootLayout.addView(glView, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(hudView, FrameLayout.LayoutParams(-1, -1))
+        camTogglePill = monoText("VIEW: 1P FPS", 9.5f, colAccent, true).apply {
+            background = cardBg(fill = Color.parseColor("#C411151B"), stroke = colStroke, radiusDp = 4)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener {
+                renderer.firstPerson = !renderer.firstPerson
+                text = if (renderer.firstPerson) "VIEW: 1P FPS" else "VIEW: 3P OTS"
+                setTextColor(if (renderer.firstPerson) colAccent else colText)
+            }
+        }
+        rootLayout.addView(camTogglePill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(16); topMargin = dp(114)
+        })
         rootLayout.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(loadoutOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
@@ -746,6 +760,7 @@ class MainActivity : Activity() {
             }
         }
         animateVisibility(matchOverOverlay, over)
+        camTogglePill.visibility = if (world.phase == MatchPhase.PLAYING) View.VISIBLE else View.GONE
     }
 
     private fun animateVisibility(view: View, show: Boolean) {

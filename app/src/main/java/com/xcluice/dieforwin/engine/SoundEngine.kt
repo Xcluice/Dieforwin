@@ -1,144 +1,94 @@
 package com.xcluice.dieforwin.engine
 
+import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import java.util.concurrent.Executors
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
+import android.media.SoundPool
+import com.xcluice.dieforwin.R
 import kotlin.random.Random
 
-class SoundEngine {
-    private val sampleRate = 22050
-    private val pool = Executors.newFixedThreadPool(3)
+/**
+ * Hardware-mixed low-latency SoundPool engine playing real recorded firearm & combat audio (OGG).
+ */
+class SoundEngine(context: Context) {
     @Volatile var muted: Boolean = false
+    private val rng = Random(System.currentTimeMillis())
 
-    private val riflePcm = synthShot(0.11f, 165f, 65f, 0.85f)
-    private val sniperPcm = synthShot(0.24f, 110f, 38f, 0.95f)
-    private val shotgunPcm = synthShot(0.20f, 95f, 34f, 1.0f)
-    private val pistolPcm = synthShot(0.08f, 230f, 95f, 0.72f)
-    private val explosionPcm = synthExplosion(0.55f)
-    private val meleePcm = synthWhoosh(0.12f)
-    private val hitPcm = synthTone(0.055f, 1150f, 820f, 0.45f)
-    private val killPcm = synthTone(0.13f, 620f, 980f, 0.55f)
-    private val reloadPcm = synthTone(0.09f, 420f, 560f, 0.35f)
+    private val pool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(16)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        .build()
+
+    private val sfxRifle = pool.load(context, R.raw.sfx_rifle, 1)
+    private val sfxShotgun = pool.load(context, R.raw.sfx_shotgun, 1)
+    private val sfxSniper = pool.load(context, R.raw.sfx_sniper, 1)
+    private val sfxPistol = pool.load(context, R.raw.sfx_pistol, 1)
+    private val sfxExplosion = pool.load(context, R.raw.sfx_explosion, 1)
+    private val sfxKnife = pool.load(context, R.raw.sfx_knife, 1)
+    private val sfxReloadRifle = pool.load(context, R.raw.sfx_reload_rifle, 1)
+    private val sfxReloadShotgun = pool.load(context, R.raw.sfx_reload_shotgun, 1)
+    private val sfxReloadSniper = pool.load(context, R.raw.sfx_reload_sniper, 1)
+    private val sfxReloadPistol = pool.load(context, R.raw.sfx_reload_pistol, 1)
+    private val sfxSwap = pool.load(context, R.raw.sfx_swap, 1)
+    private val sfxHit = pool.load(context, R.raw.sfx_hit, 1)
+    private val sfxPickup = pool.load(context, R.raw.sfx_pickup, 1)
+
+    @Volatile private var lastWeaponIndex = 0
 
     fun playWeaponShot(weaponIndex: Int) {
-        val pcm = when (weaponIndex) {
-            0 -> riflePcm
-            1 -> shotgunPcm
-            2 -> sniperPcm
-            else -> pistolPcm
+        lastWeaponIndex = weaponIndex
+        val id = when (weaponIndex) {
+            0 -> sfxRifle
+            1 -> sfxShotgun
+            2 -> sfxSniper
+            else -> sfxPistol
         }
-        play(pcm)
+        val pitch = when (weaponIndex) {
+            0 -> 0.95f + rng.nextFloat() * 0.10f
+            1 -> 0.96f + rng.nextFloat() * 0.06f
+            2 -> 0.94f + rng.nextFloat() * 0.06f
+            else -> 0.96f + rng.nextFloat() * 0.09f
+        }
+        play(id, 1.0f, pitch)
     }
 
-    fun playExplosion() = play(explosionPcm)
-    fun playMelee() = play(meleePcm)
-    fun playHit() = play(hitPcm)
-    fun playKill() = play(killPcm)
-    fun playReload() = play(reloadPcm)
-
-    private fun play(pcm: ShortArray) {
-        if (muted) return
-        pool.execute {
-            try {
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_GAME)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep((pcm.size * 1000L / sampleRate) + 40L)
-                track.stop()
-                track.release()
-            } catch (_: Throwable) {
-            }
-        }
+    fun playExplosion() = play(sfxExplosion, 1.0f, 0.95f + rng.nextFloat() * 0.10f)
+    fun playMelee() = play(sfxKnife, 0.95f, 0.96f + rng.nextFloat() * 0.08f)
+    fun playHit() = play(sfxHit, 0.85f, 1.08f + rng.nextFloat() * 0.08f)
+    fun playKill() {
+        play(sfxHit, 0.95f, 1.25f)
+        play(sfxPickup, 0.75f, 1.15f)
     }
 
-    private fun synthShot(durationSec: Float, fStart: Float, fEnd: Float, gain: Float): ShortArray {
-        val n = (sampleRate * durationSec).toInt()
-        val out = ShortArray(n)
-        val rng = Random(42)
-        var phase = 0.0
-        for (i in 0 until n) {
-            val t = i.toFloat() / n
-            val env = exp(-t * 9.5f)
-            val freq = fStart + (fEnd - fStart) * t
-            phase += 2.0 * PI * freq / sampleRate
-            val punch = sin(phase).toFloat() * exp(-t * 14f)
-            val noise = (rng.nextFloat() * 2f - 1f) * env
-            val s = (punch * 0.55f + noise * 0.72f) * gain
-            out[i] = (s.coerceIn(-1f, 1f) * 28000f).toInt().toShort()
+    fun playReload() {
+        val id = when (lastWeaponIndex) {
+            1 -> sfxReloadShotgun
+            2 -> sfxReloadSniper
+            3 -> sfxReloadPistol
+            else -> sfxReloadRifle
         }
-        return out
+        play(id, 0.90f, 1.0f)
     }
 
-    private fun synthExplosion(durationSec: Float): ShortArray {
-        val n = (sampleRate * durationSec).toInt()
-        val out = ShortArray(n)
-        val rng = Random(7)
-        var lp = 0f
-        var phase = 0.0
-        for (i in 0 until n) {
-            val t = i.toFloat() / n
-            val env = exp(-t * 4.2f)
-            val raw = rng.nextFloat() * 2f - 1f
-            lp = lp * 0.86f + raw * 0.14f
-            phase += 2.0 * PI * (62.0 - 38.0 * t) / sampleRate
-            val sub = sin(phase).toFloat() * exp(-t * 5.5f)
-            val s = (lp * 1.4f + sub * 0.75f) * env
-            out[i] = (s.coerceIn(-1f, 1f) * 30000f).toInt().toShort()
-        }
-        return out
-    }
+    fun playSwap() = play(sfxSwap, 0.85f, 1.0f)
+    fun playPickup() = play(sfxPickup, 0.85f, 1.0f)
 
-    private fun synthWhoosh(durationSec: Float): ShortArray {
-        val n = (sampleRate * durationSec).toInt()
-        val out = ShortArray(n)
-        val rng = Random(13)
-        var lp = 0f
-        for (i in 0 until n) {
-            val t = i.toFloat() / n
-            val env = sin(t * PI).toFloat()
-            val raw = rng.nextFloat() * 2f - 1f
-            lp = lp * 0.72f + raw * 0.28f
-            out[i] = ((lp * env * 0.7f).coerceIn(-1f, 1f) * 26000f).toInt().toShort()
+    private fun play(soundId: Int, volume: Float, rate: Float) {
+        if (muted || soundId <= 0) return
+        try {
+            pool.play(soundId, volume, volume, 1, 0, rate)
+        } catch (_: Throwable) {
         }
-        return out
-    }
-
-    private fun synthTone(durationSec: Float, f0: Float, f1: Float, gain: Float): ShortArray {
-        val n = (sampleRate * durationSec).toInt()
-        val out = ShortArray(n)
-        var phase = 0.0
-        for (i in 0 until n) {
-            val t = i.toFloat() / n
-            val env = (1f - t) * (1f - t)
-            val freq = f0 + (f1 - f0) * t
-            phase += 2.0 * PI * freq / sampleRate
-            val s = sin(phase).toFloat() * env * gain
-            out[i] = (s.coerceIn(-1f, 1f) * 26000f).toInt().toShort()
-        }
-        return out
     }
 
     fun release() {
-        pool.shutdownNow()
+        try {
+            pool.release()
+        } catch (_: Throwable) {
+        }
     }
 }

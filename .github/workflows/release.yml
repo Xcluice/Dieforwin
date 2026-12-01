@@ -23,11 +23,11 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Bake 3D weapon & Outpost prop models
+      - name: Bake 3D weapon models & real firearm SFX
         run: |
           pip3 install --user trimesh numpy pillow
           python3 scripts/bake_models.py app/src/main/assets/models
-          ls -lh app/src/main/assets/models/*.dfm
+          ls -lh app/src/main/assets/models/*.dfm app/src/main/res/raw/*.ogg
 
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
@@ -45,10 +45,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: Dieforwin v1.2.0 — Call of Duty Tactical Menu & Loadout
+          tag_name: v1.3.0
+          name: Dieforwin v1.3.0 — Real Gun Audio, Real 3D Guns & COD 1st-Person View
           body: |
-            - Redesigned Main Menu to a Call of Duty–style tactical lobby with a full-bleed 16:9 operator hangar backdrop, top-left operator profile badge, left vertical mode navigation stack, and bottom-right DEPLOY action card
-            - Added interactive Operator Loadout drawer with weapon stat bars (Damage, Fire Rate, Range, Magazine) so you can choose M4 Battle Rifle, Pump Shotgun, or Bolt Sniper before deploying
-            - Added one-tap Match Rules cycling (Recruit 10 kills / Veteran 15 kills / Commando 25 kills) and menu audio toggle
+            - Replaced synthetic gunshot beeps with 13 real recorded firearm & combat audio effects (M4 rifle, 12-gauge pump shotgun, bolt-action sniper, USP pistol, frag explosion, combat knife, weapon-specific reloads, weapon swap, and hit impact) powered by Android SoundPool with natural pitch variation
+            - Fixed 3D weapon orientation (all 4 guns now point forward along the barrel instead of backwards), lifted dark weapon shaders into crisp multi-tone gunmetal, and boosted weapon proportions so every rifle, sniper, shotgun, and pistol looks like a real firearm
+            - Added Call of Duty First-Person (1P FPS) 3D gun viewmodel with recoil kickback, smooth ADS iron-sight alignment, reload tilt, walk sway, and blazing 3D muzzle flash — plus a live VIEW: 1P FPS / 3P OTS toggle right below the minimap
           files: Dieforwin-release.apk

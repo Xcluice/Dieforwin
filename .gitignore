@@ -5,3 +5,4 @@ local.properties
 *.iml
 .idea/
 raw_assets/
+app/src/main/assets/models/

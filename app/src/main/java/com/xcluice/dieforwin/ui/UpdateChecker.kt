@@ -12,8 +12,8 @@ data class ReleaseUpdateInfo(
 )
 
 object UpdateChecker {
-    private const val RELEASES_API = "https://api.github.com/repos/Xcluice/Dieforwin/releases/latest"
-    private const val FALLBACK_URL = "https://github.com/Xcluice/Dieforwin/releases/latest"
+    private const val RELEASES_API = "https://api.github.com/repos/Xcluice/dieforwin/releases/latest"
+    private const val FALLBACK_URL = "https://github.com/Xcluice/dieforwin/releases/latest"
 
     fun checkForUpdate(currentVersion: String, onResult: (ReleaseUpdateInfo?) -> Unit) {
         Thread {
@@ -31,7 +31,7 @@ object UpdateChecker {
                 val bodyText = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(bodyText)
                 val tag = json.optString("tag_name", "").removePrefix("v").trim()
-                if (tag.isEmpty() || !isNewer(tag, currentVersion)) {
+                if (tag.isEmpty() || !isNewerVersion(tag, currentVersion)) {
                     onResult(null)
                     return@Thread
                 }
@@ -43,7 +43,8 @@ object UpdateChecker {
                         val asset = assets.getJSONObject(i)
                         val name = asset.optString("name", "")
                         if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", apkUrl)
+                            val candidate = asset.optString("browser_download_url", apkUrl)
+                            if (candidate.startsWith("https://github.com/")) apkUrl = candidate
                             break
                         }
                     }
@@ -58,18 +59,5 @@ object UpdateChecker {
                 onResult(null)
             }
         }.start()
-    }
-
-    private fun isNewer(remote: String, local: String): Boolean {
-        val r = remote.split(".").mapNotNull { it.toIntOrNull() }
-        val l = local.split(".").mapNotNull { it.toIntOrNull() }
-        val n = maxOf(r.size, l.size)
-        for (i in 0 until n) {
-            val rv = r.getOrElse(i) { 0 }
-            val lv = l.getOrElse(i) { 0 }
-            if (rv > lv) return true
-            if (rv < lv) return false
-        }
-        return false
     }
 }

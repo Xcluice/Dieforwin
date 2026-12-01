@@ -1,0 +1,5 @@
+- New chibi (Mini Militia-style) 3D soldiers: round helmet, visor, backpack, animated arms and legs, bright team colours
+- Bots take cover when hurt, fire in bursts, and are less accurate at range or while moving
+- Tighter hit detection (head + body spheres) and grenades are blocked by walls
+- LAN multiplayer: room limit, unique names, session token, speed/teleport and weapon-cheat checks, smooth remote movement, malformed packets no longer kill the host
+- Performance: pooled bullet tracers, no per-shot allocations

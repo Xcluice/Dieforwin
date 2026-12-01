@@ -2,7 +2,8 @@ name: Build Release APK
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -23,11 +24,14 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Bake 3D weapon & Outpost prop models
+      - name: Bake 3D models
         run: |
           pip3 install --user trimesh numpy pillow
           python3 scripts/bake_models.py app/src/main/assets/models
           ls -lh app/src/main/assets/models/*.dfm
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon
 
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
@@ -37,17 +41,20 @@ jobs:
           cp app/build/outputs/apk/release/*.apk Dieforwin-release.apk
           ls -lh Dieforwin-release.apk
 
+      - name: Read version
+        id: ver
+        run: echo "v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
           name: dieforwin-release
           path: Dieforwin-release.apk
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.1
-          name: Dieforwin v1.1.1 — Realistic Tactical SVG HUD Controls
-          body: |
-            - Replaced all HUD control text labels with custom realistic multi-layered vector (SVG) icons: rifle cartridges (Fire), tactical riflescope with turrets (ADS), vaulting & kneeling combat soldiers (Jump/Crouch), serrated combat knife (Melee), segmented frag grenade with safety spoon & pin + ammo count badge (Frag), curved 30-round rifle magazine with spin animation (Reload), assault rifle swap icon (Swap), machined pause bars, and speaker/muted audio icons
-            - Upgraded HUD button housings with dark gunmetal depth, inner machined bevels, active rust-amber ring feedback, and press-scale feel
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Dieforwin v${{ steps.ver.outputs.v }}
+          body_path: RELEASE_NOTES.md
           files: Dieforwin-release.apk

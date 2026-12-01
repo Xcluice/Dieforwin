@@ -12,8 +12,8 @@ data class ReleaseUpdateInfo(
 )
 
 object UpdateChecker {
-    private const val RELEASES_API = "https://api.github.com/repos/Xcluice/dieforwin/releases/latest"
-    private const val FALLBACK_URL = "https://github.com/Xcluice/dieforwin/releases/latest"
+    private const val RELEASES_API = "https://api.github.com/repos/Xcluice/Dieforwin/releases/latest"
+    private const val FALLBACK_URL = "https://github.com/Xcluice/Dieforwin/releases/latest"
 
     fun checkForUpdate(currentVersion: String, onResult: (ReleaseUpdateInfo?) -> Unit) {
         Thread {

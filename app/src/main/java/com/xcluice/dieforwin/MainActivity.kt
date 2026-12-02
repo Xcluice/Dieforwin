@@ -33,13 +33,16 @@ import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
+import com.xcluice.dieforwin.game.MatchExpResult
 import com.xcluice.dieforwin.game.OutpostMap
+import com.xcluice.dieforwin.game.RankSystem
 import com.xcluice.dieforwin.game.WeaponSlot
 import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
 import com.xcluice.dieforwin.net.NetRole
 import com.xcluice.dieforwin.ui.GameFont
 import com.xcluice.dieforwin.ui.HudView
+import com.xcluice.dieforwin.ui.RankBadgeView
 import com.xcluice.dieforwin.ui.ReleaseUpdateInfo
 import com.xcluice.dieforwin.ui.UpdateChecker
 
@@ -59,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var settingsOverlay: FrameLayout
     private lateinit var customizeOverlay: FrameLayout
     private lateinit var lanOverlay: FrameLayout
+    private lateinit var ranksOverlay: FrameLayout
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
 
@@ -88,7 +92,20 @@ class MainActivity : Activity() {
     private lateinit var matchOverSub: TextView
     private lateinit var matchOverRule: View
     private lateinit var matchOverTable: LinearLayout
+    private lateinit var matchOverRankBadge: RankBadgeView
+    private lateinit var matchOverExpText: TextView
+    private lateinit var matchOverExpFill: View
+    private lateinit var matchOverPromoBanner: TextView
     private lateinit var playAgainBtn: TextView
+
+    // DA2 Rank UI views
+    private lateinit var menuRankBadge: RankBadgeView
+    private lateinit var menuExpFill: View
+    private lateinit var ranksSummaryBadge: RankBadgeView
+    private lateinit var ranksSummaryTitle: TextView
+    private lateinit var ranksSummaryStats: TextView
+    private lateinit var ranksSummaryExpFill: View
+    private lateinit var ranksListContainer: LinearLayout
 
     private lateinit var lanRoomsContainer: LinearLayout
     private lateinit var lanIpLabel: TextView
@@ -102,7 +119,9 @@ class MainActivity : Activity() {
     private var selectedPrimary = WeaponType.RIFLE
     @Volatile private var pendingTargetPhase: MatchPhase? = null
     private var matchStatsRecorded = false
+    private var lastMatchExpResult: MatchExpResult? = null
     private lateinit var menuCareerLabel: TextView
+    private var ranksMenuOpen = false
     private var lanBotCount = 2
     private var lastObservedPhase = MatchPhase.MENU
     private var lanMenuOpen = false
@@ -207,6 +226,7 @@ class MainActivity : Activity() {
         settingsOverlay = buildSettingsScreen()
         customizeOverlay = buildCustomizeControlsBar()
         lanOverlay = buildLanScreen()
+        ranksOverlay = buildRanksScreen()
         pauseOverlay = buildPauseScreen()
         matchOverOverlay = buildMatchOverScreen()
 
@@ -230,6 +250,7 @@ class MainActivity : Activity() {
         rootLayout.addView(settingsOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(customizeOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(ranksOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(pauseOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(matchOverOverlay, FrameLayout.LayoutParams(-1, -1))
 
@@ -326,27 +347,25 @@ class MainActivity : Activity() {
         return String.format("%d:%02d", s / 60, s % 60)
     }
 
-    private fun careerRankTitle(totalKills: Int): String = when {
-        totalKills >= 300 -> "LEGEND"
-        totalKills >= 150 -> "WARLORD"
-        totalKills >= 75 -> "COMMANDO"
-        totalKills >= 30 -> "VETERAN"
-        totalKills >= 10 -> "OPERATIVE"
-        else -> "RECRUIT"
-    }
-
-    private fun recordMatchCareerStats(won: Boolean) {
-        if (matchStatsRecorded) return
+    private fun recordMatchCareerStats(won: Boolean): MatchExpResult {
+        val existing = lastMatchExpResult
+        if (matchStatsRecorded && existing != null) return existing
         matchStatsRecorded = true
-        val p = world.playerOrNull ?: return
+        val p = world.playerOrNull
+        val kills = p?.kills ?: 0
+        val prevExp = prefs.getInt("career_exp", 0)
         val prevKills = prefs.getInt("career_kills", 0)
         val prevWins = prefs.getInt("career_wins", 0)
         val prevBest = prefs.getInt("career_best_streak", 0)
+        val res = RankSystem.calculateMatchExp(prevExp, kills, won)
+        lastMatchExpResult = res
         prefs.edit()
-            .putInt("career_kills", prevKills + p.kills)
+            .putInt("career_exp", res.totalExpAfter)
+            .putInt("career_kills", prevKills + kills)
             .putInt("career_wins", prevWins + if (won) 1 else 0)
             .putInt("career_best_streak", maxOf(prevBest, world.bestStreak))
             .apply()
+        return res
     }
 
     private fun cycleRules() {
@@ -365,6 +384,7 @@ class MainActivity : Activity() {
         lan.stop()
         hudView.clearAllInputs()
         matchStatsRecorded = false
+        lastMatchExpResult = null
         val arena = selectedArena
         val diff = selectedDifficulty
         val dur = selectedDurationSec
@@ -413,9 +433,18 @@ class MainActivity : Activity() {
             menuRulesValue.text = "${selectedDifficulty.label} · ${selectedDurationSec / 60}:00 TIMED"
         }
         if (::menuCareerLabel.isInitialized) {
-            val ck = prefs.getInt("career_kills", 0)
-            val cw = prefs.getInt("career_wins", 0)
-            menuCareerLabel.text = "${careerRankTitle(ck)} · $ck KILLS · $cw WINS · v${BuildConfig.VERSION_NAME}"
+            val exp = prefs.getInt("career_exp", 0)
+            val rank = RankSystem.rankForExp(exp)
+            val next = RankSystem.nextRank(rank)
+            val expStr = if (next != null) "$exp/${next.minExp} EXP" else "$exp EXP · MAX"
+            menuCareerLabel.text = "LVL ${rank.level} ${rank.title} · $expStr"
+            if (::menuRankBadge.isInitialized) menuRankBadge.insignia = rank.insignia
+            if (::menuExpFill.isInitialized) {
+                val frac = RankSystem.progressFraction(exp).coerceIn(0.04f, 1f)
+                val lp = menuExpFill.layoutParams
+                lp.width = (dp(140) * frac).toInt()
+                menuExpFill.layoutParams = lp
+            }
         }
         if (::menuDeployMeta.isInitialized) {
             menuDeployMeta.text = "${selectedArena.displayName} / ${selectedPrimary.shortName} / ${selectedDifficulty.label}"
@@ -490,12 +519,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val topLeft = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        topLeft.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(3), dp(24)))
+        val topLeft = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                ranksMenuOpen = true
+                populateRanksScreen()
+                syncOverlays()
+            }
+        }
+        menuRankBadge = RankBadgeView(this)
+        topLeft.addView(menuRankBadge, LinearLayout.LayoutParams(dp(34), dp(34)))
         val idCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
-        idCol.addView(cleanText("DIEFORWIN", 14f, colText, true).apply { letterSpacing = 0.12f })
-        menuCareerLabel = cleanText("RECRUIT · v${BuildConfig.VERSION_NAME}", 9f, colGold, true).apply { letterSpacing = 0.06f }
+        idCol.addView(cleanText("DIEFORWIN · v${BuildConfig.VERSION_NAME}", 13f, colText, true).apply { letterSpacing = 0.10f })
+        menuCareerLabel = cleanText("LVL 1 PRIVATE · 0/20 EXP", 9f, colGold, true).apply { letterSpacing = 0.05f }
         idCol.addView(menuCareerLabel)
+        val expTrack = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#32FFFFFF")) }
+        menuExpFill = View(this).apply { setBackgroundColor(colGold) }
+        expTrack.addView(menuExpFill, FrameLayout.LayoutParams(dp(8), dp(2)))
+        idCol.addView(expTrack, LinearLayout.LayoutParams(dp(140), dp(2)).apply { topMargin = dp(3) })
         topLeft.addView(idCol)
 
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -938,6 +980,7 @@ class MainActivity : Activity() {
             lanMenuOpen = false
             hudView.clearAllInputs()
             matchStatsRecorded = false
+            lastMatchExpResult = null
             val arena = selectedArena
             val callsign = callsignInput.text.toString()
             val bots = lanBotCount
@@ -970,6 +1013,7 @@ class MainActivity : Activity() {
                 lanMenuOpen = false
                 hudView.clearAllInputs()
                 matchStatsRecorded = false
+                lastMatchExpResult = null
                 val callsign = callsignInput.text.toString()
                 val primary = selectedPrimary
                 pendingTargetPhase = MatchPhase.PLAYING
@@ -1013,6 +1057,7 @@ class MainActivity : Activity() {
                 lanMenuOpen = false
                 hudView.clearAllInputs()
                 matchStatsRecorded = false
+                lastMatchExpResult = null
                 val callsign = callsignInput.text.toString()
                 val primary = selectedPrimary
                 pendingTargetPhase = MatchPhase.PLAYING
@@ -1026,6 +1071,95 @@ class MainActivity : Activity() {
                 syncOverlays()
             }
             lanRoomsContainer.addView(row, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(6) })
+        }
+    }
+
+    // =========================================================================
+    // 3B. BORDERLESS MINI MILITIA DA2 RANKS & SERVICE RECORD SCREEN
+    // =========================================================================
+    private fun buildRanksScreen(): FrameLayout {
+        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim); isClickable = true }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(28), dp(14), dp(28), dp(14))
+        }
+
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(cleanText("MILITARY RANKS", 17.5f, colText, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(ghostButton("DONE ▸", 12.5f, colGold, colGold) {
+            ranksMenuOpen = false
+            refreshDynamicLabels()
+            syncOverlays()
+        }, LinearLayout.LayoutParams(-2, -2))
+        root.addView(header)
+        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(6); bottomMargin = dp(10) })
+
+        val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        // Left: Current DA2 Rank Profile
+        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        ranksSummaryBadge = RankBadgeView(this)
+        leftCol.addView(ranksSummaryBadge, LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(8) })
+        ranksSummaryTitle = cleanText("LVL 1 · PRIVATE", 13.5f, colGold, true).apply { letterSpacing = 0.08f }
+        leftCol.addView(ranksSummaryTitle, LinearLayout.LayoutParams(-2, -2))
+        ranksSummaryStats = cleanText("", 9.5f, colMuted, true).apply { setPadding(0, dp(4), 0, dp(8)) }
+        leftCol.addView(ranksSummaryStats, LinearLayout.LayoutParams(-2, -2))
+        val sumTrack = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2EFFFFFF")) }
+        ranksSummaryExpFill = View(this).apply { setBackgroundColor(colGold) }
+        sumTrack.addView(ranksSummaryExpFill, FrameLayout.LayoutParams(dp(12), dp(4)))
+        leftCol.addView(sumTrack, LinearLayout.LayoutParams(dp(170), dp(4)).apply { bottomMargin = dp(10) })
+        leftCol.addView(cleanText("DA2 EXP: +1 KILL · +10 MATCH · +5 WIN", 8.5f, colMuted, false), LinearLayout.LayoutParams(-2, -2))
+
+        // Right: All 23 DA2 Military Ranks
+        val scroll = ScrollView(this)
+        ranksListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(ranksListContainer)
+
+        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 0.85f).apply { rightMargin = dp(20) })
+        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(185)).apply { rightMargin = dp(20) })
+        cols.addView(scroll, LinearLayout.LayoutParams(0, dp(195), 1.25f))
+        root.addView(cols)
+
+        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
+        return wrap
+    }
+
+    private fun populateRanksScreen() {
+        val exp = prefs.getInt("career_exp", 0)
+        val kills = prefs.getInt("career_kills", 0)
+        val wins = prefs.getInt("career_wins", 0)
+        val best = prefs.getInt("career_best_streak", 0)
+        val cur = RankSystem.rankForExp(exp)
+        val nxt = RankSystem.nextRank(cur)
+
+        ranksSummaryBadge.insignia = cur.insignia
+        ranksSummaryTitle.text = "LVL ${cur.level} · ${cur.title}"
+        val nextText = if (nxt != null) "$exp / ${nxt.minExp} EXP" else "$exp EXP · MAX RANK"
+        ranksSummaryStats.text = "$nextText · $kills KILLS · $wins WINS · ${best}x STREAK"
+        val lp = ranksSummaryExpFill.layoutParams
+        lp.width = (dp(170) * RankSystem.progressFraction(exp).coerceIn(0.04f, 1f)).toInt()
+        ranksSummaryExpFill.layoutParams = lp
+
+        ranksListContainer.removeAllViews()
+        for (r in RankSystem.RANKS) {
+            val isCur = r.level == cur.level
+            val unlocked = exp >= r.minExp
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            val badge = RankBadgeView(this).apply {
+                insignia = r.insignia
+                alpha = if (unlocked) 1f else 0.38f
+            }
+            row.addView(badge, LinearLayout.LayoutParams(dp(24), dp(24)).apply { rightMargin = dp(10) })
+            val nameCol = if (isCur) colGold else if (unlocked) colText else colMuted
+            row.addView(cleanText("LVL ${r.level} · ${r.title}", 10.5f, nameCol, isCur || unlocked), LinearLayout.LayoutParams(0, -2, 1f))
+            val tag = if (isCur) "CURRENT" else "${r.minExp} EXP"
+            row.addView(cleanText(tag, 9.5f, if (isCur) colGold else colMuted, isCur), LinearLayout.LayoutParams(-2, -2))
+            ranksListContainer.addView(row)
+            ranksListContainer.addView(hairlineH(Color.parseColor("#18FFFFFF")), LinearLayout.LayoutParams(-1, dp(1)))
         }
     }
 
@@ -1109,7 +1243,27 @@ class MainActivity : Activity() {
         matchOverRule = View(this).apply { setBackgroundColor(colGold) }
         root.addView(matchOverBanner, LinearLayout.LayoutParams(-2, -2))
         root.addView(matchOverSub, LinearLayout.LayoutParams(-2, -2))
-        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(52), dp(2)).apply { bottomMargin = dp(12) })
+        matchOverPromoBanner = cleanText("", 11f, colGold, true).apply {
+            letterSpacing = 0.10f
+            setPadding(0, dp(2), 0, dp(2))
+            visibility = View.GONE
+        }
+        root.addView(matchOverPromoBanner, LinearLayout.LayoutParams(-2, -2))
+        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(52), dp(2)).apply { bottomMargin = dp(8) })
+
+        // DA2 EXP & Rank Progress Strip
+        val expRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        matchOverRankBadge = RankBadgeView(this)
+        expRow.addView(matchOverRankBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) })
+        val expCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        matchOverExpText = cleanText("", 9.5f, colGold, true)
+        expCol.addView(matchOverExpText, LinearLayout.LayoutParams(-2, -2))
+        val moTrack = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2EFFFFFF")) }
+        matchOverExpFill = View(this).apply { setBackgroundColor(colGold) }
+        moTrack.addView(matchOverExpFill, FrameLayout.LayoutParams(dp(12), dp(3)))
+        expCol.addView(moTrack, LinearLayout.LayoutParams(dp(260), dp(3)).apply { topMargin = dp(3) })
+        expRow.addView(expCol, LinearLayout.LayoutParams(-2, -2))
+        root.addView(expRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
 
         val colHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(5)) }
         colHead.addView(cleanText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(26), -2))
@@ -1138,6 +1292,7 @@ class MainActivity : Activity() {
             if (lan.role == NetRole.CLIENT) return@ghostButton
             hudView.clearAllInputs()
             matchStatsRecorded = false
+            lastMatchExpResult = null
             val arena = selectedArena
             val bots = lanBotCount
             val diff = selectedDifficulty
@@ -1181,12 +1336,26 @@ class MainActivity : Activity() {
             else -> "DEFEAT"
         }
         matchOverBanner.setTextColor(accent)
-        recordMatchCareerStats(won)
+        val expRes = recordMatchCareerStats(won)
         val bestStr = if (world.bestStreak >= 2) " · BEST STREAK ${world.bestStreak}" else ""
         matchOverSub.text = if (isDraw) {
             "${world.map.arenaType.displayName} · MATCH TIED$bestStr"
         } else {
             "${world.map.arenaType.displayName} · WINNER: ${world.winnerName}$bestStr"
+        }
+        matchOverRankBadge.insignia = expRes.newRank.insignia
+        val winPart = if (expRes.winBonusExp > 0) " +${expRes.winBonusExp} WIN" else ""
+        val nextR = RankSystem.nextRank(expRes.newRank)
+        val progStr = if (nextR != null) "${expRes.totalExpAfter}/${nextR.minExp} EXP" else "MAX RANK"
+        matchOverExpText.text = "LVL ${expRes.newRank.level} ${expRes.newRank.title} · +${expRes.totalGained} EXP (+${expRes.killExp}K +${expRes.completionExp}M$winPart) · $progStr"
+        val moLp = matchOverExpFill.layoutParams
+        moLp.width = (dp(260) * RankSystem.progressFraction(expRes.totalExpAfter).coerceIn(0.04f, 1f)).toInt()
+        matchOverExpFill.layoutParams = moLp
+        if (expRes.promoted) {
+            matchOverPromoBanner.text = "★ PROMOTED TO LVL ${expRes.newRank.level} ${expRes.newRank.title}! ★"
+            matchOverPromoBanner.visibility = View.VISIBLE
+        } else {
+            matchOverPromoBanner.visibility = View.GONE
         }
         if (::playAgainBtn.isInitialized) {
             if (lan.role == NetRole.CLIENT) {
@@ -1259,7 +1428,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncOverlays() {
-        val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen
+        val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
         animateVisibility(menuOverlay, showMain)
@@ -1275,6 +1444,7 @@ class MainActivity : Activity() {
         animateVisibility(settingsOverlay, world.phase == MatchPhase.MENU && settingsMenuOpen)
         animateVisibility(customizeOverlay, world.phase == MatchPhase.MENU && customizeHudOpen)
         animateVisibility(lanOverlay, world.phase == MatchPhase.MENU && lanMenuOpen)
+        animateVisibility(ranksOverlay, world.phase == MatchPhase.MENU && ranksMenuOpen)
 
         val paused = world.phase == MatchPhase.PAUSED
         if (paused) {
@@ -1343,6 +1513,7 @@ class MainActivity : Activity() {
         loadoutMenuOpen = false
         settingsMenuOpen = false
         customizeHudOpen = false
+        ranksMenuOpen = false
         lan.stop()
         sound.release()
     }

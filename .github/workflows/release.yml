@@ -48,10 +48,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.10.0
-          name: Dieforwin v1.10.0 — Instant First-Tap Menus, Pure Timed Deathmatch & Killstreak Adrenaline Loop
+          tag_name: v1.11.0
+          name: Dieforwin v1.11.0 — Mini Militia DA2 Rank System & Firearm-Only Bots
           body: |
-            - First-Tap Menus & Pause: Removed click-gating animations, fixed GL-thread phase bounce on match launch, stopped redundant overlay re-fades, and enlarged the Pause hit target so every button works on the very first tap
-            - Pure Timed Deathmatch: Removed the 15-kill match cap so every match runs to 0:00 and crowns whoever gets the most kills in time, with a live #rank + kill gap HUD indicator
-            - Addictive Combat Loop: Added Double/Triple/Quad/Mega Kill & Killstreak banners, Adrenaline Surge (+25 HP, instant mag refill, +18% speed boost every 3-streak), gold headshot hitmarkers & floating +150 popups, NEW LEADER/LEAD LOST alerts, Final 30s climax, and persistent Career Rank on the Home Lobby
+            - Mini Militia DA2 Rank System: Added all 23 authentic Doodle Army 2 military ranks (Private to Commander in Chief) with custom procedural military insignia badges (chevrons, rockers, warrant/officer bars, oak leaves, colonel eagle, 1–5 general stars, and Commander crown)
+            - Authentic DA2 EXP Progression: Earn +1 EXP per kill, +10 EXP per finished match, and +5 EXP win bonus with live EXP progress bars on the Home Lobby, Match Over scoreboard, PROMOTED callouts, and a full 23-rank Service Record screen
+            - Bot Balance: Removed grenade throwing and melee attacks from bots so bots fight strictly with firearms
           files: Dieforwin-release.apk

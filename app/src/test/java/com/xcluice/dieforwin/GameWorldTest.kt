@@ -8,6 +8,7 @@ import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.KillFeedBuffer
 import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.OutpostMap
+import com.xcluice.dieforwin.game.RankSystem
 import com.xcluice.dieforwin.game.SoldierEntity
 import com.xcluice.dieforwin.game.TracerPool
 import com.xcluice.dieforwin.game.WeaponType
@@ -187,5 +188,53 @@ class GameWorldTest {
         assertTrue("Expected HP healed by +25 on 3-streak", w.player.hp >= 85f)
         assertEquals(w.player.activeWeapon.type.magSize, w.player.activeWeapon.ammoInMag)
         assertTrue("Expected callout banner text", w.calloutTitle.isNotEmpty())
+    }
+
+    @Test
+    fun botsNeverThrowGrenadesOrUseMelee() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 2, Difficulty.COMMANDO, 180)
+        val closeBot = w.soldiers[1]
+        val midBot = w.soldiers[2]
+        assertEquals("Bots must spawn with 0 grenades", 0, closeBot.grenades)
+        assertEquals("Bots must spawn with 0 grenades", 0, midBot.grenades)
+
+        // Place closeBot at melee range (1.5m) and midBot at grenade range (12m)
+        closeBot.pos.set(w.player.pos.x, w.player.pos.y, w.player.pos.z - 1.5f)
+        midBot.pos.set(w.player.pos.x, w.player.pos.y, w.player.pos.z - 12f)
+        closeBot.aiGrenadeCooldown = 0f
+        midBot.aiGrenadeCooldown = 0f
+        w.player.spawnProtectTimer = 0f
+        w.player.hp = 10000f
+        w.player.maxHp = 10000f
+
+        step(w, 3.0f)
+        assertEquals("Bots must never spawn grenades", 0, w.grenades.size)
+        assertEquals("Bots must never trigger melee", 0f, closeBot.meleeAnim, 0.0001f)
+        assertEquals(0, closeBot.grenades)
+        assertEquals(0, midBot.grenades)
+    }
+
+    @Test
+    fun da2RankSystemProgressionAndExpRules() {
+        assertEquals(23, RankSystem.RANKS.size)
+        assertEquals("PRIVATE", RankSystem.RANKS.first().title)
+        assertEquals("COMMANDER IN CHIEF", RankSystem.RANKS.last().title)
+
+        // DA2 formula: +1/kill, +10 match complete, +5 win bonus
+        val res = RankSystem.calculateMatchExp(prevExp = 0, kills = 8, won = true)
+        assertEquals(8, res.killExp)
+        assertEquals(10, res.completionExp)
+        assertEquals(5, res.winBonusExp)
+        assertEquals(23, res.totalGained)
+        assertEquals(1, res.previousRank.level)
+        assertEquals(2, res.newRank.level)
+        assertEquals("PRIVATE FIRST CLASS", res.newRank.title)
+        assertTrue(res.promoted)
+
+        val maxRank = RankSystem.rankForExp(99999)
+        assertEquals(23, maxRank.level)
+        assertEquals("COMMANDER IN CHIEF", maxRank.title)
+        assertEquals(1f, RankSystem.progressFraction(99999), 0.0001f)
     }
 }

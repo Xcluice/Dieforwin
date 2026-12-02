@@ -724,7 +724,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.hitFlash = 0f
         s.muzzleFlash = 0f
         s.timeSinceDamaged = 10f
-        s.grenades = 3
+        s.grenades = if (s.isPlayer || s.isRemoteHuman) 3 else 0
         s.activeSlot = 0
         s.slots[0] = WeaponSlot(
             if (s.isPlayer || s.isRemoteHuman) WeaponType.RIFLE
@@ -1037,29 +1037,19 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             b.aiReactTimer += dt
             if (b.aiBurstPause > 0f) b.aiBurstPause -= dt
             if (b.aiReactTimer >= difficulty.botReaction && b.aiBurstPause <= 0f) {
-                if (bestDist < 2.6f && b.meleeCooldown <= 0f) {
-                    performMelee(b)
-                } else {
-                    // Bots are less accurate at range, while running, and against moving targets.
-                    val situational = bestDist * 0.0003f +
-                        b.vel.horizLength() * 0.0015f +
-                        bestEnemy.vel.horizLength() * 0.0020f
-                    val before = b.activeWeapon.ammoInMag
-                    tryFireWeapon(b, extraSpread = difficulty.botAccuracy + situational, fireScale = difficulty.botFireRateScale)
-                    if (b.activeWeapon.ammoInMag < before) {
-                        b.aiBurstLeft--
-                        if (b.aiBurstLeft <= 0) {
-                            b.aiBurstLeft = 3 + rng.nextInt(4)
-                            b.aiBurstPause = 0.25f + rng.nextFloat() * 0.55f
-                        }
+                // Bots use firearms only (melee and grenades disabled for bots).
+                val situational = bestDist * 0.0003f +
+                    b.vel.horizLength() * 0.0015f +
+                    bestEnemy.vel.horizLength() * 0.0020f
+                val before = b.activeWeapon.ammoInMag
+                tryFireWeapon(b, extraSpread = difficulty.botAccuracy + situational, fireScale = difficulty.botFireRateScale)
+                if (b.activeWeapon.ammoInMag < before) {
+                    b.aiBurstLeft--
+                    if (b.aiBurstLeft <= 0) {
+                        b.aiBurstLeft = 3 + rng.nextInt(4)
+                        b.aiBurstPause = 0.25f + rng.nextFloat() * 0.55f
                     }
                 }
-            }
-
-            b.aiGrenadeCooldown -= dt
-            if (b.aiGrenadeCooldown <= 0f && b.grenades > 0 && bestDist in 8f..20f) {
-                b.aiGrenadeCooldown = 8f + rng.nextFloat() * 6f
-                throwGrenade(b)
             }
         } else {
             b.aiReactTimer = 0f
@@ -1173,9 +1163,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             val dz = s.pos.z - pk.z
             val d2 = dx * dx + dy * dy + dz * dz
             if (pk.weaponType == null) {
-                if (d2 < 2.4f && (s.hp < s.maxHp || s.grenades < 3 || s.activeWeapon.ammoReserve < s.activeWeapon.type.reserveMax)) {
+                val needsGrenade = (s.isPlayer || s.isRemoteHuman) && s.grenades < 3
+                if (d2 < 2.4f && (s.hp < s.maxHp || needsGrenade || s.activeWeapon.ammoReserve < s.activeWeapon.type.reserveMax)) {
                     if (!isLanClientMode) s.hp = min(s.maxHp, s.hp + 55f)
-                    s.grenades = min(3, s.grenades + 1)
+                    if (s.isPlayer || s.isRemoteHuman) s.grenades = min(3, s.grenades + 1)
                     s.activeWeapon.ammoReserve = s.activeWeapon.type.reserveMax
                     pk.cooldown = 14f
                     if (s.isPlayer) sound.playPickup()

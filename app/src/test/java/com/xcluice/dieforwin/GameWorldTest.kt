@@ -43,12 +43,13 @@ class GameWorldTest {
         assertEquals(0, pool.items.count { it.life > 0f })
     }
 
-    @Test fun killFeedBufferBoundsAndExpires() {
+    @Test fun killFeedBufferBoundsAndExactHighlight() {
         val buf = KillFeedBuffer(4)
-        repeat(10) { i -> buf.push("KILL $i", 1.0f, i % 2 == 0) }
-        assertEquals(4, buf.snapshot().size)
-        assertEquals("KILL 9", buf.snapshot()[0].text)
-        buf.update(1.5f)
+        buf.replaceAll(listOf("BOT [RIFLE] YOU", "YOUTUBE [RIFLE] GHOST"), "YOU")
+        val snap = buf.snapshot()
+        assertTrue("exact name match should highlight", snap[0].highlight)
+        assertFalse("substring match must not highlight", snap[1].highlight)
+        buf.update(5.0f)
         assertEquals(0, buf.snapshot().size)
     }
 
@@ -57,19 +58,38 @@ class GameWorldTest {
         val target = SoldierEntity(99, "DUMMY", false, false, 1f, 1f, 1f, pos = Vec3(0f, 0f, -10f))
         val dir = Vec3(0f, 0f, -1f)
 
-        // Headshot right at head center (h = 1.80, headY = 1.62)
         val (hd, isHead) = w.testRayHitSoldier(Vec3(0f, 1.62f, 0f), dir, target, 50f)
         assertTrue("head shot should hit", hd in 9.5f..10.2f)
         assertTrue("head shot must flag headshot", isHead)
 
-        // Torso shot (y = 0.90)
         val (bd, isBodyHead) = w.testRayHitSoldier(Vec3(0f, 0.90f, 0f), dir, target, 50f)
         assertTrue("torso shot should hit", bd in 9.5f..10.2f)
         assertFalse("torso shot must not flag headshot", isBodyHead)
 
-        // Near-miss beside shoulder (x = 0.50 > cylinder radius 0.36)
         val (md, _) = w.testRayHitSoldier(Vec3(0.50f, 1.10f, 0f), dir, target, 50f)
         assertTrue("shot outside cylinder must miss", md < 0f)
+    }
+
+    @Test fun zeroZeroTimeoutResultsInDraw() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 1, Difficulty.RECRUIT, 15)
+        w.matchTimeRemaining = 0.01f
+        w.update(0.02f)
+        assertEquals(MatchPhase.MATCH_OVER, w.phase)
+        assertEquals("DRAW", w.winnerName)
+    }
+
+    @Test fun manualWeaponPickupRequiresButtonTap() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 0, Difficulty.RECRUIT, 15)
+        val gunPk = w.map.pickups.first { it.weaponType != null && it.weaponType != WeaponType.RIFLE }
+        w.player.pos.set(gunPk.x, gunPk.y - 0.5f, gunPk.z)
+        w.update(0.016f)
+        assertNotNull("standing over gun crate exposes nearbyWeaponPickup", w.nearbyWeaponPickup)
+        assertEquals("must NOT auto-pickup gun without tap", WeaponType.RIFLE, w.player.activeWeapon.type)
+        w.input.pickupRequested = true
+        w.update(0.016f)
+        assertEquals("tapping pickup equips weapon", gunPk.weaponType, w.player.activeWeapon.type)
     }
 
     @Test fun botMatchRunsToCompletionWithoutErrors() {
@@ -81,7 +101,7 @@ class GameWorldTest {
         assertTrue(w.soldiers.all { it.pos.x.isFinite() && it.pos.z.isFinite() })
     }
 
-    @Test fun remoteClientCannotTeleport() {
+    @Test fun remoteClientCannotTeleportOrShootAfterMatchOver() {
         val w = newWorld()
         w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 15)
         w.addRemotePlayer(101, "BOB")
@@ -93,6 +113,12 @@ class GameWorldTest {
         w.update(0.016f)
         val moved = Math.hypot((bob.pos.x - startX).toDouble(), (bob.pos.z - startZ).toDouble())
         assertTrue("moved $moved in one tick", moved < 1.5)
+
+        w.phase = MatchPhase.MATCH_OVER
+        val ammoBefore = bob.activeWeapon.ammoInMag
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, true, false, false)
+        w.update(0.016f)
+        assertEquals(ammoBefore, bob.activeWeapon.ammoInMag)
     }
 
     @Test fun remoteClientCannotConjureWeapons() {

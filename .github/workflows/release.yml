@@ -48,12 +48,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.8.0
-          name: Dieforwin v1.8.0 — Jetstrike LAN Netcode, Cylinder Hitboxes & Custom Bold Font
+          tag_name: v1.9.0
+          name: Dieforwin v1.9.0 — Thread-Safe Engine, Full LAN Sync, Anti-Stuck AI & Manual Gun Pickup SVG
           body: |
-            - Upgraded LAN multiplayer to Jetstrike-style framed TCP (tcpNoDelay, per-client droppable snapshot queue, sessionToken auth) + per-interface subnet UDP discovery beacons with WifiManager.MulticastLock
-            - Replaced stacked-sphere hit detection with analytical vertical cylinder body + tight head hitboxes for consistent shotgun pellets and crisp headshots
-            - Replaced CopyOnWriteArrayList kill feed with a fixed-capacity KillFeedBuffer to eliminate GC churn during combat
-            - Bundled Chakra Petch Bold custom tactical font across every menu, button, and in-game HUD readout
-            - Enabled JVM unit tests (hitboxes, kill-feed buffer, tracer pool, bot match, Jetstrike TCP LAN) in CI before building the signed release APK
+            - Thread-safety: Routed all arena switches and match starts through GLSurfaceView.queueEvent with atomic roster swaps and GameRenderer guards so switching maps or starting matches never crashes
+            - Full LAN fixes: Synced host arena to clients, kept clients connected on Host Play Again without duplicate threads, blocked remote shooting after match over, kept LAN running when host pauses, synced grenades/explosions/ammo/hit-kill feedback, handled host disconnects cleanly, and reserved bot names
+            - Gameplay & AI: Added 2s spawn protection (cancelled on attack), DRAW tie detection, anti-stuck level-aware bot pathing with obstacle jumping, auto-pause on background, multi-pointer HUD cancel/reset, and death input clearing
+            - Manual Gun Pickup: Replaced weapon crate auto-pickup with a floating tactical rifle SVG pickup button that appears when standing over a weapon crate
           files: Dieforwin-release.apk

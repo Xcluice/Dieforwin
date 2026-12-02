@@ -61,7 +61,6 @@ class MainActivity : Activity() {
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
 
-    // Dynamic borderless lobby & screen labels
     private lateinit var menuAudioBtn: TextView
     private lateinit var menuViewBtn: TextView
     private lateinit var menuMapValue: TextView
@@ -72,7 +71,6 @@ class MainActivity : Activity() {
     private lateinit var menuRightCol: LinearLayout
     private lateinit var menuBottomRow: LinearLayout
 
-    // Settings screen controls
     private lateinit var sensValueLabel: TextView
     private lateinit var sensSeekBar: SeekBar
     private lateinit var settingsCamBtn: TextView
@@ -87,6 +85,7 @@ class MainActivity : Activity() {
     private lateinit var matchOverSub: TextView
     private lateinit var matchOverRule: View
     private lateinit var matchOverTable: LinearLayout
+    private lateinit var playAgainBtn: TextView
 
     private lateinit var lanRoomsContainer: LinearLayout
     private lateinit var lanIpLabel: TextView
@@ -117,7 +116,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // Pure borderless AAA typographic palette — zero boxy button fills!
     private val colFullScrim = Color.parseColor("#E4070A0F")
     private val colHairline = Color.parseColor("#38FFFFFF")
     private val colText = Color.parseColor("#F5F7FA")
@@ -135,7 +133,20 @@ class MainActivity : Activity() {
         sound = SoundEngine(this)
         val map = OutpostMap()
         world = GameWorld(map, sound)
-        lan = LanMultiplayer(world, this)
+        lan = LanMultiplayer(world, this).apply {
+            onHostDisconnected = {
+                runOnUiThread {
+                    hudView.clearAllInputs()
+                    world.lanBannerText = "HOST DISCONNECTED"
+                    glView.queueEvent {
+                        world.phase = MatchPhase.MENU
+                        world.isLanClientMode = false
+                    }
+                    lastObservedPhase = MatchPhase.MENU
+                    syncOverlays()
+                }
+            }
+        }
 
         rootLayout = FrameLayout(this).apply { setBackgroundColor(colDarkInk) }
 
@@ -161,6 +172,7 @@ class MainActivity : Activity() {
             context = this,
             world = world,
             onPauseClick = {
+                hudView.clearAllInputs()
                 world.phase = MatchPhase.PAUSED
                 lastObservedPhase = MatchPhase.PAUSED
                 syncOverlays()
@@ -186,7 +198,6 @@ class MainActivity : Activity() {
         rootLayout.addView(glView, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(hudView, FrameLayout.LayoutParams(-1, -1))
 
-        // Background-free floating 1P/3P camera switch right below circular radar
         camTogglePill = cleanText("1P FPS", 10.5f, colGold, true).apply {
             setPadding(dp(4), dp(4), dp(8), dp(4))
             setOnClickListener {
@@ -219,7 +230,6 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** Crisp floating typography with custom bold font & subtle drop shadow */
     private fun cleanText(text: String, sizeSp: Float, color: Int = colText, bold: Boolean = true): TextView =
         TextView(this).apply {
             this.text = text
@@ -230,7 +240,6 @@ class MainActivity : Activity() {
             isSingleLine = true
         }
 
-    /** Underline-only drawable attached directly to TextView so it NEVER stretches wider than the text */
     private fun underlineDrawable(color: Int): LayerDrawable {
         val bar = GradientDrawable().apply { setColor(color) }
         return LayerDrawable(arrayOf(bar)).apply {
@@ -239,7 +248,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Compact, background-free clickable text button (strictly wraps text width, never stretches) */
     private fun ghostButton(
         label: String,
         sizeSp: Float = 13f,
@@ -262,7 +270,6 @@ class MainActivity : Activity() {
 
     private fun hairlineH(color: Int = colHairline): View = View(this).apply { setBackgroundColor(color) }
 
-    /** Clean underlined input field with zero boxed background */
     private fun underlinedInput(hintText: String, initial: String = ""): EditText =
         EditText(this).apply {
             if (initial.isNotEmpty()) setText(initial)
@@ -280,7 +287,8 @@ class MainActivity : Activity() {
     private fun cycleArena() {
         val maps = ArenaType.values()
         selectedArena = maps[(maps.indexOf(selectedArena) + 1) % maps.size]
-        world.map.loadArena(selectedArena)
+        val arena = selectedArena
+        glView.queueEvent { world.map.loadArena(arena) }
         refreshDynamicLabels()
     }
 
@@ -297,10 +305,17 @@ class MainActivity : Activity() {
 
     private fun launchOfflineMatch() {
         lan.stop()
-        world.map.loadArena(selectedArena)
-        world.startNewMatch(selectedDifficulty, selectedKills)
-        world.player.slots[0] = WeaponSlot(selectedPrimary)
-        world.player.activeSlot = 0
+        hudView.clearAllInputs()
+        val arena = selectedArena
+        val diff = selectedDifficulty
+        val kills = selectedKills
+        val primary = selectedPrimary
+        glView.queueEvent {
+            world.map.loadArena(arena)
+            world.startNewMatch(diff, kills)
+            world.player.slots[0] = WeaponSlot(primary)
+            world.player.activeSlot = 0
+        }
         lastObservedPhase = MatchPhase.PLAYING
         syncOverlays()
     }
@@ -370,9 +385,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // =========================================================================
-    // 1. BORDERLESS CINEMATIC MAIN LOBBY (COMPACT, PROPERLY ANCHORED)
-    // =========================================================================
     private fun buildBorderlessLobby(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colDarkInk) }
 
@@ -401,7 +413,6 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(12), dp(24), dp(12))
         }
 
-        // --- TOP BAR ---
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -440,7 +451,6 @@ class MainActivity : Activity() {
         topBar.addView(topRight, LinearLayout.LayoutParams(-2, -2))
         shell.addView(topBar, LinearLayout.LayoutParams(-1, -2))
 
-        // --- MIDDLE BAND ---
         val midRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -523,7 +533,6 @@ class MainActivity : Activity() {
         midRow.addView(menuRightCol, LinearLayout.LayoutParams(-2, -2))
         shell.addView(midRow, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // --- BOTTOM BAR ---
         menuBottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -543,9 +552,6 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    // =========================================================================
-    // 1B. BORDERLESS SETTINGS SCREEN (CAMERA SENSITIVITY + CUSTOMIZE CONTROLS)
-    // =========================================================================
     private fun buildSettingsScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
@@ -636,7 +642,7 @@ class MainActivity : Activity() {
         }
         rightCol.addView(settingsLayoutStatus)
         val descTv = TextView(this).apply {
-            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Joystick, and Gun Bar anywhere."
+            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Pickup, Joystick, and Gun Bar anywhere."
             textSize = 11f
             setTextColor(colText)
             typeface = GameFont.bold(this@MainActivity)
@@ -702,9 +708,6 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    // =========================================================================
-    // 2. BORDERLESS FULL-SCREEN GUNSMITH / LOADOUT SCREEN
-    // =========================================================================
     private fun buildLoadoutScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
@@ -793,9 +796,6 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    // =========================================================================
-    // 3. BORDERLESS FULL-SCREEN LOCAL WI-FI / LAN LOBBY
-    // =========================================================================
     private fun buildLanScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
@@ -846,10 +846,19 @@ class MainActivity : Activity() {
 
         leftCol.addView(ghostButton("HOST & PLAY ▸", 13.5f, colGold, colGold) {
             lanMenuOpen = false
-            world.map.loadArena(selectedArena)
-            lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
-            world.player.slots[0] = WeaponSlot(selectedPrimary)
-            world.player.activeSlot = 0
+            hudView.clearAllInputs()
+            val arena = selectedArena
+            val callsign = callsignInput.text.toString()
+            val bots = lanBotCount
+            val diff = selectedDifficulty
+            val kills = selectedKills
+            val primary = selectedPrimary
+            glView.queueEvent {
+                world.map.loadArena(arena)
+                lan.startHost(callsign, bots, diff, kills)
+                world.player.slots[0] = WeaponSlot(primary)
+                world.player.activeSlot = 0
+            }
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
         }, LinearLayout.LayoutParams(-2, -2))
@@ -864,10 +873,14 @@ class MainActivity : Activity() {
             val ip = manualIpInput.text.toString().trim()
             if (ip.isNotEmpty()) {
                 lanMenuOpen = false
-                world.map.loadArena(selectedArena)
-                lan.joinHost(ip, callsignInput.text.toString())
-                world.player.slots[0] = WeaponSlot(selectedPrimary)
-                world.player.activeSlot = 0
+                hudView.clearAllInputs()
+                val callsign = callsignInput.text.toString()
+                val primary = selectedPrimary
+                glView.queueEvent {
+                    lan.joinHost(ip, callsign)
+                    world.player.slots[0] = WeaponSlot(primary)
+                    world.player.activeSlot = 0
+                }
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
@@ -899,10 +912,14 @@ class MainActivity : Activity() {
         for (r in rooms) {
             val row = ghostButton("${r.hostName} · ${r.hostIp} (${r.playerCount}/${r.maxPlayers}) ▸", 11.5f, colText, colHairline) {
                 lanMenuOpen = false
-                world.map.loadArena(selectedArena)
-                lan.joinHost(r.hostIp, callsignInput.text.toString())
-                world.player.slots[0] = WeaponSlot(selectedPrimary)
-                world.player.activeSlot = 0
+                hudView.clearAllInputs()
+                val callsign = callsignInput.text.toString()
+                val primary = selectedPrimary
+                glView.queueEvent {
+                    lan.joinHost(r.hostIp, callsign)
+                    world.player.slots[0] = WeaponSlot(primary)
+                    world.player.activeSlot = 0
+                }
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
             }
@@ -910,9 +927,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // =========================================================================
-    // 4. BORDERLESS FULL-SCREEN PAUSE MENU (COMPACT & CENTERED)
-    // =========================================================================
     private fun buildPauseScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val col = LinearLayout(this).apply {
@@ -960,6 +974,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
         botRow.addView(ghostButton("QUIT", 11.5f, colCrimson, null) {
             lan.stop()
+            hudView.clearAllInputs()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
@@ -971,9 +986,6 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    // =========================================================================
-    // 5. BORDERLESS FULL-SCREEN VICTORY / DEFEAT SCOREBOARD
-    // =========================================================================
     private fun buildMatchOverScreen(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim) }
         val root = LinearLayout(this).apply {
@@ -1008,24 +1020,35 @@ class MainActivity : Activity() {
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) {
             lan.stop()
+            hudView.clearAllInputs()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
         }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(28) })
-        btnRow.addView(ghostButton("PLAY AGAIN ▸", 14f, colGold, colGold) {
-            world.map.loadArena(selectedArena)
-            if (lan.role == NetRole.HOST) {
-                lan.startHost(callsignInput.text.toString(), lanBotCount, selectedDifficulty, selectedKills)
-            } else {
-                lan.stop()
-                world.startNewMatch(selectedDifficulty, selectedKills)
+        playAgainBtn = ghostButton("PLAY AGAIN ▸", 14f, colGold, colGold) {
+            if (lan.role == NetRole.CLIENT) return@ghostButton
+            hudView.clearAllInputs()
+            val arena = selectedArena
+            val bots = lanBotCount
+            val diff = selectedDifficulty
+            val kills = selectedKills
+            val primary = selectedPrimary
+            glView.queueEvent {
+                if (lan.role == NetRole.HOST) {
+                    lan.restartHostMatch(bots, diff, kills)
+                } else {
+                    lan.stop()
+                    world.map.loadArena(arena)
+                    world.startNewMatch(diff, kills)
+                }
+                world.player.slots[0] = WeaponSlot(primary)
+                world.player.activeSlot = 0
             }
-            world.player.slots[0] = WeaponSlot(selectedPrimary)
-            world.player.activeSlot = 0
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2))
+        }
+        btnRow.addView(playAgainBtn, LinearLayout.LayoutParams(-2, -2))
         root.addView(btnRow, LinearLayout.LayoutParams(-2, -2))
 
         wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
@@ -1033,12 +1056,36 @@ class MainActivity : Activity() {
     }
 
     private fun populateMatchOverScoreboard() {
-        val won = world.winnerName == world.player.name
-        val accent = if (won) colGold else colCrimson
+        val isDraw = world.winnerName == "DRAW"
+        val won = !isDraw && world.winnerName == world.player.name
+        val accent = when {
+            isDraw -> colText
+            won -> colGold
+            else -> colCrimson
+        }
         matchOverRule.setBackgroundColor(accent)
-        matchOverBanner.text = if (won) "VICTORY" else "DEFEAT"
+        matchOverBanner.text = when {
+            isDraw -> "DRAW"
+            won -> "VICTORY"
+            else -> "DEFEAT"
+        }
         matchOverBanner.setTextColor(accent)
-        matchOverSub.text = "${selectedArena.displayName} · WINNER: ${world.winnerName}"
+        matchOverSub.text = if (isDraw) {
+            "${world.map.arenaType.displayName} · MATCH TIED"
+        } else {
+            "${world.map.arenaType.displayName} · WINNER: ${world.winnerName}"
+        }
+        if (::playAgainBtn.isInitialized) {
+            if (lan.role == NetRole.CLIENT) {
+                playAgainBtn.text = "WAITING FOR HOST..."
+                playAgainBtn.setTextColor(colMuted)
+                playAgainBtn.background = null
+            } else {
+                playAgainBtn.text = "PLAY AGAIN ▸"
+                playAgainBtn.setTextColor(colGold)
+                playAgainBtn.background = underlineDrawable(colGold)
+            }
+        }
 
         matchOverTable.removeAllViews()
         val ranked = world.soldiers.sortedByDescending { it.kills }
@@ -1060,9 +1107,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // =========================================================================
-    // 6. BORDERLESS FULL-SCREEN FORCE UPDATE SCREEN
-    // =========================================================================
     private fun showForceUpdateScreen(info: ReleaseUpdateInfo) {
         val wrap = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#F0070A0F"))
@@ -1116,7 +1160,7 @@ class MainActivity : Activity() {
 
         val paused = world.phase == MatchPhase.PAUSED
         if (paused) {
-            pauseTelemetry.text = "${selectedArena.displayName} · KILLS ${world.player.kills}/${world.killTarget} · ${world.player.activeWeapon.type.shortName}"
+            pauseTelemetry.text = "${world.map.arenaType.displayName} · KILLS ${world.playerOrNull?.kills ?: 0}/${world.killTarget} · ${world.playerOrNull?.activeWeapon?.type?.shortName ?: ""}"
             refreshDynamicLabels()
         }
         animateVisibility(pauseOverlay, paused)
@@ -1162,6 +1206,12 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        hudView.clearAllInputs()
+        if (world.phase == MatchPhase.PLAYING && lan.role == NetRole.OFFLINE) {
+            world.phase = MatchPhase.PAUSED
+            lastObservedPhase = MatchPhase.PAUSED
+            syncOverlays()
+        }
         glView.onPause()
     }
 

@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class LanRoomInfo(
     val hostIp: String,
@@ -34,9 +35,9 @@ enum class NetRole {
  * - Framed TCP (ServerSocket + tcpNoDelay Socket, [int len][byte type][payload]) with a dedicated
  *   writer thread & bounded LinkedBlockingQueue where snapshots are droppable so slow clients never
  *   stall the host.
- * - Per-interface subnet UDP discovery beacons + Android WifiManager.MulticastLock for reliable
- *   room discovery across Wi-Fi routers and phone hotspots.
- * - Per-room cryptographic sessionToken required on every client state/leave frame to prevent spoofing.
+ * - Generation counter (sessionGen) prevents duplicate threads across restarts.
+ * - restartHostMatch() restarts the round without kicking connected clients.
+ * - Syncs arenaType, grenades, explosions, authoritative ammo, and hit/kill feedback.
  */
 class LanMultiplayer(
     private val world: GameWorld,
@@ -53,9 +54,9 @@ class LanMultiplayer(
         const val PKT_ACCEPT = 5
         const val PKT_FULL = 6
         const val MAX_REMOTE_CLIENTS = 5
+        private val RESERVED_BOT_NAMES = setOf("GHOST", "VIPER", "ROOK", "KILO", "NOMAD")
     }
 
-    /** Framed TCP connection modeled on Jetstrike's Conn class. */
     private class LanConn(val sock: Socket) {
         private val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 8192))
         val inp = DataInputStream(BufferedInputStream(sock.getInputStream(), 8192))
@@ -104,6 +105,7 @@ class LanMultiplayer(
 
     @Volatile private var sessionToken = 0
     @Volatile private var clientToken = 0
+    private val sessionGen = AtomicInteger(0)
 
     private fun sanitizeName(raw: String, fallback: String): String {
         val clean = raw.uppercase().filter { it.isLetterOrDigit() || it == ' ' || it == '_' || it == '-' }.trim().take(10)
@@ -111,7 +113,7 @@ class LanMultiplayer(
     }
 
     private fun uniqueName(base: String): String {
-        val taken = HashSet<String>()
+        val taken = HashSet<String>(RESERVED_BOT_NAMES)
         taken.add(localPlayerName)
         for (c in clients) if (c.alive) taken.add(c.name)
         if (base !in taken) return base
@@ -129,6 +131,7 @@ class LanMultiplayer(
     @Volatile var localAssignedId: Int = 0
     @Volatile var connectedHostIp: String = ""
     @Volatile var statusText: String = "OFFLINE"
+    @Volatile var onHostDisconnected: (() -> Unit)? = null
 
     val discoveredRooms = CopyOnWriteArrayList<LanRoomInfo>()
 
@@ -178,6 +181,7 @@ class LanMultiplayer(
 
     fun startDiscoveryListener() {
         stop()
+        val gen = sessionGen.incrementAndGet()
         running.set(true)
         discoveredRooms.clear()
         hostRooms.clear()
@@ -200,7 +204,7 @@ class LanMultiplayer(
                 }
                 discoverySocket = sock
                 val buf = ByteArray(256)
-                while (running.get() && role == NetRole.OFFLINE) {
+                while (running.get() && sessionGen.get() == gen && role == NetRole.OFFLINE) {
                     try {
                         val pkt = DatagramPacket(buf, buf.size)
                         sock.receive(pkt)
@@ -226,13 +230,14 @@ class LanMultiplayer(
             } catch (_: Throwable) {
             } finally {
                 try { sock?.close() } catch (_: Throwable) {}
-                discoverySocket = null
+                if (sessionGen.get() == gen) discoverySocket = null
             }
-        }, "dfw-discovery").also { it.isDaemon = true; it.start() }
+        }, "dfw-discovery-$gen").also { it.isDaemon = true; it.start() }
     }
 
     fun startHost(hostName: String, botCount: Int, difficulty: Difficulty, killTarget: Int) {
         stop()
+        val gen = sessionGen.incrementAndGet()
         localPlayerName = sanitizeName(hostName, "HOST")
         sessionToken = SecureRandom().nextInt().let { if (it == 0) 1 else it }
         role = NetRole.HOST
@@ -257,22 +262,20 @@ class LanMultiplayer(
         }
         serverSocket = ss
 
-        // 1. Jetstrike-style TCP accept loop
         Thread({
-            while (running.get() && role == NetRole.HOST) {
+            while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
                 val s = try { ss.accept() } catch (_: Throwable) { break }
-                Thread({ handleHostClient(s) }, "dfw-tcp-client").also { it.isDaemon = true; it.start() }
+                Thread({ handleHostClient(s, gen) }, "dfw-tcp-client").also { it.isDaemon = true; it.start() }
             }
-        }, "dfw-tcp-accept").also { it.isDaemon = true; it.start() }
+        }, "dfw-tcp-accept-$gen").also { it.isDaemon = true; it.start() }
 
-        // 2. Per-interface UDP discovery beacon loop
         Thread({
             var bSock: DatagramSocket? = null
             try {
                 bSock = DatagramSocket().apply { broadcast = true }
-                while (running.get() && role == NetRole.HOST) {
+                while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
                     val humanCount = 1 + clients.count { it.alive }
-                    val payload = "$MAGIC_BEACON|$localPlayerName|$humanCount|${MAX_REMOTE_CLIENTS + 1}".toByteArray(Charsets.UTF_8)
+                    val payload = "$MAGIC_BEACON|$localPlayerName|$humanCount|${MAX_REMOTE_CLIENTS + 1}|${world.map.arenaType.ordinal}".toByteArray(Charsets.UTF_8)
                     for (addr in broadcastTargets()) {
                         try { bSock.send(DatagramPacket(payload, payload.size, addr, DISCOVERY_PORT)) } catch (_: Throwable) {}
                     }
@@ -282,12 +285,11 @@ class LanMultiplayer(
             } finally {
                 try { bSock?.close() } catch (_: Throwable) {}
             }
-        }, "dfw-beacon").also { it.isDaemon = true; it.start() }
+        }, "dfw-beacon-$gen").also { it.isDaemon = true; it.start() }
 
-        // 3. 30 Hz authoritative snapshot broadcaster (droppable per client queue)
         Thread({
             try {
-                while (running.get() && role == NetRole.HOST) {
+                while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
                     if (clients.isNotEmpty()) {
                         val snap = encodeSnapshot()
                         for (c in clients) {
@@ -297,10 +299,19 @@ class LanMultiplayer(
                     Thread.sleep(33)
                 }
             } catch (_: Throwable) {}
-        }, "dfw-snap-loop").also { it.isDaemon = true; it.start() }
+        }, "dfw-snap-loop-$gen").also { it.isDaemon = true; it.start() }
     }
 
-    private fun handleHostClient(s: Socket) {
+    /** Restarts the match on the host without disconnecting existing LAN clients or spawning duplicate threads. */
+    fun restartHostMatch(botCount: Int, difficulty: Difficulty, killTarget: Int) {
+        if (role != NetRole.HOST || !running.get()) {
+            startHost(localPlayerName, botCount, difficulty, killTarget)
+            return
+        }
+        world.restartLanHostMatch(localPlayerName, botCount, difficulty, killTarget)
+    }
+
+    private fun handleHostClient(s: Socket, gen: Int) {
         val c = try {
             s.tcpNoDelay = true
             s.soTimeout = 4000
@@ -344,9 +355,10 @@ class LanMultiplayer(
             c.send(frame(PKT_ACCEPT) {
                 it.writeInt(c.soldierId)
                 it.writeInt(sessionToken)
+                it.writeByte(world.map.arenaType.ordinal)
             }, droppable = false)
 
-            while (running.get() && role == NetRole.HOST && c.alive) {
+            while (running.get() && sessionGen.get() == gen && role == NetRole.HOST && c.alive) {
                 val n = c.inp.readInt()
                 if (n < 1 || n > 4096) break
                 val b = ByteArray(n)
@@ -379,7 +391,6 @@ class LanMultiplayer(
                 }
             }
         } catch (_: Throwable) {
-            // Client disconnected or sent malformed frame
         } finally {
             c.close()
             clients.remove(c)
@@ -389,6 +400,7 @@ class LanMultiplayer(
 
     fun joinHost(hostIp: String, playerName: String) {
         stop()
+        val gen = sessionGen.incrementAndGet()
         localPlayerName = sanitizeName(playerName, "SOLDIER")
         clientToken = 0
         connectedHostIp = hostIp.trim()
@@ -401,6 +413,7 @@ class LanMultiplayer(
 
         Thread({
             var conn: LanConn? = null
+            var rejectedFull = false
             try {
                 val s = Socket()
                 s.connect(InetSocketAddress(connectedHostIp, GAME_PORT), 3500)
@@ -415,42 +428,51 @@ class LanMultiplayer(
                     it.writeUTF(localPlayerName)
                 }, droppable = false)
 
-                // Client 30 Hz input/state sender thread
                 Thread({
                     try {
-                        while (running.get() && role == NetRole.CLIENT && c.alive) {
+                        while (running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && c.alive) {
                             if (localAssignedId >= 0 && clientToken != 0) {
                                 c.send(encodeClientState(), droppable = true)
                             }
                             Thread.sleep(33)
                         }
                     } catch (_: Throwable) {}
-                }, "dfw-client-send").also { it.isDaemon = true; it.start() }
+                }, "dfw-client-send-$gen").also { it.isDaemon = true; it.start() }
 
-                while (running.get() && role == NetRole.CLIENT && c.alive) {
+                while (running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && c.alive) {
                     val n = c.inp.readInt()
                     if (n < 1 || n > 65536) break
                     val b = ByteArray(n)
                     c.inp.readFully(b)
                     handleClientIncoming(b, b.size)
+                    if (statusText == "ROOM FULL") {
+                        rejectedFull = true
+                        break
+                    }
                 }
             } catch (_: Throwable) {
                 if (statusText != "ROOM FULL") {
-                    statusText = "CONNECTION FAILED"
+                    statusText = if (localAssignedId >= 0) "HOST DISCONNECTED" else "CONNECTION FAILED"
                 }
             } finally {
+                val unexpectedDrop = running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && !rejectedFull
                 if (conn != null && clientToken != 0) {
                     try {
                         conn.send(frame(PKT_LEAVE) { it.writeInt(clientToken) }, droppable = false)
                     } catch (_: Throwable) {}
                 }
                 conn?.close()
-                toHost = null
+                if (sessionGen.get() == gen) toHost = null
+                if (unexpectedDrop) {
+                    if (statusText != "CONNECTION FAILED") statusText = "HOST DISCONNECTED"
+                    onHostDisconnected?.invoke()
+                }
             }
-        }, "dfw-tcp-connect").also { it.isDaemon = true; it.start() }
+        }, "dfw-tcp-connect-$gen").also { it.isDaemon = true; it.start() }
     }
 
     fun stop() {
+        sessionGen.incrementAndGet()
         running.set(false)
         role = NetRole.OFFLINE
         statusText = "OFFLINE"
@@ -485,6 +507,7 @@ class LanMultiplayer(
     }
 
     private fun encodeSnapshot(): ByteArray = frame(PKT_SNAPSHOT) { dos ->
+        dos.writeByte(world.map.arenaType.ordinal)
         dos.writeFloat(world.matchTimeRemaining)
         dos.writeByte(world.phase.ordinal)
         dos.writeUTF(world.winnerName)
@@ -507,12 +530,35 @@ class LanMultiplayer(
             dos.writeShort(s.deaths)
             dos.writeFloat(s.hitFlash)
             dos.writeFloat(s.muzzleFlash)
+            dos.writeShort(s.activeWeapon.ammoInMag)
+            dos.writeShort(s.activeWeapon.ammoReserve)
+            dos.writeByte(s.grenades.coerceIn(0, 10))
+            dos.writeInt(s.hitSeq)
+            dos.writeInt(s.killSeq)
         }
 
         val feed = world.snapshotKillFeed()
         dos.writeByte(feed.size.coerceAtMost(4))
         for (f in feed.take(4)) {
             dos.writeUTF(f.text)
+        }
+
+        val gList = ArrayList(world.grenades).take(8)
+        dos.writeByte(gList.size)
+        for (g in gList) {
+            dos.writeFloat(g.pos.x)
+            dos.writeFloat(g.pos.y)
+            dos.writeFloat(g.pos.z)
+        }
+
+        val exList = ArrayList(world.explosions).take(8)
+        dos.writeByte(exList.size)
+        for (ex in exList) {
+            dos.writeFloat(ex.pos.x)
+            dos.writeFloat(ex.pos.y)
+            dos.writeFloat(ex.pos.z)
+            dos.writeFloat(ex.life)
+            dos.writeFloat(ex.radius)
         }
     }
 
@@ -522,8 +568,10 @@ class LanMultiplayer(
         if (type == PKT_ACCEPT) {
             val id = dis.readInt()
             clientToken = dis.readInt()
+            val arenaOrd = if (dis.available() >= 1) dis.readUnsignedByte() else 0
             localAssignedId = id
             statusText = "LAN @ $connectedHostIp"
+            world.applyHostSnapshot(id, arenaOrd, world.matchTimeRemaining, MatchPhase.PLAYING.ordinal, "", emptyList(), emptyList())
             return
         }
         if (type == PKT_FULL) {
@@ -533,6 +581,7 @@ class LanMultiplayer(
         }
         if (type != PKT_SNAPSHOT || localAssignedId < 0) return
 
+        val arenaOrd = dis.readUnsignedByte()
         val timeRem = dis.readFloat()
         val phaseOrd = dis.readUnsignedByte()
         val winner = dis.readUTF()
@@ -555,9 +604,15 @@ class LanMultiplayer(
             val deaths = dis.readShort().toInt()
             val hitFlash = dis.readFloat()
             val muzzleFlash = dis.readFloat()
+            val ammoMag = dis.readShort().toInt()
+            val ammoRes = dis.readShort().toInt()
+            val grens = dis.readUnsignedByte()
+            val hitSeq = dis.readInt()
+            val killSeq = dis.readInt()
             remoteStates.add(
                 RemoteSoldierSnapshot(
-                    id, name, Vec3(x, y, z), yaw, pitch, hp, alive, crouching, weaponId, kills, deaths, hitFlash, muzzleFlash
+                    id, name, Vec3(x, y, z), yaw, pitch, hp, alive, crouching, weaponId,
+                    kills, deaths, hitFlash, muzzleFlash, ammoMag, ammoRes, grens, hitSeq, killSeq
                 )
             )
         }
@@ -566,7 +621,17 @@ class LanMultiplayer(
         for (i in 0 until feedCount) {
             feedList.add(dis.readUTF())
         }
-        world.applyHostSnapshot(localAssignedId, timeRem, phaseOrd, winner, remoteStates, feedList)
+        val gCount = if (dis.available() >= 1) dis.readUnsignedByte() else 0
+        val gList = ArrayList<Vec3>(gCount)
+        for (i in 0 until gCount) {
+            gList.add(Vec3(dis.readFloat(), dis.readFloat(), dis.readFloat()))
+        }
+        val exCount = if (dis.available() >= 1) dis.readUnsignedByte() else 0
+        val exList = ArrayList<ExplosionFx>(exCount)
+        for (i in 0 until exCount) {
+            exList.add(ExplosionFx(Vec3(dis.readFloat(), dis.readFloat(), dis.readFloat()), dis.readFloat(), 0.45f, dis.readFloat()))
+        }
+        world.applyHostSnapshot(localAssignedId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedList, gList, exList)
     }
 }
 
@@ -583,5 +648,10 @@ data class RemoteSoldierSnapshot(
     val kills: Int,
     val deaths: Int,
     val hitFlash: Float,
-    val muzzleFlash: Float
+    val muzzleFlash: Float,
+    val ammoInMag: Int = -1,
+    val ammoReserve: Int = 0,
+    val grenades: Int = 3,
+    val hitSeq: Int = 0,
+    val killSeq: Int = 0
 )

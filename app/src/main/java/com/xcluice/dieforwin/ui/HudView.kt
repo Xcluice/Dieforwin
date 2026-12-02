@@ -37,6 +37,7 @@ class HudView(
     private val iconMelee: Drawable? = loadVector(R.drawable.ic_hud_melee)
     private val iconGrenade: Drawable? = loadVector(R.drawable.ic_hud_grenade)
     private val iconReload: Drawable? = loadVector(R.drawable.ic_hud_reload)
+    private val iconPickupGun: Drawable? = loadVector(R.drawable.ic_hud_pickup_gun)
     private val iconPause: Drawable? = loadVector(R.drawable.ic_hud_pause)
     private val iconSfxOn: Drawable? = loadVector(R.drawable.ic_hud_sfx_on)
     private val iconSfxOff: Drawable? = loadVector(R.drawable.ic_hud_sfx_off)
@@ -53,7 +54,6 @@ class HudView(
             invalidate()
         }
 
-    // Fixed joystick anchor (never jumps when tapping elsewhere on left!)
     private var joyCenterX = 0f
     private var joyCenterY = 0f
     private val joyRadius get() = 50f * dp
@@ -70,26 +70,22 @@ class HudView(
     private var lastFireLookX = 0f
     private var lastFireLookY = 0f
 
-    // Tap-only guard: prevents accidental clicks while swiping over buttons
     private var pendingTapPointerId = -1
     private var pendingTapBtn: ActionBtn? = null
     private var pendingTapGunSlot: Int = -1
     private var pendingTapDownX = 0f
     private var pendingTapDownY = 0f
 
-    // Top-right Free Fire style weapon switcher bounds
     private var gunBarCx = 0f
     private var gunBarCy = 0f
     private val gunBarW get() = 176f * dp
     private val gunBarH get() = 38f * dp
 
-    // Customize Controls drag state
     private var dragEditPointerId = -1
     private var selectedEditId: String? = null
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
 
-    // Normalized custom positions (id -> Pair(nx, ny))
     private val customNormPositions = mutableMapOf<String, Pair<Float, Float>>()
 
     private var muted = false
@@ -110,15 +106,16 @@ class HudView(
     private val btnMelee = ActionBtn("melee", "MELEE")
     private val btnGrenade = ActionBtn("grenade", "GRENADE")
     private val btnReload = ActionBtn("reload", "RELOAD")
+    private val btnPickup = ActionBtn("pickup", "PICKUP")
     private val btnPause = ActionBtn("pause", "PAUSE")
     private val btnMute = ActionBtn("mute", "AUDIO")
 
     private val allButtons = listOf(
-        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPause, btnMute
+        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup, btnPause, btnMute
     )
 
     private val customizableButtons = listOf(
-        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload
+        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup
     )
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -139,6 +136,7 @@ class HudView(
         btnMelee.apply { cx = w - 214f * dp; cy = h - 96f * dp; radius = rSmall }
         btnGrenade.apply { cx = w - 216f * dp; cy = h - 162f * dp; radius = rSmall }
         btnReload.apply { cx = w - 112f * dp; cy = h - 224f * dp; radius = rSmall }
+        btnPickup.apply { cx = w * 0.5f; cy = h - 78f * dp; radius = 28f * dp }
 
         btnPause.apply { cx = w - 28f * dp; cy = 26f * dp; radius = 18f * dp }
         btnMute.apply { cx = w - 72f * dp; cy = 26f * dp; radius = 18f * dp }
@@ -208,9 +206,28 @@ class HudView(
         invalidate()
     }
 
+    fun clearAllInputs() {
+        movePointerId = -1
+        lookPointerId = -1
+        firePointerId = -1
+        pendingTapPointerId = -1
+        pendingTapBtn = null
+        pendingTapGunSlot = -1
+        moveThumbX = joyCenterX
+        moveThumbY = joyCenterY
+        for (b in allButtons) b.pressed = false
+        world.input.clearAll()
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (editMode) return handleEditTouch(event)
-        if (world.phase != MatchPhase.PLAYING) return false
+        if (world.phase != MatchPhase.PLAYING) {
+            if (movePointerId != -1 || lookPointerId != -1 || firePointerId != -1 || pendingTapPointerId != -1) {
+                clearAllInputs()
+            }
+            return false
+        }
 
         val action = event.actionMasked
         val idx = event.actionIndex
@@ -241,7 +258,6 @@ class HudView(
                     return true
                 }
 
-                // Check Free Fire top-right gun switcher
                 val hitSlot = findGunBarSlot(px, py)
                 if (hitSlot != -1 && pendingTapPointerId == -1) {
                     pendingTapPointerId = pid
@@ -253,7 +269,6 @@ class HudView(
                     return true
                 }
 
-                // Fixed-position joystick: only activates when touching inside the fixed joystick ring area
                 val jdx = px - joyCenterX
                 val jdy = py - joyCenterY
                 val joyHitR = joyRadius * 1.48f
@@ -278,7 +293,6 @@ class HudView(
                         val dx = x - pendingTapDownX
                         val dy = y - pendingTapDownY
                         if (dx * dx + dy * dy > tapSlop * tapSlop) {
-                            // Finger swiped! Cancel tap so swiping over buttons never triggers a click
                             pendingTapBtn?.pressed = false
                             pendingTapBtn = null
                             pendingTapGunSlot = -1
@@ -320,6 +334,7 @@ class HudView(
                             "melee" -> world.input.meleeRequested = true
                             "grenade" -> world.input.grenadeRequested = true
                             "reload" -> world.input.reloadRequested = true
+                            "pickup" -> world.input.pickupRequested = true
                             "pause" -> onPauseClick()
                             "mute" -> muted = onMuteToggle()
                         }
@@ -343,25 +358,7 @@ class HudView(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (pid == pendingTapPointerId) {
-                    pendingTapBtn?.pressed = false
-                    pendingTapBtn = null
-                    pendingTapGunSlot = -1
-                    pendingTapPointerId = -1
-                }
-                if (pid == movePointerId) {
-                    movePointerId = -1
-                    moveThumbX = joyCenterX
-                    moveThumbY = joyCenterY
-                    world.input.moveX = 0f
-                    world.input.moveY = 0f
-                }
-                if (pid == lookPointerId) lookPointerId = -1
-                if (pid == firePointerId) {
-                    firePointerId = -1
-                    world.input.firing = false
-                    btnFire.pressed = false
-                }
+                clearAllInputs()
             }
         }
         invalidate()
@@ -395,13 +392,11 @@ class HudView(
             MotionEvent.ACTION_DOWN -> {
                 dragEditPointerId = pid
                 selectedEditId = null
-                // Hit test gunbar
                 if (abs(px - gunBarCx) <= gunBarW * 0.52f && abs(py - gunBarCy) <= gunBarH * 0.65f) {
                     selectedEditId = "gunbar"
                     dragOffsetX = gunBarCx - px
                     dragOffsetY = gunBarCy - py
                 } else {
-                    // Hit test joystick
                     val jdx = px - joyCenterX; val jdy = py - joyCenterY
                     if (jdx * jdx + jdy * jdy <= (joyRadius * 1.15f) * (joyRadius * 1.15f)) {
                         selectedEditId = "joy"
@@ -463,6 +458,7 @@ class HudView(
 
     private fun findButton(x: Float, y: Float): ActionBtn? {
         for (b in allButtons) {
+            if (b.id == "pickup" && world.nearbyWeaponPickup == null) continue
             val dx = x - b.cx; val dy = y - b.cy
             if (dx * dx + dy * dy <= (b.radius * 1.18f) * (b.radius * 1.18f)) return b
         }
@@ -482,12 +478,11 @@ class HudView(
         super.onDraw(canvas)
         if (!editMode && world.phase != MatchPhase.PLAYING) return
 
-        val p = world.player
+        val p = world.playerOrNull ?: return
         val w = width.toFloat()
         val h = height.toFloat()
 
         if (editMode) {
-            // Subtle dark scrim so controls stand out clearly while dragging
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
             if (p.alive && p.aiming && p.activeWeapon.type.isSniperScope) {
@@ -600,7 +595,7 @@ class HudView(
             c.drawCircle(cx + dx, cy + dy, if (b.isRemoteHuman) 3.2f * dp else 2.4f * dp, fillPaint)
         }
 
-        val p = world.player
+        val p = world.playerOrNull ?: return
         val px = cx + (p.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
         val py = cy + (p.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
         fillPaint.color = offWhite
@@ -610,8 +605,8 @@ class HudView(
         c.drawLine(px, py, px - sin(p.yaw) * 8f * dp, py - cos(p.yaw) * 8f * dp, strokePaint)
     }
 
-    /** Top-center match status + Top-Medium HP Bar */
     private fun drawTopStatusAndHp(c: Canvas, w: Float) {
+        val p = world.playerOrNull ?: return
         val mins = (world.matchTimeRemaining / 60f).toInt()
         val secs = (world.matchTimeRemaining % 60f).toInt()
         val timeStr = String.format("%d:%02d", mins, secs)
@@ -619,14 +614,12 @@ class HudView(
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = 13.5f * dp
         textPaint.color = codGold
-        c.drawText("${world.player.kills} / ${world.killTarget}", w * 0.5f - 54f * dp, 24f * dp, textPaint)
+        c.drawText("${p.kills} / ${world.killTarget}", w * 0.5f - 54f * dp, 24f * dp, textPaint)
 
         textPaint.textSize = 11.5f * dp
         textPaint.color = offWhite
         c.drawText("${world.map.arenaType.displayName}   $timeStr", w * 0.5f + 42f * dp, 24f * dp, textPaint)
 
-        // HP Bar at top-medium (top center)
-        val p = world.player
         val barW = 190f * dp
         val barH = 5f * dp
         val barLeft = (w - barW) * 0.5f
@@ -652,9 +645,8 @@ class HudView(
         }
     }
 
-    /** Free Fire style top-right dual-slot gun switcher (borderless, zero heavy boxes) */
     private fun drawFreeFireGunSwitcher(c: Canvas) {
-        val p = world.player
+        val p = world.playerOrNull ?: return
         val left = gunBarCx - gunBarW * 0.5f
         val top = gunBarCy - gunBarH * 0.5f
         val halfW = gunBarW * 0.5f
@@ -671,24 +663,20 @@ class HudView(
             val slot = p.slots[slotIdx]
             val active = p.activeSlot == slotIdx
 
-            // Crisp Free Fire style top accent bar on active gun
             fillPaint.color = if (active) codGold else Color.argb(75, 255, 255, 255)
             c.drawRect(sx + 4f * dp, top, sx + halfW - 4f * dp, top + (if (active) 2.5f else 1f) * dp, fillPaint)
 
-            // Weapon label (e.g., "1  RIFLE" or "2  PISTOL")
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.textSize = if (active) 11f * dp else 10f * dp
             textPaint.color = if (active) codGold else Color.argb(175, 200, 208, 218)
             c.drawText("${slotIdx + 1} · ${slot.type.shortName}", sx + 6f * dp, top + 16f * dp, textPaint)
 
-            // Ammo count
             textPaint.textSize = if (active) 12.5f * dp else 10.5f * dp
             textPaint.color = if (active) offWhite else Color.argb(150, 190, 198, 208)
             val ammoText = if (active && p.reloadTimer > 0f) "RELOAD" else "${slot.ammoInMag}/${slot.ammoReserve}"
             c.drawText(ammoText, sx + 6f * dp, top + 31f * dp, textPaint)
         }
 
-        // Hairline center separator
         fillPaint.color = Color.argb(95, 255, 255, 255)
         c.drawRect(gunBarCx - 0.5f * dp, top + 4f * dp, gunBarCx + 0.5f * dp, top + gunBarH - 4f * dp, fillPaint)
     }
@@ -705,7 +693,8 @@ class HudView(
     }
 
     private fun drawBottomReloadHint(c: Canvas, w: Float, h: Float) {
-        if (world.player.reloadTimer > 0f) {
+        val p = world.playerOrNull ?: return
+        if (p.reloadTimer > 0f) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 12f * dp
             textPaint.color = codGold
@@ -738,15 +727,18 @@ class HudView(
         "melee" -> iconMelee
         "grenade" -> iconGrenade
         "reload" -> iconReload
+        "pickup" -> iconPickupGun
         "pause" -> iconPause
         "mute" -> if (muted) iconSfxOff else iconSfxOn
         else -> null
     }
 
     private fun drawFloatingControls(c: Canvas) {
-        val p = world.player
+        val p = world.playerOrNull ?: return
+        val nearPk = world.nearbyWeaponPickup
         for (b in allButtons) {
             if (editMode && (b.id == "pause" || b.id == "mute")) continue
+            if (!editMode && b.id == "pickup" && nearPk == null) continue
 
             val active = b.pressed
                 || (editMode && selectedEditId == b.id)
@@ -794,6 +786,16 @@ class HudView(
                 textPaint.textSize = 11f * dp
                 textPaint.color = if (p.grenades > 0) codGold else mutedSlate
                 c.drawText("${p.grenades}", b.cx + b.radius * 0.65f, b.cy + b.radius * 0.72f, textPaint)
+            }
+            if (b.id == "pickup") {
+                strokePaint.color = codGold
+                strokePaint.strokeWidth = 1.5f * dp
+                c.drawCircle(b.cx, b.cy, b.radius * 0.94f, strokePaint)
+                val gunName = nearPk?.weaponType?.shortName ?: "PICKUP"
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.textSize = 10.5f * dp
+                textPaint.color = codGold
+                c.drawText(gunName, b.cx, b.cy + b.radius + 12f * dp, textPaint)
             }
 
             if (editMode && selectedEditId == b.id) {

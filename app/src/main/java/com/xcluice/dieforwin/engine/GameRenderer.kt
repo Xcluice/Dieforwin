@@ -98,7 +98,7 @@ class GameRenderer(
         world.update(dt)
         onFrameTick()
 
-        val p = world.player
+        val p = world.playerOrNull ?: return
         val isFpsActive = firstPerson && world.phase == MatchPhase.PLAYING && p.alive
         val targetAds = if (p.aiming) 1f else 0f
         adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)

@@ -1,6 +1,7 @@
 package com.xcluice.dieforwin
 
 import com.xcluice.dieforwin.engine.SoundEngine
+import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.OutpostMap
@@ -11,7 +12,7 @@ import org.junit.Test
 import java.io.DataOutputStream
 import java.net.Socket
 
-/** Real Jetstrike-style framed TCP over loopback: one host, multiple clients + malformed frame resilience. */
+/** Real Jetstrike-style framed TCP over loopback: arena sync, bot-name de-dup, room fill, and host Play Again without kicking clients. */
 class LanMultiplayerTest {
     private fun world() = GameWorld(OutpostMap(), SoundEngine().apply { muted = true })
 
@@ -24,15 +25,16 @@ class LanMultiplayerTest {
         return cond()
     }
 
-    @Test fun joinsGetUniqueNamesIdsAndRoomFillsUp() {
+    @Test fun joinsSyncArenaAvoidBotNamesAndSurviveHostRestart() {
         val hostWorld = world()
+        hostWorld.map.loadArena(ArenaType.SHIPMENT)
         val host = LanMultiplayer(hostWorld)
         val clients = ArrayList<LanMultiplayer>()
+        val clientWorlds = ArrayList<GameWorld>()
         try {
             host.startHost("HOST", 0, Difficulty.VETERAN, 15)
             Thread.sleep(200)
 
-            // Malformed TCP frame first: must be cleanly rejected without taking the host down.
             Socket("127.0.0.1", LanMultiplayer.GAME_PORT).use { s ->
                 val out = DataOutputStream(s.getOutputStream())
                 out.writeInt(3)
@@ -41,12 +43,19 @@ class LanMultiplayerTest {
             }
 
             repeat(LanMultiplayer.MAX_REMOTE_CLIENTS) {
-                val c = LanMultiplayer(world())
+                val cw = world()
+                clientWorlds.add(cw)
+                val c = LanMultiplayer(cw)
                 clients.add(c)
-                c.joinHost("127.0.0.1", "SAME")
+                c.joinHost("127.0.0.1", "GHOST")
             }
             assertTrue("all clients accepted", waitUntil { clients.all { it.localAssignedId >= 100 } })
             assertEquals("ids must be unique", clients.size, clients.map { it.localAssignedId }.toSet().size)
+
+            assertTrue("client synced arena to SHIPMENT", waitUntil {
+                clientWorlds[0].update(0.016f)
+                clientWorlds[0].map.arenaType == ArenaType.SHIPMENT
+            })
 
             val sixth = LanMultiplayer(world())
             clients.add(sixth)
@@ -54,11 +63,15 @@ class LanMultiplayerTest {
             assertTrue("sixth client told the room is full", waitUntil { sixth.statusText == "ROOM FULL" })
             assertTrue(sixth.localAssignedId < 0)
 
-            // Drain queued joins on the game thread and verify names were de-duplicated.
             hostWorld.update(0.016f)
             val names = hostWorld.soldiers.filter { it.isRemoteHuman }.map { it.name }
             assertEquals(LanMultiplayer.MAX_REMOTE_CLIENTS, names.size)
             assertEquals("names must be unique", names.size, names.toSet().size)
+            assertTrue("reserved bot name GHOST must not be assigned", "GHOST" !in names)
+
+            host.restartHostMatch(0, Difficulty.VETERAN, 15)
+            hostWorld.update(0.016f)
+            assertEquals(LanMultiplayer.MAX_REMOTE_CLIENTS, hostWorld.soldiers.count { it.isRemoteHuman })
         } finally {
             clients.forEach { it.stop() }
             host.stop()

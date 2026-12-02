@@ -669,6 +669,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private fun resetMatchState() {
         matchTimeRemaining = matchDurationSec
         winnerName = ""
+        nearbyWeaponPickup = null
         tracers.clear()
         grenades.clear()
         explosions.clear()
@@ -904,6 +905,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             p.activeSlot = 1 - p.activeSlot
             p.reloadTimer = 0f
             p.fireCooldown = 0.22f
+            sound.playSwap()
         }
 
         if (input.reloadRequested) {

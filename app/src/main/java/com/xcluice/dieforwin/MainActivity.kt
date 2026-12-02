@@ -252,7 +252,7 @@ class MainActivity : Activity() {
             this.text = text
             textSize = sizeSp
             setTextColor(color)
-            typeface = GameFont.bold(this)
+            typeface = GameFont.bold(this@MainActivity)
             setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(220, 0, 0, 0))
             isSingleLine = true
         }
@@ -297,7 +297,7 @@ class MainActivity : Activity() {
             setTextColor(colText)
             setHintTextColor(colMuted)
             textSize = 13f
-            typeface = GameFont.bold(this)
+            typeface = GameFont.bold(this@MainActivity)
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(0, dp(6), 0, dp(6))
             isSingleLine = true
@@ -722,7 +722,7 @@ class MainActivity : Activity() {
         }
         rightCol.addView(settingsLayoutStatus)
         val descTv = TextView(this).apply {
-            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Joystick, and Gun Bar anywhere."
+            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Pickup, Joystick, and Gun Bar anywhere."
             textSize = 11f
             setTextColor(colText)
             typeface = GameFont.bold(this@MainActivity)
@@ -1079,6 +1079,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
         botRow.addView(ghostButton("QUIT", 11.5f, colCrimson, null) {
             lan.stop()
+            hudView.clearAllInputs()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
@@ -1127,6 +1128,7 @@ class MainActivity : Activity() {
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) {
             lan.stop()
+            hudView.clearAllInputs()
             world.lanBannerText = ""
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
@@ -1276,7 +1278,7 @@ class MainActivity : Activity() {
 
         val paused = world.phase == MatchPhase.PAUSED
         if (paused) {
-            pauseTelemetry.text = "${selectedArena.displayName} · KILLS ${world.player.kills} · ${formatClock(world.matchTimeRemaining)} · ${world.player.activeWeapon.type.shortName}"
+            pauseTelemetry.text = "${world.map.arenaType.displayName} · KILLS ${world.playerOrNull?.kills ?: 0} · ${formatClock(world.matchTimeRemaining)} · ${world.playerOrNull?.activeWeapon?.type?.shortName ?: ""}"
             refreshDynamicLabels()
         }
         animateVisibility(pauseOverlay, paused)

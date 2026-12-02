@@ -774,7 +774,8 @@ class HudView(
     }
 
     private fun drawBottomReloadHint(c: Canvas, w: Float, h: Float) {
-        if (world.player.reloadTimer > 0f) {
+        val p = world.playerOrNull ?: return
+        if (p.reloadTimer > 0f) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 12f * dp
             textPaint.color = codGold

@@ -273,9 +273,21 @@ def build_chibi(out_dir):
     l.save(out_dir, "chibi_leg")
 
 
+def download_custom_font():
+    font_dir = "app/src/main/assets/fonts"
+    os.makedirs(font_dir, exist_ok=True)
+    dst = os.path.join(font_dir, "dieforwin_bold.ttf")
+    if os.path.exists(dst) and os.path.getsize(dst) > 10000:
+        return
+    url = "https://raw.githubusercontent.com/google/fonts/main/ofl/chakrapetch/ChakraPetch-Bold.ttf"
+    download(url, dst)
+    print(f"FONT: dieforwin_bold.ttf ({os.path.getsize(dst)/1024:.1f}KB)")
+
+
 def main():
     repair_hdpi_round_icon()
     download_real_sfx()
+    download_custom_font()
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "app/src/main/assets/models"
     os.makedirs(out_dir, exist_ok=True)
     build_chibi(out_dir)

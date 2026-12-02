@@ -8,34 +8,40 @@ import kotlin.random.Random
 
 /**
  * Hardware-mixed low-latency SoundPool engine playing real recorded firearm & combat audio (OGG).
+ * Accepts null Context for headless JVM unit tests.
  */
-class SoundEngine(context: Context) {
+class SoundEngine(context: Context? = null) {
     @Volatile var muted: Boolean = false
     private val rng = Random(System.currentTimeMillis())
 
-    private val pool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(16)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        )
-        .build()
+    private val pool: SoundPool? = if (context != null) {
+        SoundPool.Builder()
+            .setMaxStreams(16)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .build()
+    } else null
 
-    private val sfxRifle = pool.load(context, R.raw.sfx_rifle, 1)
-    private val sfxShotgun = pool.load(context, R.raw.sfx_shotgun, 1)
-    private val sfxSniper = pool.load(context, R.raw.sfx_sniper, 1)
-    private val sfxPistol = pool.load(context, R.raw.sfx_pistol, 1)
-    private val sfxExplosion = pool.load(context, R.raw.sfx_explosion, 1)
-    private val sfxKnife = pool.load(context, R.raw.sfx_knife, 1)
-    private val sfxReloadRifle = pool.load(context, R.raw.sfx_reload_rifle, 1)
-    private val sfxReloadShotgun = pool.load(context, R.raw.sfx_reload_shotgun, 1)
-    private val sfxReloadSniper = pool.load(context, R.raw.sfx_reload_sniper, 1)
-    private val sfxReloadPistol = pool.load(context, R.raw.sfx_reload_pistol, 1)
-    private val sfxSwap = pool.load(context, R.raw.sfx_swap, 1)
-    private val sfxHit = pool.load(context, R.raw.sfx_hit, 1)
-    private val sfxPickup = pool.load(context, R.raw.sfx_pickup, 1)
+    private fun loadSfx(ctx: Context?, resId: Int): Int =
+        if (ctx != null && pool != null) pool.load(ctx, resId, 1) else 0
+
+    private val sfxRifle = loadSfx(context, R.raw.sfx_rifle)
+    private val sfxShotgun = loadSfx(context, R.raw.sfx_shotgun)
+    private val sfxSniper = loadSfx(context, R.raw.sfx_sniper)
+    private val sfxPistol = loadSfx(context, R.raw.sfx_pistol)
+    private val sfxExplosion = loadSfx(context, R.raw.sfx_explosion)
+    private val sfxKnife = loadSfx(context, R.raw.sfx_knife)
+    private val sfxReloadRifle = loadSfx(context, R.raw.sfx_reload_rifle)
+    private val sfxReloadShotgun = loadSfx(context, R.raw.sfx_reload_shotgun)
+    private val sfxReloadSniper = loadSfx(context, R.raw.sfx_reload_sniper)
+    private val sfxReloadPistol = loadSfx(context, R.raw.sfx_reload_pistol)
+    private val sfxSwap = loadSfx(context, R.raw.sfx_swap)
+    private val sfxHit = loadSfx(context, R.raw.sfx_hit)
+    private val sfxPickup = loadSfx(context, R.raw.sfx_pickup)
 
     @Volatile private var lastWeaponIndex = 0
 
@@ -78,16 +84,17 @@ class SoundEngine(context: Context) {
     fun playPickup() = play(sfxPickup, 0.85f, 1.0f)
 
     private fun play(soundId: Int, volume: Float, rate: Float) {
+        val p = pool ?: return
         if (muted || soundId <= 0) return
         try {
-            pool.play(soundId, volume, volume, 1, 0, rate)
+            p.play(soundId, volume, volume, 1, 0, rate)
         } catch (_: Throwable) {
         }
     }
 
     fun release() {
         try {
-            pool.release()
+            pool?.release()
         } catch (_: Throwable) {
         }
     }

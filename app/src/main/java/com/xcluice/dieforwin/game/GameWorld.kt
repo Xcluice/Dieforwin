@@ -126,6 +126,44 @@ data class ExplosionFx(
 
 data class KillFeedEntry(val text: String, var timer: Float = 4.5f, val highlight: Boolean = false)
 
+/** Fixed-capacity synchronized kill-feed buffer (avoids CopyOnWriteArrayList array copies on every kill). */
+class KillFeedBuffer(private val maxSize: Int = 6) {
+    private val entries = ArrayList<KillFeedEntry>(maxSize)
+
+    @Synchronized
+    fun push(text: String, timer: Float, highlight: Boolean) {
+        entries.add(0, KillFeedEntry(text, timer, highlight))
+        while (entries.size > maxSize) entries.removeAt(entries.lastIndex)
+    }
+
+    @Synchronized
+    fun replaceAll(lines: List<String>, playerName: String) {
+        entries.clear()
+        for (txt in lines) {
+            if (entries.size >= maxSize) break
+            entries.add(KillFeedEntry(txt, 4.0f, txt.contains(playerName)))
+        }
+    }
+
+    @Synchronized
+    fun update(dt: Float) {
+        var i = entries.size - 1
+        while (i >= 0) {
+            entries[i].timer -= dt
+            if (entries[i].timer <= 0f) entries.removeAt(i)
+            i--
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    fun snapshot(): List<KillFeedEntry> = ArrayList(entries)
+}
+
 class InputState {
     @Volatile var moveX = 0f
     @Volatile var moveY = 0f
@@ -167,7 +205,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private val remoteLastNs = HashMap<Int, Long>()
     val grenades = CopyOnWriteArrayList<LiveGrenade>()
     val explosions = CopyOnWriteArrayList<ExplosionFx>()
-    val killFeed = CopyOnWriteArrayList<KillFeedEntry>()
+    val killFeed = KillFeedBuffer(6)
 
     @Volatile var phase: MatchPhase = MatchPhase.MENU
     @Volatile var difficulty: Difficulty = Difficulty.VETERAN
@@ -318,14 +356,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         )
         respawnSoldier(s)
         soldiers.add(s)
-        killFeed.add(0, KillFeedEntry("$name JOINED OUTPOST", 4.0f, true))
+        killFeed.push("$name JOINED OUTPOST", 4.0f, true)
     }
 
     private fun doRemoveRemotePlayer(remoteId: Int) {
         remoteLastNs.remove(remoteId)
         val target = soldiers.firstOrNull { it.id == remoteId } ?: return
         soldiers.remove(target)
-        killFeed.add(0, KillFeedEntry("${target.name} LEFT", 3.5f, false))
+        killFeed.push("${target.name} LEFT", 3.5f, false)
     }
 
     private fun doApplyRemoteClientState(
@@ -399,7 +437,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     fun snapshotSoldiers(): List<SoldierEntity> = ArrayList(soldiers)
-    fun snapshotKillFeed(): List<KillFeedEntry> = ArrayList(killFeed)
+    fun snapshotKillFeed(): List<KillFeedEntry> = killFeed.snapshot()
 
     private fun doApplyHostSnapshot(
         localId: Int,
@@ -468,10 +506,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         soldiers.removeIf { !it.isPlayer && !activeIds.contains(it.id) }
 
-        killFeed.clear()
-        for (txt in feedTexts) {
-            killFeed.add(KillFeedEntry(txt, 4.0f, txt.contains(player.name)))
-        }
+        killFeed.replaceAll(feedTexts, player.name)
     }
 
     private fun resetMatchState() {
@@ -579,7 +614,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         tracers.update(dt)
         explosions.removeIf { it.life -= dt; it.life <= 0f }
         if (!isLanClientMode) {
-            killFeed.removeIf { it.timer -= dt; it.timer <= 0f }
+            killFeed.update(dt)
         }
 
         updateCamera(dt)
@@ -904,7 +939,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     pk.cooldown = 18f
                     if (s.isPlayer) {
                         sound.playReload()
-                        killFeed.add(0, KillFeedEntry("PICKED UP ${pk.weaponType.shortName}", 2.6f, false))
+                        killFeed.push("PICKED UP ${pk.weaponType.shortName}", 2.6f, false)
                     }
                 }
             }
@@ -982,23 +1017,64 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private var lastHitWasHead = false
 
+    /** Analytical ray vs finite vertical cylinder (XZ radius r, height [yMin, yMax]). */
+    private fun rayCylinderHit(
+        eye: Vec3, dir: Vec3,
+        cx: Float, cz: Float, yMin: Float, yMax: Float, r: Float, maxDist: Float
+    ): Float {
+        val ox = eye.x - cx
+        val oz = eye.z - cz
+        val a = dir.x * dir.x + dir.z * dir.z
+        val b = 2f * (ox * dir.x + oz * dir.z)
+        val c = ox * ox + oz * oz - r * r
+        var best = -1f
+
+        if (a > 1e-6f) {
+            val disc = b * b - 4f * a * c
+            if (disc >= 0f) {
+                val sd = sqrt(disc)
+                val t0 = (-b - sd) / (2f * a)
+                val t1 = (-b + sd) / (2f * a)
+                if (t0 in 0f..maxDist) {
+                    val y0 = eye.y + dir.y * t0
+                    if (y0 in yMin..yMax) best = t0
+                }
+                if (best < 0f && t1 in 0f..maxDist) {
+                    val y1 = eye.y + dir.y * t1
+                    if (y1 in yMin..yMax) best = t1
+                }
+            }
+        }
+        if (abs(dir.y) > 1e-5f) {
+            for (capY in floatArrayOf(yMin, yMax)) {
+                val t = (capY - eye.y) / dir.y
+                if (t in 0f..maxDist && (best < 0f || t < best)) {
+                    val hx = eye.x + dir.x * t - cx
+                    val hz = eye.z + dir.z * t - cz
+                    if (hx * hx + hz * hz <= r * r) best = t
+                }
+            }
+        }
+        return best
+    }
+
     /**
-     * Head sphere plus three stacked body spheres (chest, hips, legs) instead of one big ball:
-     * tighter silhouette, so shots that pass beside the character no longer count.
+     * Analytical vertical cylinder body hitbox + tight head sphere hitbox.
+     * Eliminates sphere-gap misses on shotgun pellets and shoulder false-headshots.
      * Returns the hit distance or -1; sets [lastHitWasHead].
      */
+    internal fun testRayHitSoldier(eye: Vec3, dir: Vec3, o: SoldierEntity, maxDist: Float): Pair<Float, Boolean> {
+        val d = rayHitSoldier(eye, dir, o, maxDist)
+        return Pair(d, lastHitWasHead)
+    }
+
     private fun rayHitSoldier(eye: Vec3, dir: Vec3, o: SoldierEntity, maxDist: Float): Float {
         val h = o.hitboxHeight
-        val head = MathUtil.raySphereHit(eye, dir, Vec3(o.pos.x, o.pos.y + h - 0.20f, o.pos.z), 0.28f, maxDist)
-        var body = -1f
-        val parts = floatArrayOf(0.62f, 0.40f, 0.40f, 0.38f, 0.14f, 0.30f)
-        var i = 0
-        while (i < parts.size) {
-            val t = MathUtil.raySphereHit(eye, dir, Vec3(o.pos.x, o.pos.y + h * parts[i], o.pos.z), parts[i + 1], maxDist)
-            if (t >= 0f && (body < 0f || t < body)) body = t
-            i += 2
-        }
-        if (head >= 0f && (body < 0f || head <= body + 0.05f)) {
+        val headY = o.pos.y + h - 0.18f
+        val head = MathUtil.raySphereHit(eye, dir, Vec3(o.pos.x, headY, o.pos.z), 0.23f, maxDist)
+        val body = rayCylinderHit(eye, dir, o.pos.x, o.pos.z, o.pos.y, o.pos.y + h - 0.34f, 0.36f, maxDist)
+
+        if (head >= 0f && (body < 0f || head <= body + 0.04f)) {
             lastHitWasHead = true
             return head
         }
@@ -1118,8 +1194,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 sound.playKill()
             }
             val msg = "${attacker.name} [$via] ${victim.name}"
-            killFeed.add(0, KillFeedEntry(msg, 4.5f, attacker.isPlayer || victim.isPlayer))
-            while (killFeed.size > 4) killFeed.removeAt(killFeed.lastIndex)
+            killFeed.push(msg, 4.5f, attacker.isPlayer || victim.isPlayer)
 
             if (attacker.kills >= killTarget) {
                 finishMatch()

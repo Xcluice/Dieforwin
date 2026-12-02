@@ -37,6 +37,7 @@ import com.xcluice.dieforwin.game.WeaponSlot
 import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
 import com.xcluice.dieforwin.net.NetRole
+import com.xcluice.dieforwin.ui.GameFont
 import com.xcluice.dieforwin.ui.HudView
 import com.xcluice.dieforwin.ui.ReleaseUpdateInfo
 import com.xcluice.dieforwin.ui.UpdateChecker
@@ -134,7 +135,7 @@ class MainActivity : Activity() {
         sound = SoundEngine(this)
         val map = OutpostMap()
         world = GameWorld(map, sound)
-        lan = LanMultiplayer(world)
+        lan = LanMultiplayer(world, this)
 
         rootLayout = FrameLayout(this).apply { setBackgroundColor(colDarkInk) }
 
@@ -218,13 +219,13 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** Crisp floating typography with subtle drop shadow so it pops cleanly over any scene with ZERO box */
+    /** Crisp floating typography with custom bold font & subtle drop shadow */
     private fun cleanText(text: String, sizeSp: Float, color: Int = colText, bold: Boolean = true): TextView =
         TextView(this).apply {
             this.text = text
             textSize = sizeSp
             setTextColor(color)
-            typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            typeface = GameFont.bold(this@MainActivity)
             setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(220, 0, 0, 0))
             isSingleLine = true
         }
@@ -269,7 +270,7 @@ class MainActivity : Activity() {
             setTextColor(colText)
             setHintTextColor(colMuted)
             textSize = 13f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            typeface = GameFont.bold(this@MainActivity)
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(0, dp(6), 0, dp(6))
             isSingleLine = true
@@ -381,7 +382,6 @@ class MainActivity : Activity() {
         }
         wrap.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
-        // Atmospheric edge vignettes so floating typography stays sharp while hero shines in the center
         wrap.addView(View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
@@ -396,7 +396,6 @@ class MainActivity : Activity() {
             )
         }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
 
-        // Structured 3-band layout (Top Bar -> Middle Side Columns -> Bottom Bar) so nothing overlaps
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(12))
@@ -441,7 +440,7 @@ class MainActivity : Activity() {
         topBar.addView(topRight, LinearLayout.LayoutParams(-2, -2))
         shell.addView(topBar, LinearLayout.LayoutParams(-1, -2))
 
-        // --- MIDDLE BAND (Left Stack + Center Hero Open Space + Right Stack) ---
+        // --- MIDDLE BAND ---
         val midRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -567,7 +566,6 @@ class MainActivity : Activity() {
 
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-        // Left column: Camera Sensitivity
         val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         leftCol.addView(cleanText("CAMERA SENSITIVITY", 11f, colGold, true).apply { letterSpacing = 0.08f })
         sensValueLabel = cleanText("100% (NORMAL)", 13.5f, colText, true).apply {
@@ -576,7 +574,7 @@ class MainActivity : Activity() {
         leftCol.addView(sensValueLabel)
 
         sensSeekBar = SeekBar(this).apply {
-            max = 220 // 30%..250%
+            max = 220
             progress = ((hudView.cameraSensitivity * 100f).toInt() - 30).coerceIn(0, 220)
             progressTintList = ColorStateList.valueOf(colGold)
             thumbTintList = ColorStateList.valueOf(colGold)
@@ -631,7 +629,6 @@ class MainActivity : Activity() {
         prefRow.addView(settingsAudioBtn)
         leftCol.addView(prefRow, LinearLayout.LayoutParams(-2, -2))
 
-        // Right column: Customize Controls
         val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rightCol.addView(cleanText("CUSTOMIZE CONTROLS", 11f, colGold, true).apply { letterSpacing = 0.08f })
         settingsLayoutStatus = cleanText("DEFAULT HUD ACTIVE", 10.5f, colMuted, false).apply {
@@ -642,6 +639,7 @@ class MainActivity : Activity() {
             text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Joystick, and Gun Bar anywhere."
             textSize = 11f
             setTextColor(colText)
+            typeface = GameFont.bold(this@MainActivity)
             setPadding(0, 0, 0, dp(14))
         }
         rightCol.addView(descTv)
@@ -671,7 +669,6 @@ class MainActivity : Activity() {
         return wrap
     }
 
-    /** Compact floating toolbar at bottom-center while dragging controls in Customize Controls mode */
     private fun buildCustomizeControlsBar(): FrameLayout {
         val wrap = FrameLayout(this)
         val bar = LinearLayout(this).apply {
@@ -822,7 +819,6 @@ class MainActivity : Activity() {
 
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
-        // Left: Host Setup
         val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         leftCol.addView(cleanText("HOST MATCH", 10.5f, colGold, true).apply { setPadding(0, 0, 0, dp(6)) })
 
@@ -858,7 +854,6 @@ class MainActivity : Activity() {
             syncOverlays()
         }, LinearLayout.LayoutParams(-2, -2))
 
-        // Right: Join Setup
         val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rightCol.addView(cleanText("JOIN NEARBY MATCH", 10.5f, colGold, true).apply { setPadding(0, 0, 0, dp(6)) })
 
@@ -1088,6 +1083,7 @@ class MainActivity : Activity() {
             text = info.changelog
             textSize = 11.5f
             setTextColor(colMuted)
+            typeface = GameFont.bold(this@MainActivity)
         }
         scroll.addView(logTv)
         col.addView(scroll, LinearLayout.LayoutParams(dp(400), dp(110)).apply { bottomMargin = dp(14) })

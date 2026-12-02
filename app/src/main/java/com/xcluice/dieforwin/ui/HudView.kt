@@ -26,7 +26,7 @@ class HudView(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = offWhite
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        typeface = GameFont.bold(context)
         setShadowLayer(4f * dp, 0f, 1.5f * dp, Color.argb(215, 0, 0, 0))
     }
 
@@ -697,7 +697,7 @@ class HudView(
         textPaint.textAlign = Paint.Align.RIGHT
         textPaint.textSize = 11f * dp
         var y = top
-        for (entry in world.killFeed.take(4)) {
+        for (entry in world.snapshotKillFeed().take(4)) {
             textPaint.color = if (entry.highlight) codGold else mutedSlate
             c.drawText(entry.text, right, y, textPaint)
             y += 15f * dp

@@ -29,6 +29,9 @@ jobs:
           python3 scripts/bake_models.py app/src/main/assets/models
           ls -lh app/src/main/assets/models/*.dfm app/src/main/res/raw/*.ogg
 
+      - name: Run JVM unit tests
+        run: gradle testDebugUnitTest --no-daemon
+
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
 
@@ -45,10 +48,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.1
-          name: Dieforwin v1.7.1 — Compact Menu Buttons & Fixed Screen Alignment
+          tag_name: v1.8.0
+          name: Dieforwin v1.8.0 — Jetstrike LAN Netcode, Cylinder Hitboxes & Custom Bold Font
           body: |
-            - Fixed all menu and overlay buttons stretching too wide by attaching crisp gold underlines directly to compact wrap-content labels
-            - Re-anchored the Home Lobby into a clean 3-band layout (Top Bar, Left/Right Side Columns, Bottom Bar) so buttons stay properly positioned on every landscape phone aspect ratio
-            - Tightened button sizing, spacing, and alignment across Settings, Loadout, Local Wi-Fi LAN, Pause, Victory/Defeat, Customize Controls, and Update screens
+            - Upgraded LAN multiplayer to Jetstrike-style framed TCP (tcpNoDelay, per-client droppable snapshot queue, sessionToken auth) + per-interface subnet UDP discovery beacons with WifiManager.MulticastLock
+            - Replaced stacked-sphere hit detection with analytical vertical cylinder body + tight head hitboxes for consistent shotgun pellets and crisp headshots
+            - Replaced CopyOnWriteArrayList kill feed with a fixed-capacity KillFeedBuffer to eliminate GC churn during combat
+            - Bundled Chakra Petch Bold custom tactical font across every menu, button, and in-game HUD readout
+            - Enabled JVM unit tests (hitboxes, kill-feed buffer, tracer pool, bot match, Jetstrike TCP LAN) in CI before building the signed release APK
           files: Dieforwin-release.apk

@@ -8,15 +8,14 @@ import com.xcluice.dieforwin.net.LanMultiplayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
+import java.io.DataOutputStream
+import java.net.Socket
 
-/** Real UDP over loopback: one host, several clients. */
+/** Real Jetstrike-style framed TCP over loopback: one host, multiple clients + malformed frame resilience. */
 class LanMultiplayerTest {
     private fun world() = GameWorld(OutpostMap(), SoundEngine().apply { muted = true })
 
-    private fun waitUntil(ms: Long = 4000, cond: () -> Boolean): Boolean {
+    private fun waitUntil(ms: Long = 4500, cond: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) {
             if (cond()) return true
@@ -33,10 +32,12 @@ class LanMultiplayerTest {
             host.startHost("HOST", 0, Difficulty.VETERAN, 15)
             Thread.sleep(200)
 
-            // Garbage first: a malformed packet must not take the host down.
-            DatagramSocket().use { s ->
-                val junk = byteArrayOf(1, 9, 9)
-                s.send(DatagramPacket(junk, junk.size, InetAddress.getByName("127.0.0.1"), LanMultiplayer.GAME_PORT))
+            // Malformed TCP frame first: must be cleanly rejected without taking the host down.
+            Socket("127.0.0.1", LanMultiplayer.GAME_PORT).use { s ->
+                val out = DataOutputStream(s.getOutputStream())
+                out.writeInt(3)
+                out.write(byteArrayOf(99, 1, 2))
+                out.flush()
             }
 
             repeat(LanMultiplayer.MAX_REMOTE_CLIENTS) {
@@ -53,7 +54,7 @@ class LanMultiplayerTest {
             assertTrue("sixth client told the room is full", waitUntil { sixth.statusText == "ROOM FULL" })
             assertTrue(sixth.localAssignedId < 0)
 
-            // Drain the queued joins on the "game thread" and check names were de-duplicated.
+            // Drain queued joins on the game thread and verify names were de-duplicated.
             hostWorld.update(0.016f)
             val names = hostWorld.soldiers.filter { it.isRemoteHuman }.map { it.name }
             assertEquals(LanMultiplayer.MAX_REMOTE_CLIENTS, names.size)

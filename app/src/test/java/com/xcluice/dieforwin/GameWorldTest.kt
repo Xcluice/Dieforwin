@@ -4,8 +4,10 @@ import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
+import com.xcluice.dieforwin.game.KillFeedBuffer
 import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.OutpostMap
+import com.xcluice.dieforwin.game.SoldierEntity
 import com.xcluice.dieforwin.game.TracerPool
 import com.xcluice.dieforwin.game.WeaponType
 import org.junit.Assert.assertEquals
@@ -39,6 +41,35 @@ class GameWorldTest {
         assertEquals(8, pool.items.count { it.life > 0f })
         pool.update(0.2f)
         assertEquals(0, pool.items.count { it.life > 0f })
+    }
+
+    @Test fun killFeedBufferBoundsAndExpires() {
+        val buf = KillFeedBuffer(4)
+        repeat(10) { i -> buf.push("KILL $i", 1.0f, i % 2 == 0) }
+        assertEquals(4, buf.snapshot().size)
+        assertEquals("KILL 9", buf.snapshot()[0].text)
+        buf.update(1.5f)
+        assertEquals(0, buf.snapshot().size)
+    }
+
+    @Test fun cylinderAndHeadHitboxDistinguishesHeadBodyAndMiss() {
+        val w = newWorld()
+        val target = SoldierEntity(99, "DUMMY", false, false, 1f, 1f, 1f, pos = Vec3(0f, 0f, -10f))
+        val dir = Vec3(0f, 0f, -1f)
+
+        // Headshot right at head center (h = 1.80, headY = 1.62)
+        val (hd, isHead) = w.testRayHitSoldier(Vec3(0f, 1.62f, 0f), dir, target, 50f)
+        assertTrue("head shot should hit", hd in 9.5f..10.2f)
+        assertTrue("head shot must flag headshot", isHead)
+
+        // Torso shot (y = 0.90)
+        val (bd, isBodyHead) = w.testRayHitSoldier(Vec3(0f, 0.90f, 0f), dir, target, 50f)
+        assertTrue("torso shot should hit", bd in 9.5f..10.2f)
+        assertFalse("torso shot must not flag headshot", isBodyHead)
+
+        // Near-miss beside shoulder (x = 0.50 > cylinder radius 0.36)
+        val (md, _) = w.testRayHitSoldier(Vec3(0.50f, 1.10f, 0f), dir, target, 50f)
+        assertTrue("shot outside cylinder must miss", md < 0f)
     }
 
     @Test fun botMatchRunsToCompletionWithoutErrors() {

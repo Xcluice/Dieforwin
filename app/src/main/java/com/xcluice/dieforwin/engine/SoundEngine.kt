@@ -70,6 +70,18 @@ class SoundEngine(context: Context? = null) {
         play(sfxPickup, 0.75f, 1.15f)
     }
 
+    fun playHeadshot() {
+        play(sfxHit, 1.0f, 1.48f)
+        play(sfxPickup, 0.92f, 1.38f)
+    }
+
+    fun playStreak() {
+        play(sfxPickup, 0.95f, 1.28f)
+        play(sfxSwap, 0.75f, 1.46f)
+    }
+
+    fun playTick() = play(sfxSwap, 0.45f, 1.55f)
+
     fun playReload() {
         val id = when (lastWeaponIndex) {
             1 -> sfxReloadShotgun

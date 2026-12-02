@@ -32,9 +32,10 @@ class LanMultiplayerTest {
         val clients = ArrayList<LanMultiplayer>()
         val clientWorlds = ArrayList<GameWorld>()
         try {
-            host.startHost("HOST", 0, Difficulty.VETERAN, 15)
+            host.startHost("HOST", 0, Difficulty.VETERAN, 180)
             Thread.sleep(200)
 
+            // Malformed TCP frame first: must be cleanly rejected without taking the host down.
             Socket("127.0.0.1", LanMultiplayer.GAME_PORT).use { s ->
                 val out = DataOutputStream(s.getOutputStream())
                 out.writeInt(3)
@@ -43,15 +44,16 @@ class LanMultiplayerTest {
             }
 
             repeat(LanMultiplayer.MAX_REMOTE_CLIENTS) {
-                val cw = world()
+                val cw = world() // starts on OUTPOST
                 clientWorlds.add(cw)
                 val c = LanMultiplayer(cw)
                 clients.add(c)
-                c.joinHost("127.0.0.1", "GHOST")
+                c.joinHost("127.0.0.1", "GHOST") // collides with bot name!
             }
             assertTrue("all clients accepted", waitUntil { clients.all { it.localAssignedId >= 100 } })
             assertEquals("ids must be unique", clients.size, clients.map { it.localAssignedId }.toSet().size)
 
+            // Verify client switched to host's SHIPMENT arena
             assertTrue("client synced arena to SHIPMENT", waitUntil {
                 clientWorlds[0].update(0.016f)
                 clientWorlds[0].map.arenaType == ArenaType.SHIPMENT
@@ -69,7 +71,8 @@ class LanMultiplayerTest {
             assertEquals("names must be unique", names.size, names.toSet().size)
             assertTrue("reserved bot name GHOST must not be assigned", "GHOST" !in names)
 
-            host.restartHostMatch(0, Difficulty.VETERAN, 15)
+            // Host Play Again must keep all 5 connected clients in the match!
+            host.restartHostMatch(0, Difficulty.VETERAN, 180)
             hostWorld.update(0.016f)
             assertEquals(LanMultiplayer.MAX_REMOTE_CLIENTS, hostWorld.soldiers.count { it.isRemoteHuman })
         } finally {

@@ -48,11 +48,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.9.0
-          name: Dieforwin v1.9.0 — Thread-Safe Engine, Full LAN Sync, Anti-Stuck AI & Manual Gun Pickup SVG
+          tag_name: v1.10.0
+          name: Dieforwin v1.10.0 — Instant First-Tap Menus, Pure Timed Deathmatch & Killstreak Adrenaline Loop
           body: |
-            - Thread-safety: Routed all arena switches and match starts through GLSurfaceView.queueEvent with atomic roster swaps and GameRenderer guards so switching maps or starting matches never crashes
-            - Full LAN fixes: Synced host arena to clients, kept clients connected on Host Play Again without duplicate threads, blocked remote shooting after match over, kept LAN running when host pauses, synced grenades/explosions/ammo/hit-kill feedback, handled host disconnects cleanly, and reserved bot names
-            - Gameplay & AI: Added 2s spawn protection (cancelled on attack), DRAW tie detection, anti-stuck level-aware bot pathing with obstacle jumping, auto-pause on background, multi-pointer HUD cancel/reset, and death input clearing
-            - Manual Gun Pickup: Replaced weapon crate auto-pickup with a floating tactical rifle SVG pickup button that appears when standing over a weapon crate
+            - First-Tap Menus & Pause: Removed click-gating animations, fixed GL-thread phase bounce on match launch, stopped redundant overlay re-fades, and enlarged the Pause hit target so every button works on the very first tap
+            - Pure Timed Deathmatch: Removed the 15-kill match cap so every match runs to 0:00 and crowns whoever gets the most kills in time, with a live #rank + kill gap HUD indicator
+            - Addictive Combat Loop: Added Double/Triple/Quad/Mega Kill & Killstreak banners, Adrenaline Surge (+25 HP, instant mag refill, +18% speed boost every 3-streak), gold headshot hitmarkers & floating +150 popups, NEW LEADER/LEAD LOST alerts, Final 30s climax, and persistent Career Rank on the Home Lobby
           files: Dieforwin-release.apk

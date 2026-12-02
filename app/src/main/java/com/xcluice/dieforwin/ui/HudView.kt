@@ -54,6 +54,7 @@ class HudView(
             invalidate()
         }
 
+    // Fixed joystick anchor (never jumps when tapping elsewhere on left!)
     private var joyCenterX = 0f
     private var joyCenterY = 0f
     private val joyRadius get() = 50f * dp
@@ -70,22 +71,26 @@ class HudView(
     private var lastFireLookX = 0f
     private var lastFireLookY = 0f
 
+    // Tap-only guard: prevents accidental clicks while swiping over buttons
     private var pendingTapPointerId = -1
     private var pendingTapBtn: ActionBtn? = null
     private var pendingTapGunSlot: Int = -1
     private var pendingTapDownX = 0f
     private var pendingTapDownY = 0f
 
+    // Top-right Free Fire style weapon switcher bounds
     private var gunBarCx = 0f
     private var gunBarCy = 0f
     private val gunBarW get() = 176f * dp
     private val gunBarH get() = 38f * dp
 
+    // Customize Controls drag state
     private var dragEditPointerId = -1
     private var selectedEditId: String? = null
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
 
+    // Normalized custom positions (id -> Pair(nx, ny))
     private val customNormPositions = mutableMapOf<String, Pair<Float, Float>>()
 
     private var muted = false
@@ -138,8 +143,8 @@ class HudView(
         btnReload.apply { cx = w - 112f * dp; cy = h - 224f * dp; radius = rSmall }
         btnPickup.apply { cx = w * 0.5f; cy = h - 78f * dp; radius = 28f * dp }
 
-        btnPause.apply { cx = w - 28f * dp; cy = 26f * dp; radius = 18f * dp }
-        btnMute.apply { cx = w - 72f * dp; cy = 26f * dp; radius = 18f * dp }
+        btnPause.apply { cx = w - 36f * dp; cy = 32f * dp; radius = 24f * dp }
+        btnMute.apply { cx = w - 86f * dp; cy = 32f * dp; radius = 22f * dp }
 
         joyCenterX = 92f * dp
         joyCenterY = h - 92f * dp
@@ -258,6 +263,7 @@ class HudView(
                     return true
                 }
 
+                // Check Free Fire top-right gun switcher
                 val hitSlot = findGunBarSlot(px, py)
                 if (hitSlot != -1 && pendingTapPointerId == -1) {
                     pendingTapPointerId = pid
@@ -269,6 +275,7 @@ class HudView(
                     return true
                 }
 
+                // Fixed-position joystick: only activates when touching inside the fixed joystick ring area
                 val jdx = px - joyCenterX
                 val jdy = py - joyCenterY
                 val joyHitR = joyRadius * 1.48f
@@ -292,7 +299,9 @@ class HudView(
                     if (id == pendingTapPointerId) {
                         val dx = x - pendingTapDownX
                         val dy = y - pendingTapDownY
-                        if (dx * dx + dy * dy > tapSlop * tapSlop) {
+                        val effectiveSlop = if (pendingTapBtn?.id == "pause" || pendingTapBtn?.id == "mute") 24f * dp else tapSlop
+                        if (dx * dx + dy * dy > effectiveSlop * effectiveSlop) {
+                            // Finger swiped! Cancel tap so swiping over buttons never triggers a click
                             pendingTapBtn?.pressed = false
                             pendingTapBtn = null
                             pendingTapGunSlot = -1
@@ -392,11 +401,13 @@ class HudView(
             MotionEvent.ACTION_DOWN -> {
                 dragEditPointerId = pid
                 selectedEditId = null
+                // Hit test gunbar
                 if (abs(px - gunBarCx) <= gunBarW * 0.52f && abs(py - gunBarCy) <= gunBarH * 0.65f) {
                     selectedEditId = "gunbar"
                     dragOffsetX = gunBarCx - px
                     dragOffsetY = gunBarCy - py
                 } else {
+                    // Hit test joystick
                     val jdx = px - joyCenterX; val jdy = py - joyCenterY
                     if (jdx * jdx + jdy * jdy <= (joyRadius * 1.15f) * (joyRadius * 1.15f)) {
                         selectedEditId = "joy"
@@ -483,6 +494,7 @@ class HudView(
         val h = height.toFloat()
 
         if (editMode) {
+            // Subtle dark scrim so controls stand out clearly while dragging
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
             if (p.alive && p.aiming && p.activeWeapon.type.isSniperScope) {
@@ -492,7 +504,10 @@ class HudView(
             }
 
             if (world.hitMarkerTimer > 0f) {
-                drawHitMarker(canvas, w * 0.5f, h * 0.5f, world.hitMarkerKill)
+                drawHitMarker(canvas, w * 0.5f, h * 0.5f, world.hitMarkerKill, world.hitMarkerHeadshot)
+            }
+            if (world.hitPopupTimer > 0f && world.hitPopupText.isNotEmpty()) {
+                drawHitPopup(canvas, w * 0.5f, h * 0.5f)
             }
 
             if (world.damageVignette > 0.02f) {
@@ -505,6 +520,9 @@ class HudView(
 
         drawMinimap(canvas, 16f * dp, 14f * dp, 84f * dp)
         drawTopStatusAndHp(canvas, w)
+        if (!editMode && world.calloutTimer > 0f && world.calloutTitle.isNotEmpty()) {
+            drawCalloutBanner(canvas, w)
+        }
         drawFreeFireGunSwitcher(canvas)
         if (!editMode) {
             val feedTop = max(108f * dp, gunBarCy + gunBarH * 0.5f + 16f * dp)
@@ -564,11 +582,15 @@ class HudView(
         c.drawCircle(cx, cy, 2.4f * dp, fillPaint)
     }
 
-    private fun drawHitMarker(c: Canvas, cx: Float, cy: Float, isKill: Boolean) {
+    private fun drawHitMarker(c: Canvas, cx: Float, cy: Float, isKill: Boolean, isHeadshot: Boolean) {
         val g = 5.5f * dp
-        val s = 14f * dp
-        strokePaint.color = if (isKill) Color.rgb(235, 68, 54) else offWhite
-        strokePaint.strokeWidth = (if (isKill) 2.6f else 1.8f) * dp
+        val s = if (isHeadshot) 16.5f * dp else 14f * dp
+        strokePaint.color = when {
+            isHeadshot -> codGold
+            isKill -> Color.rgb(235, 68, 54)
+            else -> offWhite
+        }
+        strokePaint.strokeWidth = (if (isHeadshot || isKill) 2.8f else 1.8f) * dp
         c.drawLine(cx - s, cy - s, cx - g, cy - g, strokePaint)
         c.drawLine(cx + g, cy - g, cx + s, cy - s, strokePaint)
         c.drawLine(cx - s, cy + s, cx - g, cy + g, strokePaint)
@@ -605,36 +627,58 @@ class HudView(
         c.drawLine(px, py, px - sin(p.yaw) * 8f * dp, py - cos(p.yaw) * 8f * dp, strokePaint)
     }
 
+    /** Top-center match status (pure timed match: rank + kills + countdown) + Top-Medium HP Bar */
     private fun drawTopStatusAndHp(c: Canvas, w: Float) {
         val p = world.playerOrNull ?: return
         val mins = (world.matchTimeRemaining / 60f).toInt()
         val secs = (world.matchTimeRemaining % 60f).toInt()
         val timeStr = String.format("%d:%02d", mins, secs)
+        val finalStretch = world.matchTimeRemaining <= 30f && world.matchTimeRemaining > 0f
 
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = 13.5f * dp
-        textPaint.color = codGold
-        c.drawText("${p.kills} / ${world.killTarget}", w * 0.5f - 54f * dp, 24f * dp, textPaint)
+        val (rank, gap) = world.playerRankAndGap()
+        val gapStr = when {
+            gap > 0 -> " (+$gap)"
+            gap < 0 -> " ($gap)"
+            else -> ""
+        }
+        val streakStr = if (world.currentStreak >= 2) " · ${world.currentStreak}x" else ""
 
-        textPaint.textSize = 11.5f * dp
-        textPaint.color = offWhite
-        c.drawText("${world.map.arenaType.displayName}   $timeStr", w * 0.5f + 42f * dp, 24f * dp, textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.textSize = 12.5f * dp
+        textPaint.color = if (rank == 1) codGold else offWhite
+        c.drawText("#$rank · ${p.kills} KILLS$gapStr$streakStr", w * 0.5f - 10f * dp, 24f * dp, textPaint)
 
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSize = if (finalStretch) 13.5f * dp else 12f * dp
+        textPaint.color = if (finalStretch) Color.rgb(240, 82, 72) else offWhite
+        c.drawText("${world.map.arenaType.displayName}  $timeStr", w * 0.5f + 10f * dp, 24f * dp, textPaint)
+
+        // HP Bar at top-medium (top center)
         val barW = 190f * dp
         val barH = 5f * dp
         val barLeft = (w - barW) * 0.5f
         val barTop = 34f * dp
         val hpFrac = (p.hp / p.maxHp).coerceIn(0f, 1f)
+        val surging = world.adrenalineTimer > 0f
 
         fillPaint.color = Color.argb(115, 0, 0, 0)
         c.drawRect(barLeft, barTop, barLeft + barW, barTop + barH, fillPaint)
-        fillPaint.color = if (hpFrac > 0.35f) offWhite else Color.rgb(232, 68, 56)
+        fillPaint.color = when {
+            hpFrac <= 0.35f -> Color.rgb(232, 68, 56)
+            surging -> Color.rgb(86, 224, 245)
+            else -> offWhite
+        }
         c.drawRect(barLeft, barTop, barLeft + barW * hpFrac, barTop + barH, fillPaint)
 
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = 9.5f * dp
-        textPaint.color = if (hpFrac > 0.35f) mutedSlate else Color.rgb(240, 100, 90)
-        c.drawText("HP ${p.hp.toInt().coerceAtLeast(0)}", barLeft + barW + 6f * dp, barTop + 5.5f * dp, textPaint)
+        textPaint.color = when {
+            hpFrac <= 0.35f -> Color.rgb(240, 100, 90)
+            surging -> Color.rgb(86, 224, 245)
+            else -> mutedSlate
+        }
+        val hpLabel = if (surging) "HP ${p.hp.toInt().coerceAtLeast(0)} · SURGE" else "HP ${p.hp.toInt().coerceAtLeast(0)}"
+        c.drawText(hpLabel, barLeft + barW + 6f * dp, barTop + 5.5f * dp, textPaint)
 
         val banner = world.lanBannerText
         if (banner.isNotEmpty()) {
@@ -645,6 +689,39 @@ class HudView(
         }
     }
 
+    /** Punchy borderless killstreak / multi-kill / leader callout banner */
+    private fun drawCalloutBanner(c: Canvas, w: Float) {
+        val alpha = ((world.calloutTimer / 0.35f).coerceIn(0f, 1f) * 255f).toInt()
+        val accent = when (world.calloutAccent) {
+            1 -> Color.argb(alpha, 240, 82, 72)
+            2 -> Color.argb(alpha, 86, 224, 245)
+            else -> Color.argb(alpha, 245, 200, 54)
+        }
+        val y = 76f * dp
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 16.5f * dp
+        textPaint.color = accent
+        c.drawText(world.calloutTitle, w * 0.5f, y, textPaint)
+
+        if (world.calloutSub.isNotEmpty()) {
+            textPaint.textSize = 10f * dp
+            textPaint.color = Color.argb(alpha, 236, 240, 246)
+            c.drawText(world.calloutSub, w * 0.5f, y + 14f * dp, textPaint)
+        }
+    }
+
+    /** Crisp floating kill/headshot popup drifting gently above the crosshair */
+    private fun drawHitPopup(c: Canvas, cx: Float, cy: Float) {
+        val frac = (world.hitPopupTimer / 0.90f).coerceIn(0f, 1f)
+        val alpha = (min(1f, frac * 2.2f) * 255f).toInt()
+        val rise = (1f - frac) * 24f * dp
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = if (world.hitPopupIsHeadshot) 13f * dp else 11.5f * dp
+        textPaint.color = if (world.hitPopupIsHeadshot) Color.argb(alpha, 245, 200, 54) else Color.argb(alpha, 242, 245, 250)
+        c.drawText(world.hitPopupText, cx, cy - 26f * dp - rise, textPaint)
+    }
+
+    /** Free Fire style top-right dual-slot gun switcher (borderless, zero heavy boxes) */
     private fun drawFreeFireGunSwitcher(c: Canvas) {
         val p = world.playerOrNull ?: return
         val left = gunBarCx - gunBarW * 0.5f
@@ -663,20 +740,24 @@ class HudView(
             val slot = p.slots[slotIdx]
             val active = p.activeSlot == slotIdx
 
+            // Crisp Free Fire style top accent bar on active gun
             fillPaint.color = if (active) codGold else Color.argb(75, 255, 255, 255)
             c.drawRect(sx + 4f * dp, top, sx + halfW - 4f * dp, top + (if (active) 2.5f else 1f) * dp, fillPaint)
 
+            // Weapon label (e.g., "1  RIFLE" or "2  PISTOL")
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.textSize = if (active) 11f * dp else 10f * dp
             textPaint.color = if (active) codGold else Color.argb(175, 200, 208, 218)
             c.drawText("${slotIdx + 1} · ${slot.type.shortName}", sx + 6f * dp, top + 16f * dp, textPaint)
 
+            // Ammo count
             textPaint.textSize = if (active) 12.5f * dp else 10.5f * dp
             textPaint.color = if (active) offWhite else Color.argb(150, 190, 198, 208)
             val ammoText = if (active && p.reloadTimer > 0f) "RELOAD" else "${slot.ammoInMag}/${slot.ammoReserve}"
             c.drawText(ammoText, sx + 6f * dp, top + 31f * dp, textPaint)
         }
 
+        // Hairline center separator
         fillPaint.color = Color.argb(95, 255, 255, 255)
         c.drawRect(gunBarCx - 0.5f * dp, top + 4f * dp, gunBarCx + 0.5f * dp, top + gunBarH - 4f * dp, fillPaint)
     }
@@ -693,8 +774,7 @@ class HudView(
     }
 
     private fun drawBottomReloadHint(c: Canvas, w: Float, h: Float) {
-        val p = world.playerOrNull ?: return
-        if (p.reloadTimer > 0f) {
+        if (world.player.reloadTimer > 0f) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 12f * dp
             textPaint.color = codGold

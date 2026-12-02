@@ -2,6 +2,7 @@ package com.xcluice.dieforwin
 
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
+import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.KillFeedBuffer
@@ -72,7 +73,7 @@ class GameWorldTest {
 
     @Test fun zeroZeroTimeoutResultsInDraw() {
         val w = newWorld()
-        w.startLanHostMatch("HOST", 1, Difficulty.RECRUIT, 15)
+        w.startLanHostMatch("HOST", 1, Difficulty.RECRUIT, 180)
         w.matchTimeRemaining = 0.01f
         w.update(0.02f)
         assertEquals(MatchPhase.MATCH_OVER, w.phase)
@@ -81,7 +82,7 @@ class GameWorldTest {
 
     @Test fun manualWeaponPickupRequiresButtonTap() {
         val w = newWorld()
-        w.startLanHostMatch("HOST", 0, Difficulty.RECRUIT, 15)
+        w.startLanHostMatch("HOST", 0, Difficulty.RECRUIT, 180)
         val gunPk = w.map.pickups.first { it.weaponType != null && it.weaponType != WeaponType.RIFLE }
         w.player.pos.set(gunPk.x, gunPk.y - 0.5f, gunPk.z)
         w.update(0.016f)
@@ -94,8 +95,8 @@ class GameWorldTest {
 
     @Test fun botMatchRunsToCompletionWithoutErrors() {
         val w = newWorld()
-        w.startNewMatch(Difficulty.VETERAN, 15)
-        step(w, 200f)
+        w.startNewMatch(Difficulty.VETERAN, 180)
+        step(w, 185f)
         assertEquals(MatchPhase.MATCH_OVER, w.phase)
         assertTrue("someone should have scored", w.soldiers.sumOf { it.kills } > 0)
         assertTrue(w.soldiers.all { it.pos.x.isFinite() && it.pos.z.isFinite() })
@@ -103,7 +104,7 @@ class GameWorldTest {
 
     @Test fun remoteClientCannotTeleportOrShootAfterMatchOver() {
         val w = newWorld()
-        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 15)
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
         w.addRemotePlayer(101, "BOB")
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
@@ -114,6 +115,7 @@ class GameWorldTest {
         val moved = Math.hypot((bob.pos.x - startX).toDouble(), (bob.pos.z - startZ).toDouble())
         assertTrue("moved $moved in one tick", moved < 1.5)
 
+        // After MATCH_OVER, remote firing must not consume ammo or fire
         w.phase = MatchPhase.MATCH_OVER
         val ammoBefore = bob.activeWeapon.ammoInMag
         w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, true, false, false)
@@ -123,7 +125,7 @@ class GameWorldTest {
 
     @Test fun remoteClientCannotConjureWeapons() {
         val w = newWorld()
-        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 15)
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
         w.addRemotePlayer(101, "BOB")
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
@@ -137,7 +139,7 @@ class GameWorldTest {
 
     @Test fun nonFiniteRemoteStateIsIgnored() {
         val w = newWorld()
-        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 15)
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
         w.addRemotePlayer(101, "BOB")
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
@@ -146,5 +148,44 @@ class GameWorldTest {
         assertTrue(bob.pos.x.isFinite() && bob.pos.z.isFinite())
         assertNotNull(bob)
         assertFalse(bob.pos.x.isNaN())
+    }
+
+    @Test
+    fun timedMatchDoesNotEndAtFifteenKillsAndMostKillsWinsAtTimeout() {
+        val w = GameWorld(OutpostMap(), SoundEngine(null))
+        w.startNewMatch(Difficulty.VETERAN, 180)
+        w.player.kills = 16
+        w.soldiers[1].kills = 9
+        w.update(0.016f)
+        assertEquals("Timed match must not end early at 15+ kills", MatchPhase.PLAYING, w.phase)
+
+        w.matchTimeRemaining = 0.01f
+        w.update(0.02f)
+        assertEquals(MatchPhase.MATCH_OVER, w.phase)
+        assertEquals("YOU", w.winnerName)
+    }
+
+    @Test
+    fun threeKillStreakTriggersAdrenalineSurgeAndCallout() {
+        val w = GameWorld(OutpostMap(), SoundEngine(null))
+        w.startNewMatch(Difficulty.RECRUIT, 180)
+        w.player.hp = 60f
+        w.player.activeWeapon.ammoInMag = 2
+        for (i in 1..3) {
+            val bot = w.soldiers[i]
+            bot.spawnProtectTimer = 0f
+            bot.hp = 10f
+            bot.pos.set(w.player.pos.x, w.player.pos.y, w.player.pos.z - 1.5f)
+            w.player.yaw = 0f
+            w.player.pitch = 0f
+            w.player.meleeCooldown = 0f
+            w.input.meleeRequested = true
+            w.update(0.016f)
+        }
+        assertTrue("Expected streak >= 3", w.currentStreak >= 3)
+        assertTrue("Expected adrenaline surge active", w.adrenalineTimer > 0f)
+        assertTrue("Expected HP healed by +25 on 3-streak", w.player.hp >= 85f)
+        assertEquals(w.player.activeWeapon.type.magSize, w.player.activeWeapon.ammoInMag)
+        assertTrue("Expected callout banner text", w.calloutTitle.isNotEmpty())
     }
 }

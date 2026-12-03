@@ -207,6 +207,7 @@ class MainActivity : Activity() {
             world = world,
             onPauseClick = {
                 hudView.clearAllInputs()
+                pendingTargetPhase = null
                 world.phase = MatchPhase.PAUSED
                 lastObservedPhase = MatchPhase.PAUSED
                 syncOverlays()
@@ -1182,6 +1183,7 @@ class MainActivity : Activity() {
         col.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(44), dp(2)).apply { bottomMargin = dp(16) })
 
         col.addView(ghostButton("RESUME ▸", 15f, colGold, colGold) {
+            pendingTargetPhase = null
             world.phase = MatchPhase.PLAYING
             lastObservedPhase = MatchPhase.PLAYING
             syncOverlays()
@@ -1206,6 +1208,7 @@ class MainActivity : Activity() {
             if (lan.role == NetRole.OFFLINE) {
                 launchOfflineMatch()
             } else {
+                pendingTargetPhase = null
                 world.phase = MatchPhase.PLAYING
                 lastObservedPhase = MatchPhase.PLAYING
                 syncOverlays()
@@ -1215,6 +1218,7 @@ class MainActivity : Activity() {
             lan.stop()
             hudView.clearAllInputs()
             world.lanBannerText = ""
+            pendingTargetPhase = null
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
@@ -1284,6 +1288,7 @@ class MainActivity : Activity() {
             lan.stop()
             hudView.clearAllInputs()
             world.lanBannerText = ""
+            pendingTargetPhase = null
             world.phase = MatchPhase.MENU
             lastObservedPhase = MatchPhase.MENU
             syncOverlays()
@@ -1428,7 +1433,8 @@ class MainActivity : Activity() {
     }
 
     private fun syncOverlays() {
-        val showMain = world.phase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
+        val activePhase = pendingTargetPhase ?: world.phase
+        val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
         animateVisibility(menuOverlay, showMain)
@@ -1440,24 +1446,24 @@ class MainActivity : Activity() {
             menuBottomRow.translationY = dp(12).toFloat(); menuBottomRow.alpha = 0f
             menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
         }
-        animateVisibility(loadoutOverlay, world.phase == MatchPhase.MENU && loadoutMenuOpen)
-        animateVisibility(settingsOverlay, world.phase == MatchPhase.MENU && settingsMenuOpen)
-        animateVisibility(customizeOverlay, world.phase == MatchPhase.MENU && customizeHudOpen)
-        animateVisibility(lanOverlay, world.phase == MatchPhase.MENU && lanMenuOpen)
-        animateVisibility(ranksOverlay, world.phase == MatchPhase.MENU && ranksMenuOpen)
+        animateVisibility(loadoutOverlay, activePhase == MatchPhase.MENU && loadoutMenuOpen)
+        animateVisibility(settingsOverlay, activePhase == MatchPhase.MENU && settingsMenuOpen)
+        animateVisibility(customizeOverlay, activePhase == MatchPhase.MENU && customizeHudOpen)
+        animateVisibility(lanOverlay, activePhase == MatchPhase.MENU && lanMenuOpen)
+        animateVisibility(ranksOverlay, activePhase == MatchPhase.MENU && ranksMenuOpen)
 
-        val paused = world.phase == MatchPhase.PAUSED
+        val paused = activePhase == MatchPhase.PAUSED
         if (paused) {
             pauseTelemetry.text = "${world.map.arenaType.displayName} · KILLS ${world.playerOrNull?.kills ?: 0} · ${formatClock(world.matchTimeRemaining)} · ${world.playerOrNull?.activeWeapon?.type?.shortName ?: ""}"
             refreshDynamicLabels()
         }
         animateVisibility(pauseOverlay, paused)
 
-        val over = world.phase == MatchPhase.MATCH_OVER
+        val over = activePhase == MatchPhase.MATCH_OVER
         if (over) populateMatchOverScoreboard()
         animateVisibility(matchOverOverlay, over)
 
-        camTogglePill.visibility = if (world.phase == MatchPhase.PLAYING) View.VISIBLE else View.GONE
+        camTogglePill.visibility = if (activePhase == MatchPhase.PLAYING) View.VISIBLE else View.GONE
     }
 
     private fun animateVisibility(view: View, show: Boolean) {
@@ -1500,6 +1506,7 @@ class MainActivity : Activity() {
         super.onPause()
         hudView.clearAllInputs()
         if (world.phase == MatchPhase.PLAYING && lan.role == NetRole.OFFLINE) {
+            pendingTargetPhase = null
             world.phase = MatchPhase.PAUSED
             lastObservedPhase = MatchPhase.PAUSED
             syncOverlays()

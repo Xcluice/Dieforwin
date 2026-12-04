@@ -48,11 +48,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.11.1
-          name: Dieforwin v1.11.1 — Instant Single-Tap Deploy / Play Fix
+          tag_name: v1.12.0
+          name: Dieforwin v1.12.0 — AAA GTA VI Lighting & Real Firearms
           body: |
-            - Mini Militia DA2 Rank System: Added all 23 authentic Doodle Army 2 military ranks (Private to Commander in Chief) with custom procedural military insignia badges (chevrons, rockers, warrant/officer bars, oak leaves, colonel eagle, 1–5 general stars, and Commander crown)
-            - Authentic DA2 EXP Progression: Earn +1 EXP per kill, +10 EXP per finished match, and +5 EXP win bonus with live EXP progress bars on the Home Lobby, Match Over scoreboard, PROMOTED callouts, and a full 23-rank Service Record screen
-            - Instant Single-Tap Deploy/Play Fix: Fixed syncOverlays() reading stale world.phase before glView.queueEvent started the match, which left the menu overlay stuck on screen while the match ran in the background until tapped a second time
-            - Bot Balance: Removed grenade throwing and melee attacks from bots so bots fight strictly with firearms
+            - GTA VI-Inspired AAA Lighting Engine: Upgraded OpenGL ES 3.0 renderer with Cook-Torrance GGX PBR shading, analytical sky/horizon IBL reflections, and procedural surface micro-detail
+            - Procedural Golden-Hour Atmospheric Sky Dome: Replaced flat sky clear with Rayleigh/Mie sky scattering, glowing HDR sun disc, and sunlit drifting clouds tailored per arena (Vice-City Golden Hour Outpost, Sunset Harbor Shipment, Blue-Hour Twilight Catacombs)
+            - Real-Time Directional Soft Shadows: Added 1024x1024 3x3 PCF shadow mapping cast by bunkers, containers, crates, and soldiers
+            - HDR Bloom, Dynamic Point Lights & ACES Filmic Grading: Added offscreen HDR + quarter-res Gaussian bloom, live muzzle-flash and explosion point lights illuminating nearby walls and your gun barrel, height-aware aerial perspective, and GTA VI split-tone ACES filmic color grading
+            - Real-World Firearm 3D Models: Replaced old placeholder models with realistic AK-47 Assault Rifle, AWP .338 Sniper, Remington M870 Tactical Pump Shotgun, and USP-45 Tactical Pistol (zero 3dserver dependency, ~0.9 MB APK)
           files: Dieforwin-release.apk

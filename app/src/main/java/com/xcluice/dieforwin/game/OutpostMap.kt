@@ -9,10 +9,47 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-enum class ArenaType(val displayName: String, val subtitle: String, val skyR: Float, val skyG: Float, val skyB: Float) {
-    OUTPOST("OUTPOST", "BUNKER • TUNNEL • TOWER", 0.56f, 0.62f, 0.68f),
-    SHIPMENT("SHIPMENT", "CQC CONTAINER CHAOS", 0.64f, 0.58f, 0.52f),
-    CATACOMBS("CATACOMBS", "MULTI-LEVEL PIT & CATWALKS", 0.36f, 0.42f, 0.46f)
+enum class ArenaType(
+    val displayName: String,
+    val subtitle: String,
+    val skyR: Float, val skyG: Float, val skyB: Float,
+    val sunDirX: Float, val sunDirY: Float, val sunDirZ: Float,
+    val sunR: Float, val sunG: Float, val sunB: Float,
+    val zenithR: Float, val zenithG: Float, val zenithB: Float,
+    val horizonR: Float, val horizonG: Float, val horizonB: Float,
+    val groundR: Float, val groundG: Float, val groundB: Float,
+    val fogDensity: Float
+) {
+    OUTPOST(
+        "OUTPOST", "BUNKER • TUNNEL • TOWER",
+        0.86f, 0.62f, 0.46f,
+        0.64f, 0.38f, 0.66f,
+        1.75f, 1.24f, 0.80f,
+        0.09f, 0.22f, 0.50f,
+        0.96f, 0.62f, 0.40f,
+        0.24f, 0.19f, 0.16f,
+        0.0105f
+    ),
+    SHIPMENT(
+        "SHIPMENT", "CQC CONTAINER CHAOS",
+        0.88f, 0.52f, 0.38f,
+        -0.70f, 0.30f, 0.64f,
+        1.85f, 1.02f, 0.60f,
+        0.12f, 0.16f, 0.36f,
+        0.98f, 0.48f, 0.30f,
+        0.22f, 0.16f, 0.14f,
+        0.0125f
+    ),
+    CATACOMBS(
+        "CATACOMBS", "MULTI-LEVEL PIT & CATWALKS",
+        0.28f, 0.36f, 0.46f,
+        0.48f, 0.52f, -0.70f,
+        1.08f, 1.22f, 1.48f,
+        0.05f, 0.09f, 0.18f,
+        0.28f, 0.40f, 0.54f,
+        0.13f, 0.15f, 0.19f,
+        0.0145f
+    )
 }
 
 data class CratePlacement(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val scale: Float = 1f)

@@ -48,13 +48,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.11.2
-          name: Dieforwin v1.11.2 — Bug Fixes
+          tag_name: v1.12.0
+          name: Dieforwin v1.12.0 — Operators, Maps and Scorestreaks
           body: |
-            - LAN: joined players can now reload, pick up guns and collect supply crates
-            - LAN: correct VICTORY/DEFEAT when two players share a callsign; EXP counts after every host rematch
-            - LAN: pause-menu Restart now restarts for the host; Room Full and disconnects return to the lobby with a message
-            - Loadout: your chosen primary weapon now stays after respawn
-            - Back button pauses or goes back instead of closing the game
-            - Fixed a minimap crash risk, HUD layout not saving in some languages, and the sound icon getting out of sync
+            - New soldier models with plate carrier, helmet and goggles, jointed running, crouch, reload and death animations, first-person arms
+            - New textured ground, walls, sandbags, shipping containers, debris, military crates and sky
+            - COD-style movement: auto sprint, slide, sprint-out delay, ADS time, recoil, spread bloom, damage falloff
+            - Scorestreaks: UAV at 3 kills, airstrike at 5 (host and offline)
+            - Hit markers, kill medals, damage direction indicator, enemies on minimap only when firing or during UAV
+            - Includes the 1.11.2 fixes: LAN reload/pickup/results, loadout kept after respawn, Back button, HUD bugs
+            - LAN players all need this version
           files: Dieforwin-release.apk

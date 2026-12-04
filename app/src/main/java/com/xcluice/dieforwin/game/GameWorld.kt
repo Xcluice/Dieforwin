@@ -68,7 +68,14 @@ data class SoldierEntity(
     var aiLastZ: Float = 0f,
     var hitSeq: Int = 0,
     var killSeq: Int = 0,
-    var loadout: WeaponType = WeaponType.RIFLE
+    var loadout: WeaponType = WeaponType.RIFLE,
+    var sprinting: Boolean = false,
+    var slideTimer: Float = 0f,
+    var adsAmount: Float = 0f,
+    var bloom: Float = 0f,
+    var recoilDebt: Float = 0f,
+    /** While above zero the soldier shows on enemy minimaps (they fired recently). */
+    var revealTimer: Float = 0f
 ) {
     val activeWeapon: WeaponSlot get() = slots[activeSlot]
     val eyeHeight: Float get() = if (crouching) 1.12f else 1.56f
@@ -122,7 +129,8 @@ data class LiveGrenade(
     val ownerId: Int,
     val pos: Vec3,
     val vel: Vec3,
-    var fuse: Float = 2.0f
+    var fuse: Float = 2.0f,
+    val isAirstrike: Boolean = false
 )
 
 data class ExplosionFx(
@@ -190,6 +198,7 @@ class InputState {
     @Volatile var grenadeRequested = false
     @Volatile var meleeRequested = false
     @Volatile var pickupRequested = false
+    @Volatile var streakRequested = false
 
     fun clearAll() {
         moveX = 0f
@@ -203,6 +212,7 @@ class InputState {
         grenadeRequested = false
         meleeRequested = false
         pickupRequested = false
+        streakRequested = false
     }
 
     fun clearOneShots() {
@@ -212,6 +222,7 @@ class InputState {
         grenadeRequested = false
         meleeRequested = false
         pickupRequested = false
+        streakRequested = false
     }
 
     private var pendingYaw = 0f
@@ -233,6 +244,13 @@ class InputState {
 }
 
 class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
+    private companion object {
+        const val SLIDE_SEC = 0.65f
+        const val SPRINT_OUT_SEC = 0.16f
+        const val ADS_SEC = 0.18f
+        const val UAV_SEC = 20f
+    }
+
     val input = InputState()
     val soldiers = CopyOnWriteArrayList<SoldierEntity>()
     val tracers = TracerPool()
@@ -260,7 +278,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var bestStreak: Int = 0
     @Volatile var multiKillCount: Int = 0
     private var multiKillWindow: Float = 0f
-    @Volatile var adrenalineTimer: Float = 0f
+    // Scorestreaks: UAV at 3 kills in one life, airstrike at 5.
+    @Volatile var uavReady: Boolean = false
+    @Volatile var airstrikeReady: Boolean = false
+    @Volatile var uavTimer: Float = 0f
+    /** Direction of the last hit relative to where the player looks (0 = ahead, positive = right). */
+    @Volatile var damageDirAngle: Float = 0f
+    @Volatile var damageDirTimer: Float = 0f
+    /** Counts up after each kill, for the HUD medal animation. */
+    @Volatile var killMedalAge: Float = 10f
     @Volatile var calloutTitle: String = ""
     @Volatile var calloutSub: String = ""
     @Volatile var calloutTimer: Float = 0f
@@ -304,13 +330,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun buildBaseRoster(playerName: String, botCount: Int): ArrayList<SoldierEntity> {
         val next = ArrayList<SoldierEntity>(1 + botCount)
-        next.add(SoldierEntity(0, playerName, true, false, 0.86f, 0.89f, 0.92f))
+        next.add(SoldierEntity(0, playerName, true, false, 0.44f, 0.46f, 0.34f))
         val botSpecs = listOf(
-            Triple("GHOST", 0.95f, 0.35f to 0.30f),
-            Triple("VIPER", 0.30f, 0.55f to 0.95f),
-            Triple("ROOK", 0.40f, 0.80f to 0.40f),
-            Triple("KILO", 0.98f, 0.70f to 0.25f),
-            Triple("NOMAD", 0.70f, 0.45f to 0.90f)
+            Triple("GHOST", 0.30f, 0.30f to 0.31f),  // black ops charcoal
+            Triple("VIPER", 0.30f, 0.38f to 0.24f),  // woodland
+            Triple("ROOK", 0.62f, 0.50f to 0.33f),   // desert tan
+            Triple("KILO", 0.50f, 0.26f to 0.20f),   // brick red
+            Triple("NOMAD", 0.28f, 0.37f to 0.48f)   // navy
         )
         for (idx in 0 until botCount.coerceIn(0, botSpecs.size)) {
             val spec = botSpecs[idx]
@@ -485,9 +511,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             name = name,
             isPlayer = false,
             isRemoteHuman = true,
-            tintR = 0.95f,
-            tintG = 0.86f,
-            tintB = 0.30f,
+            tintR = 0.60f,
+            tintG = 0.52f,
+            tintB = 0.24f,
             loadout = loadout
         )
         respawnSoldier(s)
@@ -528,7 +554,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         var tz = z.coerceIn(-29.5f, 29.5f)
         var dx = tx - s.pos.x
         var dz = tz - s.pos.z
-        val maxHoriz = 11f * dt + 0.6f
+        val maxHoriz = 13f * dt + 0.6f
         val horiz = sqrt(dx * dx + dz * dz)
         if (horiz > maxHoriz) {
             val k = maxHoriz / horiz
@@ -633,7 +659,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     hitMarkerTimer = 0.30f
                     hitMarkerKill = true
                     hitMarkerHeadshot = false
-                    onPlayerKillFeedback(isHeadshot = false, applyLocalSurge = false)
+                    onPlayerKillFeedback(isHeadshot = false, countsForStreak = true, canStrike = false)
                 } else if (rs.hitSeq > p.hitSeq) {
                     hitMarkerTimer = 0.16f
                     hitMarkerKill = false
@@ -685,9 +711,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     name = rs.name,
                     isPlayer = false,
                     isRemoteHuman = true,
-                    tintR = 0.95f,
-                    tintG = 0.86f,
-                    tintB = 0.30f
+                    tintR = 0.60f,
+                    tintG = 0.52f,
+                    tintB = 0.24f
                 )
                 soldiers.add(entity)
             }
@@ -752,7 +778,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         bestStreak = 0
         multiKillCount = 0
         multiKillWindow = 0f
-        adrenalineTimer = 0f
+        uavReady = false
+        airstrikeReady = false
+        uavTimer = 0f
+        damageDirTimer = 0f
+        killMedalAge = 10f
         calloutTitle = ""
         calloutSub = ""
         calloutTimer = 0f
@@ -796,6 +826,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         )
         s.slots[1] = WeaponSlot(WeaponType.PISTOL)
         s.spawnProtectTimer = 2.0f
+        s.sprinting = false
+        s.slideTimer = 0f
+        s.adsAmount = 0f
+        s.bloom = 0f
+        s.recoilDebt = 0f
+        s.revealTimer = 0f
+        s.onGround = true
         s.aiStuckTimer = 0f
         s.aiLastX = sp.x
         s.aiLastZ = sp.z
@@ -841,7 +878,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         if (calloutTimer > 0f) calloutTimer = max(0f, calloutTimer - dt)
         if (hitPopupTimer > 0f) hitPopupTimer = max(0f, hitPopupTimer - dt)
-        if (adrenalineTimer > 0f) adrenalineTimer = max(0f, adrenalineTimer - dt)
+        if (uavTimer > 0f) uavTimer = max(0f, uavTimer - dt)
+        if (damageDirTimer > 0f) damageDirTimer = max(0f, damageDirTimer - dt)
+        killMedalAge += dt
 
         if (matchTimeRemaining <= 30f && matchTimeRemaining > 0f && !announcedFinal30) {
             announcedFinal30 = true
@@ -881,6 +920,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                         if (s.respawnTimer <= 0f) respawnSoldier(s)
                     } else {
                         stepSoldierTimersOnly(s, dt)
+                        s.sprinting = s.vel.horizLength() > 8f
                         collectSupplies(s)
                     }
                 } else {
@@ -904,6 +944,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val k = (dt * 16f).coerceAtMost(1f)
         for (s in soldiers) {
             if (s.isPlayer || !s.netPosInit) continue
+            s.revealTimer = if (s.muzzleFlash > 0.2f) 1.6f else max(0f, s.revealTimer - dt)
+            s.sprinting = s.vel.horizLength() > 8f
             val dx = s.netPos.x - s.pos.x
             val dy = s.netPos.y - s.pos.y
             val dz = s.netPos.z - s.pos.z
@@ -945,30 +987,67 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         p.yaw = MathUtil.normalizeAngle(p.yaw - dyaw * sensScale)
         p.pitch = MathUtil.clamp(p.pitch - dpitch * sensScale, -1.18f, 1.18f)
 
+        // Crouching out of a sprint is a slide.
+        if (p.sprinting && input.crouching && p.onGround && p.slideTimer <= 0f) {
+            p.slideTimer = SLIDE_SEC
+        }
         p.crouching = input.crouching
-        p.aiming = input.aiming
+        p.aiming = input.aiming && p.slideTimer <= 0f
+
+        // Push the stick fully forward to sprint (COD Mobile style).
+        val wantsSprint = input.moveY > 0.92f && !p.aiming && !input.firing && !p.crouching && p.slideTimer <= 0f
+        if (p.sprinting && input.firing) p.fireCooldown = max(p.fireCooldown, SPRINT_OUT_SEC)
+        p.sprinting = wantsSprint
 
         val fwdX = -sin(p.yaw); val fwdZ = -cos(p.yaw)
         val rightX = cos(p.yaw); val rightZ = -sin(p.yaw)
-        val baseSpeed = when {
-            p.crouching -> 4.2f
-            p.aiming -> 5.0f
-            else -> 7.8f
+        if (p.slideTimer > 0f) {
+            p.slideTimer -= dt
+            val speed = MathUtil.lerp(5f, 12f, (p.slideTimer / SLIDE_SEC).coerceIn(0f, 1f))
+            val len = p.vel.horizLength()
+            val dirX = if (len > 0.1f) p.vel.x / len else fwdX
+            val dirZ = if (len > 0.1f) p.vel.z / len else fwdZ
+            p.vel.x = dirX * speed
+            p.vel.z = dirZ * speed
+            p.crouching = true
+            if (p.slideTimer <= 0f) {
+                input.crouching = false
+                p.crouching = false
+            }
+        } else {
+            val speed = when {
+                p.sprinting -> 9.6f
+                p.crouching -> 3.6f
+                p.aiming -> 4.0f
+                else -> 6.6f
+            }
+            val wishX = (rightX * input.moveX + fwdX * input.moveY) * speed
+            val wishZ = (rightZ * input.moveX + fwdZ * input.moveY) * speed
+            p.vel.x = MathUtil.lerp(p.vel.x, wishX, (dt * 14f).coerceAtMost(1f))
+            p.vel.z = MathUtil.lerp(p.vel.z, wishZ, (dt * 14f).coerceAtMost(1f))
         }
-        val speed = if (adrenalineTimer > 0f) baseSpeed * 1.18f else baseSpeed
-        val wishX = (rightX * input.moveX + fwdX * input.moveY) * speed
-        val wishZ = (rightZ * input.moveX + fwdZ * input.moveY) * speed
-        p.vel.x = MathUtil.lerp(p.vel.x, wishX, (dt * 14f).coerceAtMost(1f))
-        p.vel.z = MathUtil.lerp(p.vel.z, wishZ, (dt * 14f).coerceAtMost(1f))
+
+        // Recoil settles back down once the trigger is released.
+        if (p.recoilDebt > 0f && (!input.firing || p.activeWeapon.ammoInMag <= 0 || !p.activeWeapon.type.automatic)) {
+            val back = min(p.recoilDebt, dt * 0.30f)
+            p.recoilDebt -= back
+            p.pitch = MathUtil.clamp(p.pitch - back, -1.18f, 1.18f)
+        }
 
         if (input.jumpRequested) {
             input.jumpRequested = false
             if (p.onGround) {
-                p.vel.y = 7.4f
+                p.vel.y = 7.0f
                 p.onGround = false
+                p.slideTimer = 0f
                 p.crouching = false
                 input.crouching = false
             }
+        }
+
+        if (input.streakRequested) {
+            input.streakRequested = false
+            useScorestreak(p)
         }
 
         if (input.swapRequested) {
@@ -1021,6 +1100,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     p.activeWeapon.ammoInMag--
                     p.fireCooldown = w.fireInterval
                     p.muzzleFlash = 1.0f
+                    p.revealTimer = 1.6f
                     netFireFlag = true
                     pRecoil(p, w.recoilPitch)
                     sound.playWeaponShot(w.id)
@@ -1060,7 +1140,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             }
         }
 
-        val speed = 6.1f
+        b.sprinting = false
+        val speed = if (bestEnemy != null) 5.4f else 6.4f
         if (bestEnemy != null) {
             val dx = bestEnemy.pos.x - b.pos.x
             val dz = bestEnemy.pos.z - b.pos.z
@@ -1150,8 +1231,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 val desiredYaw = atan2(-dx, -dz)
                 b.yaw = MathUtil.lerpAngle(b.yaw, desiredYaw, dt * 5.5f)
                 b.pitch = MathUtil.lerp(b.pitch, 0f, dt * 4f)
-                b.vel.x = MathUtil.lerp(b.vel.x, (dx / d) * speed, dt * 6f)
-                b.vel.z = MathUtil.lerp(b.vel.z, (dz / d) * speed, dt * 6f)
+                b.sprinting = d > 10f
+                val run = if (b.sprinting) 8.4f else speed
+                b.vel.x = MathUtil.lerp(b.vel.x, (dx / d) * run, dt * 6f)
+                b.vel.z = MathUtil.lerp(b.vel.z, (dz / d) * run, dt * 6f)
             }
         }
 
@@ -1198,6 +1281,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.hitFlash = max(0f, s.hitFlash - dt * 5.0f)
         s.muzzleFlash = max(0f, s.muzzleFlash - dt * 14.0f)
         if (s.spawnProtectTimer > 0f) s.spawnProtectTimer = max(0f, s.spawnProtectTimer - dt)
+        s.adsAmount = MathUtil.clamp(s.adsAmount + (if (s.aiming) dt else -dt) / ADS_SEC, 0f, 1f)
+        s.bloom = max(0f, s.bloom - dt * 0.035f)
+        s.revealTimer = max(0f, s.revealTimer - dt)
         s.timeSinceDamaged += dt
         if (s.timeSinceDamaged > 4.0f && s.hp < s.maxHp) {
             s.hp = min(s.maxHp, s.hp + 12f * dt)
@@ -1305,7 +1391,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
         val eye = Vec3(s.pos.x, s.pos.y + s.eyeHeight, s.pos.z)
         val baseDir = MathUtil.forwardFromYawPitch(s.yaw, s.pitch)
-        val baseSpread = (if (s.aiming) w.adsSpreadRad else w.spreadRad) * (if (s.crouching) 0.65f else 1f) + extraSpread
+        // Accuracy tightens as the sights come up, and blooms under sustained fire.
+        val sightSpread = MathUtil.lerp(w.spreadRad, w.adsSpreadRad, s.adsAmount)
+        val baseSpread = sightSpread * (if (s.crouching) 0.65f else 1f) + s.bloom * (1f - s.adsAmount * 0.6f) + extraSpread
+        if (s.isPlayer || s.isRemoteHuman) s.bloom = min(0.04f, s.bloom + 0.004f + w.recoilPitch * 0.12f)
+        s.revealTimer = 1.6f
 
         val right = Vec3(cos(s.yaw), 0f, -sin(s.yaw))
         val muzzle = eye + right * 0.28f + baseDir * 0.55f + Vec3(0f, -0.15f, 0f)
@@ -1335,7 +1425,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             tracers.spawn(muzzle, hitPoint, 0.085f, s.isPlayer)
 
             if (hitTarget != null) {
-                val dmg = w.damage * (if (isHeadshot) 1.75f else 1.0f)
+                val dmg = w.damage * (if (isHeadshot) 1.75f else 1.0f) * rangeDamageScale(w, bestDist)
                 applyDamage(hitTarget, s, dmg, if (isHeadshot) "${w.shortName} HS" else w.shortName)
             }
         }
@@ -1419,7 +1509,19 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     private fun pRecoil(s: SoldierEntity, amount: Float) {
-        s.pitch = MathUtil.clamp(s.pitch + amount * (if (s.aiming) 0.55f else 1f), -1.18f, 1.18f)
+        val kick = amount * (if (s.aiming) 0.60f else 1f)
+        s.pitch = MathUtil.clamp(s.pitch + kick, -1.18f, 1.18f)
+        s.yaw = MathUtil.normalizeAngle(s.yaw + (rng.nextFloat() * 2f - 1f) * kick * 0.35f)
+        s.recoilDebt = min(0.20f, s.recoilDebt + kick * 0.6f)
+    }
+
+    /** Full damage up close, falling to 65% at maximum range. Snipers do not fall off. */
+    internal fun rangeDamageScale(w: WeaponType, dist: Float): Float {
+        if (w.isSniperScope) return 1f
+        val start = w.range * 0.40f
+        if (dist <= start) return 1f
+        val t = ((dist - start) / (w.range - start)).coerceIn(0f, 1f)
+        return 1f - 0.35f * t
     }
 
     private fun performMelee(s: SoldierEntity) {
@@ -1489,9 +1591,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             camShake = max(camShake, (1f - distToPlayer / 16f) * 0.85f)
         }
         val attacker = soldiers.firstOrNull { it.id == g.ownerId }
-        val blastRadius = 6.2f
+        val blastRadius = if (g.isAirstrike) 5.0f else 6.2f
         for (s in soldiers) {
-            if (!s.alive) continue
+            if (!s.alive || (g.isAirstrike && s.id == g.ownerId)) continue
             val d = s.pos.dist(g.pos)
             if (d < blastRadius) {
                 var falloff = 1f - (d / blastRadius) * 0.78f
@@ -1502,8 +1604,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     val dist = from.dist(to)
                     if (dist > 0.1f && map.raycast(from, (to - from).normalized(), dist) < dist - 0.5f) falloff *= 0.2f
                 }
-                val dmg = 115f * falloff * (if (s.id == g.ownerId) 0.5f else 1f)
-                applyDamage(s, attacker ?: s, dmg, "FRAG")
+                val dmg = (if (g.isAirstrike) 170f else 115f) * falloff * (if (s.id == g.ownerId) 0.5f else 1f)
+                applyDamage(s, attacker ?: s, dmg, if (g.isAirstrike) "AIRSTRIKE" else "FRAG")
             }
         }
     }
@@ -1514,6 +1616,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         victim.hitFlash = 1.0f
         victim.timeSinceDamaged = 0f
 
+        if (victim.isPlayer && attacker.id != victim.id) {
+            // Yaw grows to the left, so the sign is flipped to make positive mean "from the right".
+            val toX = attacker.pos.x - victim.pos.x
+            val toZ = attacker.pos.z - victim.pos.z
+            damageDirAngle = MathUtil.normalizeAngle(victim.yaw - atan2(-toX, -toZ))
+            damageDirTimer = 1.2f
+        }
         if (victim.isPlayer) {
             damageVignette = min(1f, damageVignette + 0.55f)
             camShake = max(camShake, 0.25f)
@@ -1539,7 +1648,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 currentStreak = 0
                 multiKillCount = 0
                 multiKillWindow = 0f
-                adrenalineTimer = 0f
             }
 
             if (attacker.isPlayer && attacker.id != victim.id) {
@@ -1547,7 +1655,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 hitMarkerKill = true
                 hitMarkerHeadshot = isHeadshot
                 camShake = max(camShake, 0.14f)
-                onPlayerKillFeedback(isHeadshot = isHeadshot, applyLocalSurge = true)
+                onPlayerKillFeedback(isHeadshot = isHeadshot, countsForStreak = via != "AIRSTRIKE", canStrike = true)
             }
             val msg = "${attacker.name} [$via] ${victim.name}"
             killFeed.push(msg, 4.5f, attacker.isPlayer || victim.isPlayer)
@@ -1570,27 +1678,28 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         calloutAccent = accent
     }
 
-    private fun onPlayerKillFeedback(isHeadshot: Boolean, applyLocalSurge: Boolean) {
-        currentStreak++
+    private fun onPlayerKillFeedback(isHeadshot: Boolean, countsForStreak: Boolean, canStrike: Boolean) {
+        var earned = ""
+        if (countsForStreak) {
+            currentStreak++
+            if (currentStreak == 3) {
+                uavReady = true
+                earned = "UAV READY · TAP TO CALL"
+            }
+            // Joined LAN players have no airstrike: only the host can apply damage.
+            if (currentStreak == 5 && canStrike) {
+                airstrikeReady = true
+                earned = "AIRSTRIKE READY · TAP TO CALL"
+            }
+        }
         if (currentStreak > bestStreak) bestStreak = currentStreak
         multiKillCount = if (multiKillWindow > 0f) multiKillCount + 1 else 1
         multiKillWindow = 4.5f
+        killMedalAge = 0f
 
-        hitPopupText = if (isHeadshot) "HEADSHOT +150" else "+100"
+        hitPopupText = if (isHeadshot) "HEADSHOT +150" else "ELIMINATION +100"
         hitPopupIsHeadshot = isHeadshot
         hitPopupTimer = 0.90f
-
-        var surged = false
-        if (applyLocalSurge && currentStreak >= 3 && currentStreak % 3 == 0) {
-            surged = true
-            val p = playerOrNull
-            if (p != null && p.alive) {
-                p.hp = min(p.maxHp, p.hp + 25f)
-                p.activeWeapon.ammoInMag = p.activeWeapon.type.magSize
-                p.reloadTimer = 0f
-            }
-            adrenalineTimer = 4.5f
-        }
 
         val multiTitle = when {
             multiKillCount >= 5 -> "MEGA KILL!"
@@ -1607,30 +1716,48 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             else -> ""
         }
 
+        val title = multiTitle.ifEmpty { streakTitle }
         when {
-            multiTitle.isNotEmpty() -> {
-                val sub = if (surged) "ADRENALINE SURGE · +25 HP & FULL MAG"
-                else if (isHeadshot) "HEADSHOT · ${currentStreak} STREAK"
-                else "${currentStreak} KILL STREAK"
-                triggerCallout(multiTitle, sub, 2.2f, if (surged) 2 else 0)
+            title.isNotEmpty() -> {
+                val sub = earned.ifEmpty { if (isHeadshot) "HEADSHOT · $currentStreak STREAK" else "$currentStreak KILL STREAK" }
+                triggerCallout(title, sub, 2.3f, 0)
                 sound.playStreak()
             }
-            streakTitle.isNotEmpty() -> {
-                val sub = if (surged) "ADRENALINE SURGE · +25 HP & FULL MAG" else "KEEP THE MOMENTUM"
-                triggerCallout(streakTitle, sub, 2.3f, if (surged) 2 else 0)
-                sound.playStreak()
-            }
-            surged -> {
-                triggerCallout("ADRENALINE SURGE", "+25 HP · FULL MAG · SPEED BOOST", 2.2f, 2)
+            earned.isNotEmpty() -> {
+                triggerCallout("SCORESTREAK", earned, 2.2f, 0)
                 sound.playStreak()
             }
             isHeadshot -> {
-                triggerCallout("HEADSHOT", "1.75x CRITICAL KILL", 1.5f, 0)
+                triggerCallout("HEADSHOT", "CRITICAL KILL", 1.5f, 0)
                 sound.playHeadshot()
             }
-            else -> {
-                sound.playKill()
+            else -> sound.playKill()
+        }
+    }
+
+    /** Calls in the best streak that is ready. */
+    private fun useScorestreak(p: SoldierEntity) {
+        if (airstrikeReady) {
+            airstrikeReady = false
+            val targets = soldiers.filter { it.id != p.id && it.alive }.sortedBy { it.pos.distSq(p.pos) }.take(4)
+            targets.forEachIndexed { i, t ->
+                grenades.add(
+                    LiveGrenade(
+                        ownerId = p.id,
+                        pos = Vec3(t.pos.x, t.pos.y + 0.3f, t.pos.z),
+                        vel = Vec3(),
+                        fuse = 1.1f + i * 0.28f,
+                        isAirstrike = true
+                    )
+                )
             }
+            triggerCallout("AIRSTRIKE INBOUND", "TAKE COVER", 2.0f, 1)
+            sound.playStreak()
+        } else if (uavReady) {
+            uavReady = false
+            uavTimer = UAV_SEC
+            triggerCallout("UAV ONLINE", "ENEMIES ON MINIMAP", 2.0f, 0)
+            sound.playStreak()
         }
     }
 

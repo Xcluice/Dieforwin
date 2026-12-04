@@ -113,6 +113,21 @@ object MeshLoader {
         return b.build()
     }
 
+    /** Flat disc of radius 1 facing up, used for contact shadows. */
+    fun buildDisc(slices: Int = 18): GpuMesh {
+        val b = StaticBatchBuilder()
+        val step = 2f * Math.PI.toFloat() / slices
+        val c = Vec3(0f, 0f, 0f)
+        for (i in 0 until slices) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val p0 = Vec3(cos(a0), 0f, sin(a0))
+            val p1 = Vec3(cos(a1), 0f, sin(a1))
+            b.addQuad(c, p1, p0, p0, 0f, 0f, 0f)
+        }
+        return b.build()
+    }
+
     fun buildUnitCube(): GpuMesh {
         val b = StaticBatchBuilder()
         b.addBox(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 1f, 1f, 1f)
@@ -120,7 +135,24 @@ object MeshLoader {
     }
 }
 
+/** Surface ids understood by the lit shader (see ShaderProgram.kt). */
+object Surface {
+    const val PLAIN = 0
+    const val CONCRETE_SLAB = 1
+    const val DIRT = 2
+    const val CONCRETE_WALL = 3
+    const val CONTAINER = 4
+    const val WOOD = 5
+    const val STONE = 6
+    const val STEEL_DECK = 7
+    const val SANDBAG = 9
+}
+
 class StaticBatchBuilder {
+    /** Surface applied to all geometry added from now on. */
+    var surface = Surface.PLAIN
+    val vertexCount: Int get() = vertCount
+
     private val verts = FloatArray(16384 * 9)
     private var vFloatCount = 0
     private var vertCount = 0
@@ -156,7 +188,7 @@ class StaticBatchBuilder {
         vData[vFloatCount++] = nx
         vData[vFloatCount++] = ny
         vData[vFloatCount++] = nz
-        vData[vFloatCount++] = r
+        vData[vFloatCount++] = r.coerceIn(0f, 1f) + 2f * surface
         vData[vFloatCount++] = g
         vData[vFloatCount++] = b
         return idx
@@ -201,6 +233,25 @@ class StaticBatchBuilder {
         addQuad(Vec3(maxX, minY, minZ), Vec3(minX, minY, minZ), Vec3(minX, maxY, minZ), Vec3(maxX, maxY, minZ), sr * 0.92f, sg * 0.92f, sb * 0.92f)
         addQuad(Vec3(maxX, minY, maxZ), Vec3(maxX, minY, minZ), Vec3(maxX, maxY, minZ), Vec3(maxX, maxY, maxZ), sr * 0.96f, sg * 0.96f, sb * 0.96f)
         addQuad(Vec3(minX, minY, minZ), Vec3(minX, minY, maxZ), Vec3(minX, maxY, maxZ), Vec3(minX, maxY, minZ), sr * 0.88f, sg * 0.88f, sb * 0.88f)
+    }
+
+    /** A rounded, slightly squashed sack filling the given box. */
+    fun addSandbag(cx: Float, cy: Float, cz: Float, hx: Float, hy: Float, hz: Float, r: Float, g: Float, b: Float) {
+        fun sp(v: Float): Float = kotlin.math.sign(v) * Math.pow(kotlin.math.abs(v).toDouble(), 0.5).toFloat()
+        val lat = floatArrayOf(-1.5708f, -0.80f, 0f, 0.80f, 1.5708f)
+        val segs = 8
+        fun at(i: Int, j: Int): Vec3 {
+            val a = lat[i]
+            val o = (j % segs) * (2f * Math.PI.toFloat() / segs) + Math.PI.toFloat() / segs
+            return Vec3(cx + hx * sp(cos(a)) * sp(cos(o)), cy + hy * sp(sin(a)), cz + hz * sp(cos(a)) * sp(sin(o)))
+        }
+        for (i in 0 until lat.size - 1) {
+            for (j in 0 until segs) {
+                // Winding keeps faces outward. Pole rows use the quad's distinct edge for the normal.
+                if (i == 0) addQuad(at(1, j), at(0, j), at(1, j + 1), at(1, j + 1), r, g, b)
+                else addQuad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), r, g, b)
+            }
+        }
     }
 
     fun addRamp(ramp: Ramp, baseY: Float, r: Float, g: Float, b: Float) {

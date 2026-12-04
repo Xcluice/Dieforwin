@@ -4,10 +4,12 @@ import com.xcluice.dieforwin.engine.AABB
 import com.xcluice.dieforwin.engine.GpuMesh
 import com.xcluice.dieforwin.engine.Ramp
 import com.xcluice.dieforwin.engine.StaticBatchBuilder
+import com.xcluice.dieforwin.engine.Surface
 import com.xcluice.dieforwin.engine.Vec3
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.random.Random
 
 enum class ArenaType(val displayName: String, val subtitle: String, val skyR: Float, val skyG: Float, val skyB: Float) {
     OUTPOST("OUTPOST", "BUNKER • TUNNEL • TOWER", 0.56f, 0.62f, 0.68f),
@@ -56,6 +58,7 @@ class OutpostMap {
             ArenaType.SHIPMENT -> buildShipmentArena()
             ArenaType.CATACOMBS -> buildCatacombsArena()
         }
+        scatterDebris(type)
         mapVersion++
     }
 
@@ -69,12 +72,128 @@ class OutpostMap {
         tag: String = "wall"
     ) {
         colliders.add(AABB(minX, minY, minZ, maxX, maxY, maxZ, tag))
-        batch.addBox(minX, minY, minZ, maxX, maxY, maxZ, r, g, b)
+        drawSolid(minX, minY, minZ, maxX, maxY, maxZ, r, g, b, tag)
+    }
+
+    /** Visuals only. Everything stays inside (or a few centimetres around) the collider. */
+    private fun drawSolid(
+        x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+        r: Float, g: Float, b: Float, tag: String
+    ) {
+        val stone = arenaType == ArenaType.CATACOMBS
+        val sx = x1 - x0; val sy = y1 - y0; val sz = z1 - z0
+        val thin = min(sx, sz)
+        val long = max(sx, sz)
+        when {
+            tag == "floor" || tag == "pit_floor" || tag == "tunnel_floor" -> {
+                batch.surface = when (arenaType) {
+                    ArenaType.OUTPOST -> Surface.DIRT
+                    ArenaType.SHIPMENT -> Surface.CONCRETE_SLAB
+                    ArenaType.CATACOMBS -> Surface.STONE
+                }
+                if (arenaType == ArenaType.OUTPOST) batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.22f, g * 1.10f, b * 0.92f)
+                else batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.15f, g * 1.15f, b * 1.15f)
+            }
+            tag == "container" -> drawContainer(x0, y0, z0, x1, y1, z1, r, g, b)
+            tag == "catwalk" || tag == "bridge" || tag == "tower_deck" -> {
+                batch.surface = Surface.STEEL_DECK
+                batch.addBox(x0, y0, z0, x1, y1, z1, r, g, b)
+            }
+            // Low, thin cover is built from sandbags.
+            tag == "wall" && sy in 0.9f..1.5f && thin <= 0.9f && long >= 2f -> drawSandbags(x0, y0, z0, x1, y1, z1)
+            else -> {
+                batch.surface = if (stone) Surface.STONE else Surface.CONCRETE_WALL
+                batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.30f, g * 1.28f, b * 1.22f)
+                if (sy >= 1.4f) {
+                    // Capstone and plinth break up the flat silhouette.
+                    val e = 0.05f
+                    batch.addBox(x0 - e, y1 - 0.14f, z0 - e, x1 + e, y1 + 0.02f, z1 + e, r * 1.05f, g * 1.03f, b * 0.98f)
+                    if (y0 >= -0.05f && y0 <= 0.05f) {
+                        batch.addBox(x0 - e, y0, z0 - e, x1 + e, y0 + 0.22f, z1 + e, r * 0.90f, g * 0.88f, b * 0.84f)
+                    }
+                }
+            }
+        }
+        batch.surface = Surface.PLAIN
+    }
+
+    private fun drawSandbags(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
+        batch.surface = Surface.SANDBAG
+        val alongX = (x1 - x0) >= (z1 - z0)
+        val length = if (alongX) x1 - x0 else z1 - z0
+        val depth = if (alongX) z1 - z0 else x1 - x0
+        val rows = max(1, ((y1 - y0) / 0.26f).toInt())
+        val rowH = (y1 - y0) / rows
+        val rng = Random((x0 * 31 + z0 * 17 + y0 * 7).toInt())
+        for (row in 0 until rows) {
+            val count = max(1, (length / 0.72f).toInt())
+            val bag = length / count
+            val shift = if (row % 2 == 1) bag * 0.5f else 0f
+            var start = -shift
+            while (start < length - 0.05f) {
+                val a = max(0f, start)
+                val b = min(length, start + bag)
+                if (b - a > 0.12f) {
+                    val mid = (a + b) * 0.5f
+                    val half = (b - a) * 0.52f
+                    val tone = 0.92f + rng.nextFloat() * 0.16f
+                    val cy = y0 + rowH * (row + 0.5f)
+                    if (alongX) batch.addSandbag(x0 + mid, cy, (z0 + z1) * 0.5f, half, rowH * 0.60f, depth * 0.52f, 0.52f * tone, 0.45f * tone, 0.30f * tone)
+                    else batch.addSandbag((x0 + x1) * 0.5f, cy, z0 + mid, depth * 0.52f, rowH * 0.60f, half, 0.52f * tone, 0.45f * tone, 0.30f * tone)
+                }
+                start += bag
+            }
+        }
+        batch.surface = Surface.PLAIN
+    }
+
+    private fun drawContainer(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, r: Float, g: Float, b: Float) {
+        batch.surface = Surface.CONTAINER
+        batch.addBox(x0 + 0.04f, y0 + 0.04f, z0 + 0.04f, x1 - 0.04f, y1 - 0.04f, z1 - 0.04f, r * 1.12f, g * 1.12f, b * 1.12f)
+        batch.surface = Surface.PLAIN
+        val fr = r * 0.55f; val fg = g * 0.55f; val fb = b * 0.55f
+        val t = 0.16f
+        // Corner posts, top and bottom rails.
+        for (x in floatArrayOf(x0, x1 - t)) for (z in floatArrayOf(z0, z1 - t)) batch.addBox(x, y0, z, x + t, y1, z + t, fr, fg, fb)
+        for (y in floatArrayOf(y0, y1 - t)) {
+            for (z in floatArrayOf(z0, z1 - t)) batch.addBox(x0 + t, y, z, x1 - t, y + t, z + t, fr, fg, fb)
+            for (x in floatArrayOf(x0, x1 - t)) batch.addBox(x, y, z0 + t, x + t, y + t, z1 - t, fr, fg, fb)
+        }
+        // Door locking bars on one end.
+        val endAlongX = (x1 - x0) >= (z1 - z0)
+        val width = if (endAlongX) z1 - z0 else x1 - x0
+        for (k in 1..4) {
+            val at = width * k / 5f
+            if (endAlongX) batch.addBox(x1 - 0.045f, y0 + t, z0 + at - 0.025f, x1 + 0.015f, y1 - t, z0 + at + 0.025f, 0.55f, 0.55f, 0.52f)
+            else batch.addBox(x0 + at - 0.025f, y0 + t, z1 - 0.045f, x0 + at + 0.025f, y1 - t, z1 + 0.015f, 0.55f, 0.55f, 0.52f)
+        }
+    }
+
+    /** Small stones, shell casings and rubble. No collision. Seeded so every phone sees the same map. */
+    private fun scatterDebris(type: ArenaType) {
+        val rng = Random(911 + type.ordinal)
+        val limit = halfSize - 1.5f
+        repeat(170) {
+            val x = (rng.nextFloat() * 2f - 1f) * limit
+            val z = (rng.nextFloat() * 2f - 1f) * limit
+            val s = 0.02f + rng.nextFloat() * 0.05f
+            val tone = 0.14f + rng.nextFloat() * 0.14f
+            val onGround = colliders.any { it.maxY == 0f && it.containsXZ(x, z, -s) }
+            val buried = colliders.any { it.maxY > 0.05f && it.minY < 0.3f && it.containsXZ(x, z, s) }
+            val onRamp = ramps.any { it.heightAt(x, z, s) != null }
+            if (onGround && !buried && !onRamp) {
+                batch.surface = Surface.CONCRETE_WALL
+                batch.addBox(x - s, 0f, z - s * 0.7f, x + s, s * 0.7f, z + s * 0.7f, tone * 1.06f, tone, tone * 0.90f)
+            }
+        }
+        batch.surface = Surface.PLAIN
     }
 
     private fun addWalkableRamp(ramp: Ramp, baseY: Float, r: Float, g: Float, b: Float) {
         ramps.add(ramp)
-        batch.addRamp(ramp, baseY, r, g, b)
+        batch.surface = if (arenaType == ArenaType.CATACOMBS) Surface.STONE else Surface.STEEL_DECK
+        batch.addRamp(ramp, baseY, r * 0.66f, g * 0.66f, b * 0.65f)
+        batch.surface = Surface.PLAIN
     }
 
     private fun addCrate(x: Float, y: Float, z: Float, yawDeg: Float, scale: Float = 1.25f) {
@@ -92,8 +211,10 @@ class OutpostMap {
         addSolidBox(-30f, -1.0f, 10f, -15f, 0f, 15f, 0.34f, 0.36f, 0.33f, "floor")
         addSolidBox(15f, -1.0f, 10f, 30f, 0f, 15f, 0.34f, 0.36f, 0.33f, "floor")
 
-        batch.addBox(-11f, -0.02f, -10f, 11f, 0.02f, 8.5f, 0.40f, 0.41f, 0.40f)
-        batch.addBox(-24f, -0.02f, -24f, -12f, 0.02f, -12f, 0.38f, 0.39f, 0.38f)
+        batch.surface = Surface.CONCRETE_SLAB
+        batch.addBox(-11f, -0.02f, -10f, 11f, 0.02f, 8.5f, 0.36f, 0.355f, 0.335f)
+        batch.addBox(-24f, -0.02f, -24f, -12f, 0.02f, -12f, 0.33f, 0.325f, 0.30f)
+        batch.surface = Surface.PLAIN
 
         val wr = 0.27f; val wg = 0.29f; val wb = 0.31f
         addSolidBox(-31.5f, -1f, -31.5f, 31.5f, 6.5f, -30f, wr, wg, wb)
@@ -184,9 +305,17 @@ class OutpostMap {
 
     private fun buildShipmentArena() {
         halfSize = 22f
-        addSolidBox(-22f, -1f, -22f, 22f, 0f, 22f, 0.28f, 0.29f, 0.31f, "floor")
-        batch.addBox(-3f, -0.01f, -20f, 3f, 0.02f, 20f, 0.36f, 0.37f, 0.39f)
-        batch.addBox(-20f, -0.01f, -3f, 20f, 0.02f, 3f, 0.36f, 0.37f, 0.39f)
+        addSolidBox(-22f, -1f, -22f, 22f, 0f, 22f, 0.17f, 0.175f, 0.185f, "floor")
+        batch.surface = Surface.CONCRETE_SLAB
+        batch.addBox(-3f, -0.01f, -20f, 3f, 0.02f, 20f, 0.20f, 0.205f, 0.21f)
+        batch.addBox(-20f, -0.01f, -3f, 20f, 0.021f, 3f, 0.20f, 0.205f, 0.21f)
+        batch.surface = Surface.PLAIN
+        // Worn yellow lane markings.
+        for (i in -9..9) {
+            if (i in -1..1) continue
+            batch.addBox(-0.09f, 0f, i * 2f - 0.6f, 0.09f, 0.032f, i * 2f + 0.6f, 0.66f, 0.54f, 0.18f)
+            batch.addBox(i * 2f - 0.6f, 0f, -0.09f, i * 2f + 0.6f, 0.033f, 0.09f, 0.66f, 0.54f, 0.18f)
+        }
 
         val wr = 0.24f; val wg = 0.26f; val wb = 0.28f
         addSolidBox(-23.2f, -1f, -23.2f, 23.2f, 5.8f, -22f, wr, wg, wb)
@@ -210,8 +339,8 @@ class OutpostMap {
 
         container(-17f, -17f, -10f, -13.8f, 2.8f, 0.32f, 0.35f, 0.39f)
         container(10f, 13.8f, 17f, 17f, 2.8f, 0.48f, 0.29f, 0.22f)
-        addWalkableRamp(Ramp(-11.4f, -8.4f, 1.5f, 7.0f, 2.8f, 0f, 1), 0f, 0.42f, 0.43f, 0.45f)
-        addWalkableRamp(Ramp(8.4f, 11.4f, -7.0f, -1.5f, 0f, 2.8f, 1), 0f, 0.42f, 0.43f, 0.45f)
+        addWalkableRamp(Ramp(-11.4f, -8.4f, 1.5f, 7.0f, 2.8f, 0f, 1), 0f, 0.28f, 0.29f, 0.31f)
+        addWalkableRamp(Ramp(8.4f, 11.4f, -7.0f, -1.5f, 0f, 2.8f, 1), 0f, 0.28f, 0.29f, 0.31f)
 
         addCrate(-1.4f, 0f, -1.2f, 20f, 1.25f)
         addCrate(1.4f, 0f, 1.2f, -15f, 1.25f)
@@ -240,11 +369,11 @@ class OutpostMap {
 
     private fun buildCatacombsArena() {
         halfSize = 26f
-        addSolidBox(-10f, -2.6f, -10f, 10f, -1.6f, 10f, 0.24f, 0.27f, 0.30f, "pit_floor")
-        addSolidBox(-26f, -1f, -26f, 26f, 0f, -10f, 0.31f, 0.34f, 0.37f, "floor")
-        addSolidBox(-26f, -1f, 10f, 26f, 0f, 26f, 0.31f, 0.34f, 0.37f, "floor")
-        addSolidBox(-26f, -1f, -10f, -10f, 0f, 10f, 0.31f, 0.34f, 0.37f, "floor")
-        addSolidBox(10f, -1f, -10f, 26f, 0f, 10f, 0.31f, 0.34f, 0.37f, "floor")
+        addSolidBox(-10f, -2.6f, -10f, 10f, -1.6f, 10f, 0.15f, 0.17f, 0.19f, "pit_floor")
+        addSolidBox(-26f, -1f, -26f, 26f, 0f, -10f, 0.145f, 0.16f, 0.17f, "floor")
+        addSolidBox(-26f, -1f, 10f, 26f, 0f, 26f, 0.145f, 0.16f, 0.17f, "floor")
+        addSolidBox(-26f, -1f, -10f, -10f, 0f, 10f, 0.145f, 0.16f, 0.17f, "floor")
+        addSolidBox(10f, -1f, -10f, 26f, 0f, 10f, 0.145f, 0.16f, 0.17f, "floor")
 
         addWalkableRamp(Ramp(-2.4f, 2.4f, -10f, -6f, 0f, -1.6f, 1), -1.6f, 0.36f, 0.39f, 0.42f)
         addWalkableRamp(Ramp(-2.4f, 2.4f, 6f, 10f, -1.6f, 0f, 1), -1.6f, 0.36f, 0.39f, 0.42f)

@@ -14,7 +14,6 @@ REMOTE_MODELS = [
     ("https://cdn.3dassets.dev/assets/27547/v1/model.glb", "shotgun.dfm", "weapon", 1.16, (0.46, 0.40, 0.36)),
     ("https://polyfork.dev/cdn/pistol-42de05.glb", "pistol.dfm", "weapon", 0.46, (0.44, 0.47, 0.52)),
     ("https://cdn.3dassets.dev/assets/28239/v1/model.glb", "grenade.dfm", "center", 0.16, (0.34, 0.40, 0.30)),
-    ("https://cdn.3dassets.dev/assets/27446/v1/model.glb", "crate.dfm", "ground_max_xz", 1.35, (0.38, 0.40, 0.30)),
 ]
 
 REMOTE_SFX = [
@@ -159,118 +158,229 @@ def repair_hdpi_round_icon():
         print("Repaired mipmap-hdpi/ic_launcher_round.png (72x72)")
 
 
+# Material ids understood by the lit shader; packed into the red channel as r + 2 * material.
+MAT_PLAIN, MAT_WOOD, MAT_CAMO = 0, 5, 8
+
+
+def mat(rgb, m=MAT_PLAIN):
+    return (rgb[0] + 2.0 * m, rgb[1], rgb[2])
+
+
 class PartBuilder:
+    """Builds smooth-shaded low-poly parts. Group "a" is tinted per soldier, group "d" keeps its own colour."""
+
     def __init__(self):
         self.groups = {"a": [], "d": []}
 
-    def _emit(self, group, center, tris, color):
-        center = np.asarray(center, dtype=np.float32)
-        for tri in tris:
-            p = np.asarray(tri, dtype=np.float32)
-            n = np.cross(p[1] - p[0], p[2] - p[0])
-            ln = np.linalg.norm(n)
-            if ln < 1e-9:
-                continue
-            n = n / ln
-            if np.dot(n, p.mean(axis=0) - center) < 0:
-                p = p[[0, 2, 1]]
-                n = -n
-            self.groups[group].append((p, n, color))
+    def _grid(self, group, P, color):
+        """P is a (rows, cols, 3) surface whose columns wrap around; normals are averaged per vertex."""
+        rows, cols = P.shape[:2]
+        centre = P.reshape(-1, 3).mean(axis=0)
+        N = np.zeros_like(P)
+        quads = []
+        for i in range(rows - 1):
+            for j in range(cols):
+                k = (j + 1) % cols
+                idx = [(i, j), (i, k), (i + 1, k), (i + 1, j)]
+                for tri in ((idx[0], idx[1], idx[2]), (idx[0], idx[2], idx[3])):
+                    v = np.array([P[t] for t in tri])
+                    n = np.cross(v[1] - v[0], v[2] - v[0])
+                    if np.linalg.norm(n) < 1e-12:
+                        continue
+                    if np.dot(n, v.mean(axis=0) - centre) < 0:
+                        tri = (tri[0], tri[2], tri[1])
+                        n = -n
+                    for t in tri:
+                        N[t] += n
+                    quads.append(tri)
+        N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-12)
+        for tri in quads:
+            self.groups[group].append((np.array([P[t] for t in tri]), np.array([N[t] for t in tri]), color))
 
-    def box(self, group, c, size, color):
-        cx, cy, cz = c
-        hx, hy, hz = size[0] / 2, size[1] / 2, size[2] / 2
-        v = [(cx + sx * hx, cy + sy * hy, cz + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
-        quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-        tris = []
-        for a, b, cc, d in quads:
-            tris += [(v[a], v[b], v[cc]), (v[a], v[cc], v[d])]
-        self._emit(group, c, tris, color)
+    def tube(self, group, rings, color, segs=12, z_off=0.0):
+        """Limb or trunk: rings of (y, radius_x, radius_z[, centre_z]) from bottom to top, capped."""
+        rows = []
+        first, last = rings[0], rings[-1]
+        full = [(first[0], 0.0, 0.0) + tuple(first[3:])] + list(rings) + [(last[0], 0.0, 0.0) + tuple(last[3:])]
+        for ring in full:
+            y, rx, rz = ring[:3]
+            cz = (ring[3] if len(ring) > 3 else 0.0) + z_off
+            ang = np.linspace(0, 2 * np.pi, segs, endpoint=False)
+            rows.append(np.stack([rx * np.cos(ang), np.full(segs, y), cz + rz * np.sin(ang)], axis=1))
+        self._grid(group, np.array(rows), color)
 
-    def sphere(self, group, c, radii, color, lat0=-90, lat1=90, segs=10, rings=7):
-        cx, cy, cz = c
-        rx, ry, rz = radii
-        def pt(lat, lon):
-            la, lo = np.radians(lat), np.radians(lon)
-            return (cx + rx * np.cos(la) * np.sin(lo), cy + ry * np.sin(la), cz + rz * np.cos(la) * np.cos(lo))
-        tris = []
-        lats = np.linspace(lat0, lat1, rings + 1)
-        lons = np.linspace(0, 360, segs + 1)
-        for i in range(rings):
-            for j in range(segs):
-                a, b = pt(lats[i], lons[j]), pt(lats[i], lons[j + 1])
-                cc, d = pt(lats[i + 1], lons[j + 1]), pt(lats[i + 1], lons[j])
-                tris += [(a, b, cc), (a, cc, d)]
-        self._emit(group, c, tris, color)
+    def soft(self, group, c, size, color, power=0.45, segs=14, rings=8):
+        """Superellipsoid: power 1 is an ellipsoid, power near 0 a box with rounded edges."""
+        def sp(v, e):
+            return np.sign(v) * np.abs(v) ** e
+        lat = np.linspace(-np.pi / 2, np.pi / 2, rings)
+        lon = np.linspace(-np.pi, np.pi, segs, endpoint=False) + np.pi / segs
+        h = np.asarray(size, dtype=np.float64) / 2
+        P = np.array([[(c[0] + h[0] * sp(np.cos(a), power) * sp(np.cos(o), power),
+                        c[1] + h[1] * sp(np.sin(a), power),
+                        c[2] + h[2] * sp(np.cos(a), power) * sp(np.sin(o), power)) for o in lon] for a in lat])
+        self._grid(group, P, color)
 
-    def cylinder(self, group, c, r, h, color, segs=8):
-        cx, cy, cz = c
-        top, bot = cy + h / 2, cy - h / 2
-        ang = np.linspace(0, 2 * np.pi, segs + 1)
-        tris = []
-        for i in range(segs):
-            x0, z0 = cx + r * np.cos(ang[i]), cz + r * np.sin(ang[i])
-            x1, z1 = cx + r * np.cos(ang[i + 1]), cz + r * np.sin(ang[i + 1])
-            tris += [((x0, bot, z0), (x1, bot, z1), (x1, top, z1)), ((x0, bot, z0), (x1, top, z1), (x0, top, z0))]
-            tris += [((cx, top, cz), (x0, top, z0), (x1, top, z1)), ((cx, bot, cz), (x1, bot, z1), (x0, bot, z0))]
-        self._emit(group, c, tris, color)
+    def box(self, group, c, size, color, rot_z=0.0):
+        h = np.asarray(size, dtype=np.float64) / 2
+        ca, sa = np.cos(np.radians(rot_z)), np.sin(np.radians(rot_z))
+        R = np.array([[ca, -sa, 0], [sa, ca, 0], [0, 0, 1]])
+        for axis in range(3):
+            for sign in (-1, 1):
+                u, v = [i for i in range(3) if i != axis]
+                corners = []
+                for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    q = np.zeros(3)
+                    q[axis], q[u], q[v] = sign * h[axis], du * h[u], dv * h[v]
+                    corners.append(R @ q + np.asarray(c))
+                n = np.zeros(3)
+                n[axis] = sign
+                n = R @ n
+                for tri in ((0, 1, 2), (0, 2, 3)):
+                    p = np.array([corners[i] for i in tri])
+                    if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), n) < 0:
+                        p = p[[0, 2, 1]]
+                    self.groups[group].append((p, np.tile(n, (3, 1)), color))
 
-    def save(self, out_dir, name):
-        for g in ("a", "d"):
-            faces = self.groups[g]
-            if not faces:
-                raise RuntimeError(f"{name}_{g} has no geometry")
-            V = np.vstack([f[0] for f in faces]).astype(np.float32)
-            N = np.vstack([np.tile(f[1], (3, 1)) for f in faces]).astype(np.float32)
-            C = np.vstack([np.tile(np.asarray(f[2], dtype=np.float32), (3, 1)) for f in faces]).astype(np.float32)
-            I = np.arange(len(V), dtype=np.int32)
-            path = os.path.join(out_dir, f"{name}_{g}.dfm")
-            save_dfm(path, V, N, C, I)
-            print(f"BAKED {name}_{g}.dfm: tris={len(I)//3} size={os.path.getsize(path)/1024:.1f}KB")
+    def arrays(self, group):
+        faces = self.groups[group]
+        V = np.vstack([f[0] for f in faces]).astype(np.float32)
+        N = np.vstack([f[1] for f in faces]).astype(np.float32)
+        C = np.vstack([np.tile(np.asarray(f[2], dtype=np.float32), (3, 1)) for f in faces]).astype(np.float32)
+        return V, N, C, np.arange(len(V), dtype=np.int32)
 
-
-SKIN = (1.00, 0.80, 0.64)
-VISOR = (0.09, 0.11, 0.15)
-EYE = (0.96, 0.96, 0.92)
-BOOT = (0.22, 0.17, 0.13)
-GLOVE = (0.16, 0.16, 0.18)
-BELT = (0.26, 0.20, 0.13)
-PACK = (0.30, 0.34, 0.27)
-METAL = (0.55, 0.57, 0.60)
-NOZZLE = (0.12, 0.12, 0.13)
+    def save(self, out_dir, name, group, file_name):
+        V, N, C, I = self.arrays(group)
+        path = os.path.join(out_dir, file_name)
+        save_dfm(path, V, N, C, I)
+        print(f"BAKED {file_name}: tris={len(I)//3} size={os.path.getsize(path)/1024:.1f}KB")
 
 
-def build_chibi(out_dir):
-    b = PartBuilder()
-    b.box("a", (0, 0.86, 0), (0.52, 0.50, 0.34), (0.92, 0.92, 0.92))
-    b.box("a", (0, 0.58, 0), (0.42, 0.14, 0.30), (0.78, 0.78, 0.78))
-    b.box("d", (0, 0.65, 0), (0.54, 0.07, 0.36), BELT)
-    b.box("d", (0.13, 0.82, 0.19), (0.12, 0.14, 0.05), BELT)
-    b.box("d", (-0.13, 0.82, 0.19), (0.12, 0.14, 0.05), BELT)
-    b.sphere("d", (0, 1.44, 0), (0.30, 0.30, 0.30), SKIN)
-    b.sphere("a", (0, 1.47, -0.01), (0.345, 0.345, 0.345), (1.0, 1.0, 1.0), lat0=10, lat1=90, segs=12, rings=6)
-    b.box("d", (0, 1.42, 0.27), (0.46, 0.13, 0.10), VISOR)
-    b.box("d", (0.10, 1.425, 0.325), (0.09, 0.07, 0.02), EYE)
-    b.box("d", (-0.10, 1.425, 0.325), (0.09, 0.07, 0.02), EYE)
-    b.sphere("a", (0.325, 1.40, 0), (0.07, 0.11, 0.11), (0.85, 0.85, 0.85), segs=8, rings=5)
-    b.sphere("a", (-0.325, 1.40, 0), (0.07, 0.11, 0.11), (0.85, 0.85, 0.85), segs=8, rings=5)
-    b.box("d", (0, 0.88, -0.25), (0.36, 0.42, 0.16), PACK)
-    b.cylinder("d", (0.10, 0.60, -0.30), 0.065, 0.24, METAL)
-    b.cylinder("d", (-0.10, 0.60, -0.30), 0.065, 0.24, METAL)
-    b.cylinder("d", (0.10, 0.46, -0.30), 0.05, 0.05, NOZZLE)
-    b.cylinder("d", (-0.10, 0.46, -0.30), 0.05, 0.05, NOZZLE)
-    b.save(out_dir, "chibi_body")
+SKIN = (0.74, 0.54, 0.40)
+BALACLAVA = (0.13, 0.13, 0.12)
+LENS = (0.16, 0.20, 0.22)
+FRAME = (0.07, 0.07, 0.07)
+BOOT = (0.17, 0.13, 0.09)
+SOLE = (0.06, 0.05, 0.04)
+GLOVE = (0.11, 0.11, 0.10)
+WEBBING = (0.20, 0.20, 0.15)
+VEST = (0.27, 0.27, 0.20)
+POUCH = (0.23, 0.23, 0.17)
+PACK = (0.24, 0.25, 0.18)
+HELMET = (0.25, 0.27, 0.19)
+METAL = (0.30, 0.31, 0.32)
 
-    a = PartBuilder()
-    a.sphere("a", (0, 0, 0), (0.12, 0.11, 0.12), (0.95, 0.95, 0.95), segs=8, rings=5)
-    a.box("a", (0, -0.20, 0), (0.14, 0.34, 0.14), (0.88, 0.88, 0.88))
-    a.sphere("d", (0, -0.42, 0), (0.095, 0.095, 0.095), GLOVE, segs=8, rings=5)
-    a.save(out_dir, "chibi_arm")
 
-    l = PartBuilder()
-    l.box("a", (0, -0.17, 0), (0.17, 0.34, 0.19), (0.80, 0.80, 0.80))
-    l.box("d", (0, -0.425, 0.04), (0.21, 0.17, 0.31), BOOT)
-    l.save(out_dir, "chibi_leg")
+def build_soldier(out_dir):
+    """Realistically proportioned operator. Front is +Z. Limbs hang along -Y from their joint (see SoldierRig.kt)."""
+    cloth = mat((0.92, 0.92, 0.92), MAT_CAMO)
+    trouser = mat((0.76, 0.76, 0.76), MAT_CAMO)
+
+    # Torso: origin at the hips, 0.54 up to the neck.
+    t = PartBuilder()
+    t.tube("a", [(-0.08, 0.135, 0.100), (0.02, 0.160, 0.115), (0.14, 0.135, 0.100), (0.30, 0.175, 0.118),
+                 (0.42, 0.205, 0.115), (0.49, 0.175, 0.095), (0.535, 0.070, 0.065)], cloth, segs=14)
+    t.soft("d", (0, 0.02, 0), (0.345, 0.075, 0.255), WEBBING, power=0.35)           # belt
+    t.box("d", (0, 0.02, 0.130), (0.062, 0.048, 0.012), METAL)                       # buckle
+    t.soft("d", (0, 0.31, 0.080), (0.300, 0.300, 0.105), VEST, power=0.28)           # front plate
+    t.soft("d", (0, 0.32, -0.080), (0.300, 0.320, 0.095), VEST, power=0.28)          # back plate
+    for x in (-0.095, 0.0, 0.095):                                                    # magazine pouches
+        t.soft("d", (x, 0.215, 0.145), (0.082, 0.130, 0.058), POUCH, power=0.25)
+        t.box("d", (x, 0.262, 0.176), (0.070, 0.014, 0.008), WEBBING)
+    t.soft("d", (0.075, 0.385, 0.134), (0.095, 0.062, 0.034), POUCH, power=0.3)      # admin pouch
+    for x in (-0.115, 0.115):                                                         # shoulder straps
+        t.soft("d", (x, 0.460, 0.0), (0.062, 0.050, 0.235), WEBBING, power=0.3)
+    for x in (-0.168, 0.168):                                                         # hip pouches
+        t.soft("d", (x, -0.015, 0.02), (0.060, 0.115, 0.105), POUCH, power=0.3)
+    t.soft("d", (0, 0.29, -0.175), (0.245, 0.300, 0.120), PACK, power=0.38)          # assault pack
+    t.soft("d", (0, 0.215, -0.235), (0.170, 0.115, 0.050), POUCH, power=0.3)
+    t.box("d", (0.085, 0.50, -0.165), (0.012, 0.190, 0.012), FRAME)                  # radio antenna
+    t.save(out_dir, "soldier", "a", "soldier_torso_a.dfm")
+    t.save(out_dir, "soldier", "d", "soldier_torso_d.dfm")
+
+    # Head: origin at the neck, head centre 0.12 above it.
+    h = PartBuilder()
+    h.tube("d", [(-0.02, 0.058, 0.058), (0.06, 0.056, 0.056)], BALACLAVA, segs=10)
+    h.soft("d", (0, 0.118, 0.004), (0.176, 0.222, 0.196), BALACLAVA, power=0.92, segs=16, rings=10)
+    h.soft("d", (0, 0.140, 0.082), (0.130, 0.056, 0.040), SKIN, power=0.6)           # eye opening
+    h.soft("d", (0, 0.143, 0.101), (0.166, 0.054, 0.032), FRAME, power=0.35)         # goggles
+    for x in (-0.039, 0.039):
+        h.soft("d", (x, 0.143, 0.117), (0.064, 0.038, 0.010), LENS, power=0.4)
+    h.soft("d", (0, 0.062, 0.092), (0.082, 0.066, 0.036), POUCH, power=0.6)          # face guard
+    h.tube("d", [(0.160, 0.122, 0.132), (0.200, 0.119, 0.129), (0.238, 0.100, 0.110),
+                 (0.268, 0.066, 0.074), (0.282, 0.022, 0.026)], mat(HELMET, MAT_CAMO), segs=16)
+    h.soft("d", (0, 0.166, 0), (0.256, 0.030, 0.278), HELMET, power=0.8, segs=16)    # helmet rim
+    h.box("d", (0, 0.214, 0.126), (0.040, 0.042, 0.018), FRAME)                      # night-vision mount
+    for x in (-0.119, 0.119):
+        h.soft("d", (x, 0.118, 0), (0.044, 0.096, 0.082), FRAME, power=0.55)         # comms headset
+        h.box("d", (x * 0.82, 0.058, 0.040), (0.010, 0.120, 0.012), WEBBING)         # chin strap
+    h.save(out_dir, "soldier", "d", "soldier_head.dfm")
+
+    # Upper arm: 0.31 long.
+    u = PartBuilder()
+    u.tube("a", [(-0.315, 0.053, 0.055), (-0.20, 0.066, 0.068), (-0.07, 0.078, 0.078),
+                 (0.0, 0.080, 0.078), (0.045, 0.052, 0.052)], cloth)
+    u.soft("d", (0, -0.075, 0), (0.158, 0.095, 0.150), VEST, power=0.7)              # shoulder guard
+    u.save(out_dir, "soldier", "a", "soldier_uparm_a.dfm")
+    u.save(out_dir, "soldier", "d", "soldier_uparm_d.dfm")
+
+    # Forearm with gloved hand: wrist at 0.30.
+    f = PartBuilder()
+    f.tube("a", [(-0.215, 0.042, 0.042), (-0.09, 0.060, 0.060), (0.015, 0.056, 0.058)], cloth)
+    f.soft("d", (0, -0.012, -0.012), (0.108, 0.100, 0.112), VEST, power=0.6)         # elbow pad
+    f.tube("d", [(-0.255, 0.034, 0.032), (-0.205, 0.043, 0.042)], WEBBING, segs=10)  # cuff
+    f.soft("d", (0, -0.300, 0.004), (0.074, 0.104, 0.086), GLOVE, power=0.55)        # hand
+    f.soft("d", (0, -0.345, 0.030), (0.064, 0.038, 0.060), GLOVE, power=0.5)         # curled fingers
+    f.soft("d", (0.032, -0.285, 0.036), (0.030, 0.056, 0.032), GLOVE, power=0.6)     # thumb
+    f.save(out_dir, "soldier", "a", "soldier_forearm_a.dfm")
+    f.save(out_dir, "soldier", "d", "soldier_forearm_d.dfm")
+
+    # Thigh: 0.45 long.
+    th = PartBuilder()
+    th.tube("a", [(-0.465, 0.074, 0.078), (-0.30, 0.094, 0.099), (-0.10, 0.108, 0.112), (0.03, 0.096, 0.100)], trouser)
+    th.soft("d", (0, -0.235, 0.050), (0.110, 0.130, 0.090), POUCH, power=0.3)        # cargo pocket
+    th.soft("d", (0, -0.110, 0), (0.200, 0.030, 0.210), WEBBING, power=0.6)          # leg strap
+    th.save(out_dir, "soldier", "a", "soldier_thigh_a.dfm")
+    th.save(out_dir, "soldier", "d", "soldier_thigh_d.dfm")
+
+    # Shin with boot: ankle at 0.45, sole 0.08 below it.
+    sh = PartBuilder()
+    sh.tube("a", [(-0.340, 0.074, 0.078), (-0.20, 0.076, 0.087, -0.008), (-0.05, 0.080, 0.086), (0.02, 0.072, 0.076)], trouser)
+    sh.soft("d", (0, -0.020, 0.052), (0.108, 0.120, 0.060), VEST, power=0.5)         # knee pad
+    sh.tube("d", [(-0.480, 0.062, 0.072), (-0.40, 0.058, 0.066), (-0.315, 0.066, 0.070)], BOOT, segs=12)
+    sh.soft("d", (0, -0.487, 0.046), (0.126, 0.074, 0.240), BOOT, power=0.5)         # toe box
+    sh.soft("d", (0, -0.520, 0.046), (0.136, 0.026, 0.254), SOLE, power=0.25)
+    sh.save(out_dir, "soldier", "a", "soldier_shin_a.dfm")
+    sh.save(out_dir, "soldier", "d", "soldier_shin_d.dfm")
+
+
+def build_crate(out_dir):
+    """Military supply crate, 1.40 x 0.84 x 1.40, base at y=0 (matches the collider in OutpostMap)."""
+    wood = mat((0.50, 0.37, 0.21), MAT_WOOD)
+    frame = mat((0.36, 0.26, 0.14), MAT_WOOD)
+    iron = (0.19, 0.19, 0.18)
+    stencil = (0.82, 0.78, 0.62)
+    c = PartBuilder()
+    c.box("d", (0, 0.42, 0), (1.30, 0.78, 1.30), wood)
+    for y in (0.045, 0.795):                       # top and bottom frames
+        for z in (-0.655, 0.655):
+            c.box("d", (0, y, z), (1.40, 0.09, 0.09), frame)
+        for x in (-0.655, 0.655):
+            c.box("d", (x, y, 0), (0.09, 0.09, 1.22), frame)
+    for x in (-0.655, 0.655):                      # corner posts with iron caps
+        for z in (-0.655, 0.655):
+            c.box("d", (x, 0.42, z), (0.09, 0.66, 0.09), frame)
+            for y in (0.05, 0.79):
+                c.box("d", (x, y, z), (0.10, 0.102, 0.10), iron)
+    for z, d in ((0.662, 1), (-0.662, -1)):        # diagonal braces and stencil plates
+        c.box("d", (0, 0.42, z), (1.36, 0.085, 0.028), frame, rot_z=28 * d)
+        c.box("d", (-0.30 * d, 0.57, z + 0.018 * d), (0.30, 0.075, 0.006), stencil)
+        c.box("d", (-0.30 * d, 0.47, z + 0.018 * d), (0.18, 0.040, 0.006), stencil)
+    for x in (-0.662, 0.662):
+        c.box("d", (x, 0.42, 0), (0.028, 0.085, 1.24), iron)
+    for x in (-0.32, 0.32):                        # lid straps
+        c.box("d", (x, 0.835, 0), (0.09, 0.014, 1.40), iron)
+    c.save(out_dir, "crate", "d", "crate.dfm")
 
 
 def download_custom_font():
@@ -290,7 +400,8 @@ def main():
     download_custom_font()
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "app/src/main/assets/models"
     os.makedirs(out_dir, exist_ok=True)
-    build_chibi(out_dir)
+    build_soldier(out_dir)
+    build_crate(out_dir)
     os.makedirs("/tmp/dfw_raw", exist_ok=True)
     for url, dst_name, mode, size, rgb in REMOTE_MODELS:
         out_p = os.path.join(out_dir, dst_name)

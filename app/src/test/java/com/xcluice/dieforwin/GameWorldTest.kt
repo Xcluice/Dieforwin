@@ -1,5 +1,6 @@
 package com.xcluice.dieforwin
 
+import com.xcluice.dieforwin.engine.SoldierRig
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.ArenaType
@@ -167,12 +168,10 @@ class GameWorldTest {
     }
 
     @Test
-    fun threeKillStreakTriggersAdrenalineSurgeAndCallout() {
+    fun threeKillStreakEarnsUavAndFiveEarnsAirstrike() {
         val w = GameWorld(OutpostMap(), SoundEngine(null))
         w.startNewMatch(Difficulty.RECRUIT, 180)
-        w.player.hp = 60f
-        w.player.activeWeapon.ammoInMag = 2
-        for (i in 1..3) {
+        for (i in 1..5) {
             val bot = w.soldiers[i]
             bot.spawnProtectTimer = 0f
             bot.hp = 10f
@@ -182,12 +181,19 @@ class GameWorldTest {
             w.player.meleeCooldown = 0f
             w.input.meleeRequested = true
             w.update(0.016f)
+            if (i == 3) {
+                assertTrue("UAV after 3", w.uavReady)
+                assertFalse(w.airstrikeReady)
+            }
         }
-        assertTrue("Expected streak >= 3", w.currentStreak >= 3)
-        assertTrue("Expected adrenaline surge active", w.adrenalineTimer > 0f)
-        assertTrue("Expected HP healed by +25 on 3-streak", w.player.hp >= 85f)
-        assertEquals(w.player.activeWeapon.type.magSize, w.player.activeWeapon.ammoInMag)
-        assertTrue("Expected callout banner text", w.calloutTitle.isNotEmpty())
+        assertTrue("airstrike after 5", w.airstrikeReady)
+        w.input.streakRequested = true
+        w.update(0.016f)
+        assertFalse(w.airstrikeReady)
+        assertTrue("bombs on the way", w.grenades.any { it.isAirstrike } || w.soldiers.none { it.id != 0 && it.alive })
+        w.input.streakRequested = true
+        w.update(0.016f)
+        assertTrue("UAV running", w.uavTimer > 0f)
     }
 
     @Test
@@ -282,5 +288,41 @@ class GameWorldTest {
         w.phase = MatchPhase.PAUSED
         step(w, 0.3f)
         assertTrue(w.player.alive)
+    }
+
+    @Test fun pushingForwardSprintsAndCrouchingThenSlides() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
+        step(w, 0.3f)
+        w.input.moveY = 1f
+        step(w, 0.3f)
+        assertTrue(w.player.sprinting)
+        w.input.crouching = true
+        w.update(0.016f)
+        assertTrue("slide started", w.player.slideTimer > 0f)
+        step(w, 1.0f)
+        assertTrue(w.player.slideTimer <= 0f)
+        assertFalse("stands up after sliding", w.input.crouching)
+    }
+
+    @Test fun damageFallsOffWithRangeExceptForSnipers() {
+        val w = newWorld()
+        assertEquals(1f, w.rangeDamageScale(WeaponType.RIFLE, 5f), 0.001f)
+        assertEquals(0.65f, w.rangeDamageScale(WeaponType.RIFLE, WeaponType.RIFLE.range), 0.001f)
+        assertEquals(1f, w.rangeDamageScale(WeaponType.SNIPER, 90f), 0.001f)
+    }
+
+    @Test fun rigPlantsFeetAndHandsReachTheRifle() {
+        val parts = Array(SoldierRig.PART_COUNT) { FloatArray(16) }
+        val joints = SoldierRig.Joints()
+        SoldierRig.pose(SoldierRig.Input(), parts, joints)
+        assertEquals(SoldierRig.ANKLE_Y, joints.footR.y, 0.02f)
+        assertEquals(SoldierRig.ANKLE_Y, joints.footL.y, 0.02f)
+        assertTrue("head matches the head hitbox", joints.head.y in 1.52f..1.68f)
+        assertTrue("right hand on the grip", joints.handR.dist(SoldierRig.point(parts[SoldierRig.WEAPON], 0f, -0.075f, -0.17f)) < 0.03f)
+        assertTrue("left hand on the fore-end", joints.handL.dist(SoldierRig.point(parts[SoldierRig.WEAPON], 0.015f, -0.05f, 0.15f)) < 0.05f)
+        SoldierRig.pose(SoldierRig.Input().apply { crouch = 1f }, parts, joints)
+        assertTrue("crouched head matches the crouch hitbox", joints.head.y in 0.95f..1.22f)
+        assertTrue(parts.all { m -> m.all { it.isFinite() } })
     }
 }

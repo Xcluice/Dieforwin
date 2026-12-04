@@ -40,6 +40,7 @@ class HudView(
     private val iconGrenade: Drawable? = loadVector(R.drawable.ic_hud_grenade)
     private val iconReload: Drawable? = loadVector(R.drawable.ic_hud_reload)
     private val iconPickupGun: Drawable? = loadVector(R.drawable.ic_hud_pickup_gun)
+    private val iconStreak: Drawable? = loadVector(R.drawable.ic_hud_streak)
     private val iconPause: Drawable? = loadVector(R.drawable.ic_hud_pause)
     private val iconSfxOn: Drawable? = loadVector(R.drawable.ic_hud_sfx_on)
     private val iconSfxOff: Drawable? = loadVector(R.drawable.ic_hud_sfx_off)
@@ -112,15 +113,16 @@ class HudView(
     private val btnGrenade = ActionBtn("grenade", "GRENADE")
     private val btnReload = ActionBtn("reload", "RELOAD")
     private val btnPickup = ActionBtn("pickup", "PICKUP")
+    private val btnStreak = ActionBtn("streak", "STREAK")
     private val btnPause = ActionBtn("pause", "PAUSE")
     private val btnMute = ActionBtn("mute", "AUDIO")
 
     private val allButtons = listOf(
-        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup, btnPause, btnMute
+        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup, btnStreak, btnPause, btnMute
     )
 
     private val customizableButtons = listOf(
-        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup
+        btnFire, btnScope, btnJump, btnCrouch, btnMelee, btnGrenade, btnReload, btnPickup, btnStreak
     )
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -142,6 +144,8 @@ class HudView(
         btnGrenade.apply { cx = w - 216f * dp; cy = h - 162f * dp; radius = rSmall }
         btnReload.apply { cx = w - 112f * dp; cy = h - 224f * dp; radius = rSmall }
         btnPickup.apply { cx = w * 0.5f; cy = h - 78f * dp; radius = 28f * dp }
+
+        btnStreak.apply { cx = w - 44f * dp; cy = h * 0.46f; radius = 26f * dp }
 
         btnPause.apply { cx = w - 36f * dp; cy = 32f * dp; radius = 24f * dp }
         btnMute.apply { cx = w - 86f * dp; cy = 32f * dp; radius = 22f * dp }
@@ -345,6 +349,7 @@ class HudView(
                             "grenade" -> world.input.grenadeRequested = true
                             "reload" -> world.input.reloadRequested = true
                             "pickup" -> world.input.pickupRequested = true
+                            "streak" -> world.input.streakRequested = true
                             "pause" -> onPauseClick()
                             "mute" -> onMuteToggle()
                         }
@@ -471,6 +476,7 @@ class HudView(
     private fun findButton(x: Float, y: Float): ActionBtn? {
         for (b in allButtons) {
             if (b.id == "pickup" && world.nearbyWeaponPickup == null) continue
+            if (b.id == "streak" && !world.uavReady && !world.airstrikeReady) continue
             val dx = x - b.cx; val dy = y - b.cy
             if (dx * dx + dy * dy <= (b.radius * 1.18f) * (b.radius * 1.18f)) return b
         }
@@ -503,6 +509,11 @@ class HudView(
             } else if (p.alive) {
                 drawCrosshair(canvas, w * 0.5f, h * 0.5f, p.aiming, p.crouching)
             }
+
+            if (world.damageDirTimer > 0f && p.alive) drawDamageDirection(canvas, w * 0.5f, h * 0.5f)
+            if (world.killMedalAge < 0.9f) drawKillMedal(canvas, w * 0.5f, h * 0.68f)
+            if (p.alive && p.hp < p.maxHp * 0.35f) drawLowHealthPulse(canvas, w, h)
+            if (p.alive && (p.sprinting || p.slideTimer > 0f)) drawSpeedLines(canvas, w, h, p.slideTimer > 0f)
 
             if (world.hitMarkerTimer > 0f) {
                 drawHitMarker(canvas, w * 0.5f, h * 0.5f, world.hitMarkerKill, world.hitMarkerHeadshot)
@@ -584,8 +595,10 @@ class HudView(
     }
 
     private fun drawHitMarker(c: Canvas, cx: Float, cy: Float, isKill: Boolean, isHeadshot: Boolean) {
-        val g = 5.5f * dp
-        val s = if (isHeadshot) 16.5f * dp else 14f * dp
+        // Pops outward on impact, then settles.
+        val pop = 1f + (world.hitMarkerTimer / 0.30f).coerceIn(0f, 1f) * 0.45f
+        val g = 5.5f * dp * pop
+        val s = (if (isHeadshot) 16.5f * dp else 14f * dp) * pop
         strokePaint.color = when {
             isHeadshot -> codGold
             isKill -> Color.rgb(235, 68, 54)
@@ -610,11 +623,20 @@ class HudView(
 
         val scale = (rad * 0.86f) / world.map.halfSize
         // Iterate (not index): the game thread can swap the roster while we draw.
+        if (world.uavTimer > 0f) {
+            // Rotating radar sweep with a fading trail.
+            val sweep = (System.currentTimeMillis() % 1600L) / 1600f * 360f
+            for (i in 0 until 6) {
+                fillPaint.color = Color.argb(70 - i * 11, 245, 200, 54)
+                c.drawArc(left, top, left + size, top + size, sweep - i * 9f, 10f, true, fillPaint)
+            }
+        }
         for (b in world.soldiers) {
-            if (b.isPlayer || !b.alive) continue
+            // Like COD: enemies show only while firing, or while your UAV is up.
+            if (b.isPlayer || !b.alive || (world.uavTimer <= 0f && b.revealTimer <= 0f)) continue
             val dx = (b.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
             val dy = (b.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
-            fillPaint.color = if (b.isRemoteHuman) codGold else Color.rgb(232, 72, 60)
+            fillPaint.color = Color.rgb(214, 72, 58)
             c.drawCircle(cx + dx, cy + dy, if (b.isRemoteHuman) 3.2f * dp else 2.4f * dp, fillPaint)
         }
 
@@ -660,13 +682,11 @@ class HudView(
         val barLeft = (w - barW) * 0.5f
         val barTop = 34f * dp
         val hpFrac = (p.hp / p.maxHp).coerceIn(0f, 1f)
-        val surging = world.adrenalineTimer > 0f
 
         fillPaint.color = Color.argb(115, 0, 0, 0)
         c.drawRect(barLeft, barTop, barLeft + barW, barTop + barH, fillPaint)
         fillPaint.color = when {
             hpFrac <= 0.35f -> Color.rgb(232, 68, 56)
-            surging -> Color.rgb(86, 224, 245)
             else -> offWhite
         }
         c.drawRect(barLeft, barTop, barLeft + barW * hpFrac, barTop + barH, fillPaint)
@@ -675,10 +695,10 @@ class HudView(
         textPaint.textSize = 9.5f * dp
         textPaint.color = when {
             hpFrac <= 0.35f -> Color.rgb(240, 100, 90)
-            surging -> Color.rgb(86, 224, 245)
             else -> mutedSlate
         }
-        val hpLabel = if (surging) "HP ${p.hp.toInt().coerceAtLeast(0)} · SURGE" else "HP ${p.hp.toInt().coerceAtLeast(0)}"
+        val uav = if (world.uavTimer > 0f) " · UAV ${world.uavTimer.toInt() + 1}s" else ""
+        val hpLabel = "HP ${p.hp.toInt().coerceAtLeast(0)}$uav"
         c.drawText(hpLabel, barLeft + barW + 6f * dp, barTop + 5.5f * dp, textPaint)
 
         val banner = world.lanBannerText
@@ -695,12 +715,14 @@ class HudView(
         val alpha = ((world.calloutTimer / 0.35f).coerceIn(0f, 1f) * 255f).toInt()
         val accent = when (world.calloutAccent) {
             1 -> Color.argb(alpha, 240, 82, 72)
-            2 -> Color.argb(alpha, 86, 224, 245)
             else -> Color.argb(alpha, 245, 200, 54)
         }
         val y = 76f * dp
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = 16.5f * dp
+        // Slams in oversized and eases down to its resting size.
+        val age = (System.currentTimeMillis() - calloutShownAt(world.calloutTitle)) / 220f
+        val grow = 1f + (1f - age.coerceIn(0f, 1f)) * 0.55f
+        textPaint.textSize = 16.5f * dp * grow
         textPaint.color = accent
         c.drawText(world.calloutTitle, w * 0.5f, y, textPaint)
 
@@ -709,6 +731,84 @@ class HudView(
             textPaint.color = Color.argb(alpha, 236, 240, 246)
             c.drawText(world.calloutSub, w * 0.5f, y + 14f * dp, textPaint)
         }
+    }
+
+    private var calloutKey = ""
+    private var calloutStart = 0L
+
+    private fun calloutShownAt(title: String): Long {
+        if (title != calloutKey) {
+            calloutKey = title
+            calloutStart = System.currentTimeMillis()
+        }
+        return calloutStart
+    }
+
+    /** Red arc around the crosshair pointing at whoever hit you. */
+    private fun drawDamageDirection(c: Canvas, cx: Float, cy: Float) {
+        val r = 78f * dp
+        val alpha = ((world.damageDirTimer / 1.2f).coerceIn(0f, 1f) * 225f).toInt()
+        val centre = Math.toDegrees(world.damageDirAngle.toDouble()).toFloat() - 90f
+        strokePaint.color = Color.argb(alpha, 222, 58, 46)
+        strokePaint.strokeWidth = 6f * dp
+        c.drawArc(cx - r, cy - r, cx + r, cy + r, centre - 22f, 44f, false, strokePaint)
+    }
+
+    /** Kill medal: a diamond that snaps in, with a ring bursting outwards. */
+    private fun drawKillMedal(c: Canvas, cx: Float, cy: Float) {
+        val age = world.killMedalAge
+        val fade = (1f - ((age - 0.55f) / 0.35f).coerceIn(0f, 1f))
+        val snap = (age / 0.14f).coerceIn(0f, 1f)
+        val size = 15f * dp * (1.9f - 0.9f * snap)
+
+        strokePaint.color = Color.argb(((1f - (age / 0.5f).coerceIn(0f, 1f)) * 200f).toInt(), 244, 246, 248)
+        strokePaint.strokeWidth = 2f * dp
+        c.drawCircle(cx, cy, 14f * dp + age * 90f * dp, strokePaint)
+
+        strokePaint.color = Color.argb((fade * 255f).toInt(), 245, 200, 54)
+        strokePaint.strokeWidth = 2.4f * dp
+        c.save()
+        c.rotate(45f + (1f - snap) * 90f, cx, cy)
+        c.drawRect(cx - size * 0.7f, cy - size * 0.7f, cx + size * 0.7f, cy + size * 0.7f, strokePaint)
+        c.restore()
+        fillPaint.color = Color.argb((fade * 255f).toInt(), 244, 246, 248)
+        c.drawCircle(cx, cy, 3.5f * dp * snap, fillPaint)
+    }
+
+    private fun drawLowHealthPulse(c: Canvas, w: Float, h: Float) {
+        val beat = abs(sin((System.currentTimeMillis() % 900L) / 900f * PI.toFloat()))
+        strokePaint.color = Color.argb((40 + beat * 90).toInt(), 160, 24, 20)
+        strokePaint.strokeWidth = 46f * dp
+        c.drawRect(0f, 0f, w, h, strokePaint)
+    }
+
+    /** Streaks rushing past the screen edges while sprinting or sliding. */
+    private fun drawSpeedLines(c: Canvas, w: Float, h: Float, sliding: Boolean) {
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val t = System.currentTimeMillis()
+        strokePaint.strokeWidth = 1.2f * dp
+        for (i in 0 until 14) {
+            val angle = i * 2.39996f // golden angle spreads them evenly
+            val travel = ((t + i * 137L) % 420L) / 420f
+            val r0 = min(w, h) * (0.52f + travel * 0.45f)
+            val r1 = r0 + (if (sliding) 42f else 24f) * dp
+            strokePaint.color = Color.argb(((1f - travel) * (if (sliding) 110 else 60)).toInt(), 255, 255, 255)
+            c.drawLine(cx + cos(angle) * r0 * 1.6f, cy + sin(angle) * r0, cx + cos(angle) * r1 * 1.6f, cy + sin(angle) * r1, strokePaint)
+        }
+    }
+
+    private fun drawStreakPulse(c: Canvas, b: ActionBtn) {
+        val t = (System.currentTimeMillis() % 1100L) / 1100f
+        strokePaint.color = Color.argb(((1f - t) * 220f).toInt(), 245, 200, 54)
+        strokePaint.strokeWidth = 2f * dp
+        c.drawCircle(b.cx, b.cy, b.radius * (0.9f + t * 0.55f), strokePaint)
+        strokePaint.color = codGold
+        c.drawCircle(b.cx, b.cy, b.radius * 0.94f, strokePaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 10f * dp
+        textPaint.color = codGold
+        c.drawText(if (world.airstrikeReady) "AIRSTRIKE" else "UAV", b.cx, b.cy + b.radius + 12f * dp, textPaint)
     }
 
     /** Crisp floating kill/headshot popup drifting gently above the crosshair */
@@ -810,6 +910,7 @@ class HudView(
         "grenade" -> iconGrenade
         "reload" -> iconReload
         "pickup" -> iconPickupGun
+        "streak" -> iconStreak
         "pause" -> iconPause
         "mute" -> if (isMuted()) iconSfxOff else iconSfxOn
         else -> null
@@ -821,6 +922,10 @@ class HudView(
         for (b in allButtons) {
             if (editMode && (b.id == "pause" || b.id == "mute")) continue
             if (!editMode && b.id == "pickup" && nearPk == null) continue
+            if (!editMode && b.id == "streak") {
+                if (!world.uavReady && !world.airstrikeReady) continue
+                drawStreakPulse(c, b)
+            }
 
             val active = b.pressed
                 || (editMode && selectedEditId == b.id)

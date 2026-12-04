@@ -56,19 +56,16 @@ class GameRenderer(
     private val lightSpaceMatrix = FloatArray(16)
     private val lightMvpMatrix = FloatArray(16)
 
-    // Dynamic point lights (4 slots x vec4)
     private val pointLightPos = FloatArray(16)
     private val pointLightCol = FloatArray(16)
     private val vmPointPos = FloatArray(16)
     private val vmPointCol = FloatArray(16)
 
-    // Shadow map FBO (1024x1024 depth)
     private val shadowSize = 1024
     private var shadowFbo = 0
     private var shadowTex = 0
     private var shadowReady = false
 
-    // Offscreen HDR Scene + Quarter-Res Bloom Ping-Pong FBOs
     private var screenW = 1
     private var screenH = 1
     private var bloomW = 1
@@ -81,6 +78,7 @@ class GameRenderer(
     private var bloomFboB = 0
     private var bloomTexB = 0
     private var postFboReady = false
+    private var hdrFloatLinearSupported = false
     private var emptyVao = 0
 
     private var aspect = 16f / 9f
@@ -91,6 +89,16 @@ class GameRenderer(
     private var builtMapVersion = -1
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        shadowFbo = 0; shadowTex = 0; shadowReady = false
+        sceneFbo = 0; sceneColorTex = 0; sceneDepthRbo = 0
+        bloomFboA = 0; bloomTexA = 0; bloomFboB = 0; bloomTexB = 0
+        postFboReady = false; emptyVao = 0
+
+        val exts = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
+        val hasFloatColorBuf = exts.contains("EXT_color_buffer_float") || exts.contains("EXT_color_buffer_half_float")
+        val hasHalfLinear = exts.contains("OES_texture_half_float_linear") || exts.contains("EXT_color_buffer_float")
+        hdrFloatLinearSupported = hasFloatColorBuf && hasHalfLinear
+
         GLES30.glClearColor(0.10f, 0.14f, 0.22f, 1.0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
@@ -141,6 +149,7 @@ class GameRenderer(
     }
 
     private fun initShadowFbo() {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         val fbos = IntArray(1)
         val texs = IntArray(1)
         GLES30.glGenFramebuffers(1, fbos, 0)
@@ -184,17 +193,20 @@ class GameRenderer(
     }
 
     private fun initPostFbos(w: Int, h: Int) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         releasePostFbos()
+        if (!hdrFloatLinearSupported) {
+            postFboReady = false
+            return
+        }
         bloomW = (w / 4).coerceAtLeast(64)
         bloomH = (h / 4).coerceAtLeast(64)
 
-        // Try RGBA16F HDR first; gracefully fall back to RGBA8 if device lacks float FBO extension
-        if (!tryBuildPostPipeline(w, h, GLES30.GL_RGBA16F, GLES30.GL_HALF_FLOAT)) {
-            releasePostFbos()
-            postFboReady = tryBuildPostPipeline(w, h, GLES30.GL_RGBA8, GLES30.GL_UNSIGNED_BYTE)
-            if (!postFboReady) releasePostFbos()
-        } else {
+        if (tryBuildPostPipeline(w, h, GLES30.GL_RGBA16F, GLES30.GL_HALF_FLOAT)) {
             postFboReady = true
+        } else {
+            releasePostFbos()
+            postFboReady = false
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
@@ -220,7 +232,6 @@ class GameRenderer(
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         }
 
-        // Main scene FBO + depth renderbuffer
         setupColorTex(sceneColorTex, w, h)
         GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, sceneDepthRbo)
         GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, w, h)
@@ -229,7 +240,6 @@ class GameRenderer(
         GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_RENDERBUFFER, sceneDepthRbo)
         if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) return false
 
-        // Bloom ping-pong FBOs
         setupColorTex(bloomTexA, bloomW, bloomH)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, bloomTexA, 0)
@@ -257,15 +267,14 @@ class GameRenderer(
         adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
 
         if (world.map.mapVersion != builtMapVersion) {
+            mapMesh.release()
             mapMesh = world.map.buildGpuMesh()
             builtMapVersion = world.map.mapVersion
         }
         val arena = world.map.arenaType
 
-        // 1. Directional Sun Shadow Pass (1024x1024 real-time shadows)
-        renderShadowPass(arena, isFpsActive, p)
+        renderShadowPass(arena)
 
-        // 2. Main 3D HDR Scene Pass (into offscreen FBO if ready, else direct screen)
         val usePost = postFboReady
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (usePost) sceneFbo else 0)
         GLES30.glViewport(0, 0, screenW, screenH)
@@ -300,20 +309,19 @@ class GameRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0)
 
-        // 2a. Procedural GTA VI Golden-Hour / Sunset Atmospheric Sky Dome
-        drawSkyDome(arena)
+        drawSkyDome(arena, usePost)
+        gatherDynamicPointLights()
 
-        // 2b. Collect active dynamic point lights (explosions, muzzle flashes)
-        gatherDynamicPointLights(p, isFpsActive)
-
-        // 2c. World + Props + Soldiers with Cook-Torrance GGX PBR + Soft Shadows
         GLES30.glUseProgram(litShader.programId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
+        if (shadowReady) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
+        }
         GLES30.glUniform1i(litShader.uShadowMap, 0)
         GLES30.glUniformMatrix4fv(litShader.uLightSpace, 1, false, lightSpaceMatrix, 0)
         GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
         GLES30.glUniform3f(litShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
+        GLES30.glUniform3f(litShader.uEnvUp, 0f, 1f, 0f)
         GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
         GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
         GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
@@ -325,12 +333,10 @@ class GameRenderer(
 
         val shadowFlag = if (shadowReady) 1f else 0f
 
-        // Static arena geometry (concrete / asphalt / painted steel)
         GLES30.glUniform4f(litShader.uMaterial, 0.08f, 0.78f, 0f, shadowFlag)
         Matrix.setIdentityM(modelMatrix, 0)
         drawLitMesh(mapMesh, 1f, 1f, 1f, 0f)
 
-        // Supply crates
         GLES30.glUniform4f(litShader.uMaterial, 0.14f, 0.68f, 2f, shadowFlag)
         for (c in world.map.crates) {
             Matrix.setIdentityM(modelMatrix, 0)
@@ -340,7 +346,6 @@ class GameRenderer(
             drawLitMesh(crateMesh, 0.96f, 0.95f, 0.90f, 0f)
         }
 
-        // Weapon & ammo pickups
         for (pk in world.map.pickups) {
             if (pk.cooldown > 0f) continue
             val bob = sin(animTime * 3.0f + pk.x) * 0.12f
@@ -358,7 +363,6 @@ class GameRenderer(
             }
         }
 
-        // Soldiers + third-person realistic weapons
         val hidePlayerBody = isFpsActive || (p.aiming && p.activeWeapon.type.isSniperScope)
         for (s in world.soldiers) {
             if (!s.alive) continue
@@ -408,7 +412,6 @@ class GameRenderer(
             drawLitMesh(wMesh, 1.08f, 1.08f, 1.10f, s.muzzleFlash * 0.45f)
         }
 
-        // Grenades
         GLES30.glUniform4f(litShader.uMaterial, 0.45f, 0.42f, 2f, shadowFlag)
         for (g in world.grenades) {
             Matrix.setIdentityM(modelMatrix, 0)
@@ -418,12 +421,12 @@ class GameRenderer(
             drawLitMesh(grenadeMesh, 0.95f, 0.95f, 0.90f, if ((animTime * 10).toInt() % 2 == 0) 0.55f else 0f)
         }
 
-        // 2d. HDR Additive / Alpha VFX (Tracers & Explosions — >1.0 triggers cinematic Bloom!)
         GLES30.glUseProgram(fxShader.programId)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
         GLES30.glDepthMask(false)
 
+        val fxScale = if (usePost) 1.0f else 0.55f
         for (tr in world.tracers.items) {
             if (tr.life <= 0f) continue
             val dx = tr.end.x - tr.start.x
@@ -444,9 +447,9 @@ class GameRenderer(
             Matrix.scaleM(modelMatrix, 0, 0.028f, 0.028f, len)
             val alpha = (tr.life / tr.maxLife).coerceIn(0f, 1f) * 0.90f
             if (tr.isPlayer) {
-                drawFxMesh(cubeMesh, 2.20f, 1.55f, 0.52f, alpha)
+                drawFxMesh(cubeMesh, 2.20f * fxScale, 1.55f * fxScale, 0.52f * fxScale, alpha)
             } else {
-                drawFxMesh(cubeMesh, 1.75f, 1.35f, 0.92f, alpha * 0.80f)
+                drawFxMesh(cubeMesh, 1.75f * fxScale, 1.35f * fxScale, 0.92f * fxScale, alpha * 0.80f)
             }
         }
 
@@ -457,35 +460,29 @@ class GameRenderer(
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, ex.pos.x, ex.pos.y + 0.4f, ex.pos.z)
             Matrix.scaleM(modelMatrix, 0, rad, rad * 0.85f, rad)
-            drawFxMesh(sphereMesh, 2.40f, 1.15f, 0.32f, alpha * 0.72f)
+            drawFxMesh(sphereMesh, 2.40f * fxScale, 1.15f * fxScale, 0.32f * fxScale, alpha * 0.72f)
         }
 
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
-        // 2e. First-Person Realistic Weapon Viewmodel (with live world sun direction + muzzle point light)
         if (isFpsActive && !(p.aiming && p.activeWeapon.type.isSniperScope)) {
             drawFirstPersonWeapon(p, arena, usePost)
         }
 
-        // 3. HDR Bloom + ACES Filmic Tone Mapping + GTA VI Split-Tone Composite
         if (usePost) {
             renderPostProcess()
         }
     }
 
-    private fun renderShadowPass(
-        arena: ArenaType,
-        isFpsActive: Boolean,
-        p: com.xcluice.dieforwin.game.SoldierEntity
-    ) {
+    private fun renderShadowPass(arena: ArenaType) {
         if (!shadowReady) return
         val sunLen = sqrt(arena.sunDirX * arena.sunDirX + arena.sunDirY * arena.sunDirY + arena.sunDirZ * arena.sunDirZ).coerceAtLeast(0.001f)
-        val sx = (arena.sunDirX / sunLen) * 46f
-        val sy = (arena.sunDirY / sunLen) * 46f
-        val sz = (arena.sunDirZ / sunLen) * 46f
+        val sx = (arena.sunDirX / sunLen) * 52f
+        val sy = (arena.sunDirY / sunLen) * 52f
+        val sz = (arena.sunDirZ / sunLen) * 52f
 
-        Matrix.orthoM(lightProjMatrix, 0, -36f, 36f, -36f, 36f, 4f, 105f)
+        Matrix.orthoM(lightProjMatrix, 0, -44f, 44f, -44f, 44f, 2f, 118f)
         Matrix.setLookAtM(lightViewMatrix, 0, sx, sy, sz, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(lightSpaceMatrix, 0, lightProjMatrix, 0, lightViewMatrix, 0)
 
@@ -494,11 +491,9 @@ class GameRenderer(
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glUseProgram(shadowShader.programId)
 
-        // Map geometry
         GLES30.glUniformMatrix4fv(shadowShader.uLightMvp, 1, false, lightSpaceMatrix, 0)
         mapMesh.draw()
 
-        // Crates
         for (c in world.map.crates) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, c.x, c.y, c.z)
@@ -509,24 +504,41 @@ class GameRenderer(
             crateMesh.draw()
         }
 
-        // Soldiers cast dynamic shadows
         for (s in world.soldiers) {
             if (!s.alive) continue
             val crouchScaleY = if (s.crouching) 0.72f else 1.0f
+            val speed01 = (s.vel.horizLength() / 6f).coerceIn(0f, 1f)
             val yawDeg = Math.toDegrees(s.yaw.toDouble()).toFloat() + 180f
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
-            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
-            Matrix.scaleM(modelMatrix, 0, 1.0f, crouchScaleY, 1.0f)
-            Matrix.multiplyMM(lightMvpMatrix, 0, lightSpaceMatrix, 0, modelMatrix, 0)
+            Matrix.setIdentityM(baseMatrix, 0)
+            Matrix.translateM(baseMatrix, 0, s.pos.x, s.pos.y, s.pos.z)
+            Matrix.rotateM(baseMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.scaleM(baseMatrix, 0, 1.0f, crouchScaleY, 1.0f)
+
+            Matrix.multiplyMM(lightMvpMatrix, 0, lightSpaceMatrix, 0, baseMatrix, 0)
             GLES30.glUniformMatrix4fv(shadowShader.uLightMvp, 1, false, lightMvpMatrix, 0)
             bodyA.draw()
+            bodyD.draw()
+
+            val legSwing = sin(s.walkCycle) * 42f * speed01
+            drawShadowLimb(legA, -0.14f, 0.51f, -legSwing)
+            drawShadowLimb(legA, 0.14f, 0.51f, legSwing)
+            drawShadowLimb(armA, -0.34f, 1.12f, -72f)
+            drawShadowLimb(armA, 0.34f, 1.12f, -58f)
         }
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 
-    private fun drawSkyDome(arena: ArenaType) {
+    private fun drawShadowLimb(mesh: GpuMesh, px: Float, py: Float, angleDeg: Float) {
+        System.arraycopy(baseMatrix, 0, modelMatrix, 0, 16)
+        Matrix.translateM(modelMatrix, 0, px, py, 0f)
+        Matrix.rotateM(modelMatrix, 0, angleDeg, 1f, 0f, 0f)
+        Matrix.multiplyMM(lightMvpMatrix, 0, lightSpaceMatrix, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(shadowShader.uLightMvp, 1, false, lightMvpMatrix, 0)
+        mesh.draw()
+    }
+
+    private fun drawSkyDome(arena: ArenaType, usePost: Boolean) {
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -539,6 +551,7 @@ class GameRenderer(
         GLES30.glUniform3f(skyShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
         GLES30.glUniform3f(skyShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
         GLES30.glUniform1f(skyShader.uTime, animTime)
+        GLES30.glUniform1f(skyShader.uToneMapDirect, if (usePost) 0f else 1f)
 
         GLES30.glBindVertexArray(emptyVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
@@ -549,17 +562,13 @@ class GameRenderer(
         GLES30.glDepthFunc(GLES30.GL_LESS)
     }
 
-    private fun gatherDynamicPointLights(
-        p: com.xcluice.dieforwin.game.SoldierEntity,
-        isFpsActive: Boolean
-    ) {
+    private fun gatherDynamicPointLights() {
         for (i in 0 until 16) {
             pointLightPos[i] = 0f
             pointLightCol[i] = 0f
         }
         var idx = 0
 
-        // Priority 1: Live explosions
         for (ex in world.explosions) {
             if (idx >= 4) break
             val alpha = (ex.life / ex.maxLife).coerceIn(0f, 1f)
@@ -575,7 +584,6 @@ class GameRenderer(
             idx++
         }
 
-        // Priority 2: Active muzzle flashes from player and bots
         for (s in world.soldiers) {
             if (idx >= 4) break
             if (!s.alive || s.muzzleFlash <= 0.08f) continue
@@ -599,7 +607,6 @@ class GameRenderer(
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(emptyVao)
 
-        // 1. Extract bright HDR highlights to bloomFboA (quarter-res)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
         GLES30.glViewport(0, 0, bloomW, bloomH)
         GLES30.glUseProgram(bloomExtractShader.programId)
@@ -608,26 +615,22 @@ class GameRenderer(
         GLES30.glUniform1i(bloomExtractShader.uSceneTex, 0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-        // 2. Separable Gaussian blur (2 passes = smooth wide cinematic bloom)
         GLES30.glUseProgram(blurShader.programId)
         GLES30.glUniform1i(blurShader.uTex, 0)
         val invW = 1.0f / bloomW.toFloat()
         val invH = 1.0f / bloomH.toFloat()
         for (pass in 0 until 2) {
-            // Horizontal: A -> B
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
             GLES30.glUniform2f(blurShader.uTexelDir, invW * (1f + pass * 0.7f), 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-            // Vertical: B -> A
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexB)
             GLES30.glUniform2f(blurShader.uTexelDir, 0f, invH * (1f + pass * 0.7f))
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
 
-        // 3. Final ACES Filmic + GTA VI Split-Tone Composite to default screen FBO
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, screenW, screenH)
         GLES30.glUseProgram(compositeShader.programId)
@@ -641,6 +644,7 @@ class GameRenderer(
         GLES30.glUniform1f(compositeShader.uExposure, 1.12f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindVertexArray(0)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -681,7 +685,11 @@ class GameRenderer(
         }
 
         val adsX = 0.0f
-        val adsY = if (wType == WeaponType.PISTOL) -0.115f else -0.145f
+        val adsY = when (wType) {
+            WeaponType.PISTOL -> -0.104f
+            WeaponType.SHOTGUN -> -0.098f
+            else -> -0.142f
+        }
         val adsZ = hipZ + 0.08f
 
         val gx = hipX + (adsX - hipX) * adsBlend + swayX
@@ -701,24 +709,33 @@ class GameRenderer(
         }
         Matrix.scaleM(modelMatrix, 0, vmScale, vmScale, vmScale)
 
-        // Transform world sun direction into camera/view space so golden-hour highlights sweep as player turns!
         val vmSunX = viewMatrix[0] * arena.sunDirX + viewMatrix[4] * arena.sunDirY + viewMatrix[8] * arena.sunDirZ
         val vmSunY = viewMatrix[1] * arena.sunDirX + viewMatrix[5] * arena.sunDirY + viewMatrix[9] * arena.sunDirZ
         val vmSunZ = viewMatrix[2] * arena.sunDirX + viewMatrix[6] * arena.sunDirY + viewMatrix[10] * arena.sunDirZ
 
-        // Dynamic muzzle-flash point light in view space illuminating the gun receiver & barrel!
+        val vmUpX = viewMatrix[4]
+        val vmUpY = viewMatrix[5]
+        val vmUpZ = viewMatrix[6]
+
         for (i in 0 until 16) {
             vmPointPos[i] = 0f
             vmPointCol[i] = 0f
         }
+        val barrelY = when (wType) {
+            WeaponType.PISTOL -> 0.072f
+            WeaponType.SHOTGUN -> 0.046f
+            WeaponType.SNIPER -> 0.042f
+            WeaponType.RIFLE -> 0.068f
+        }
         val barrelZ = when (wType) {
-            WeaponType.PISTOL -> -0.26f
-            WeaponType.SNIPER -> -0.78f
-            else -> -0.62f
+            WeaponType.PISTOL -> -0.23f
+            WeaponType.SHOTGUN -> -0.64f
+            WeaponType.SNIPER -> -0.72f
+            WeaponType.RIFLE -> -0.60f
         }
         if (recoilKick > 0.05f) {
             vmPointPos[0] = gx
-            vmPointPos[1] = gy + 0.06f
+            vmPointPos[1] = gy + barrelY * vmScale
             vmPointPos[2] = gz + barrelZ * vmScale
             vmPointPos[3] = 2.6f
             vmPointCol[0] = 2.8f
@@ -730,6 +747,7 @@ class GameRenderer(
         GLES30.glUseProgram(litShader.programId)
         GLES30.glUniform3f(litShader.uCamPos, 0f, 0f, 0f)
         GLES30.glUniform3f(litShader.uSunDir, vmSunX, vmSunY, vmSunZ)
+        GLES30.glUniform3f(litShader.uEnvUp, vmUpX, vmUpY, vmUpZ)
         GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
         GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
         GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
@@ -748,18 +766,19 @@ class GameRenderer(
         wMesh.draw()
 
         if (recoilKick > 0.12f) {
+            val fxScale = if (usePost) 1.0f else 0.55f
             GLES30.glUseProgram(fxShader.programId)
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glDepthMask(false)
 
-            Matrix.translateM(modelMatrix, 0, 0f, 0.045f, barrelZ)
+            Matrix.translateM(modelMatrix, 0, 0f, barrelY, barrelZ)
             Matrix.rotateM(modelMatrix, 0, animTime * 1400f, 0f, 0f, 1f)
             val fs = 0.085f + recoilKick * 0.11f
             Matrix.scaleM(modelMatrix, 0, fs, fs, fs * 1.5f)
             Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(fxShader.uMvp, 1, false, mvpMatrix, 0)
-            GLES30.glUniform4f(fxShader.uColor, 2.8f, 1.85f, 0.65f, recoilKick * 0.95f)
+            GLES30.glUniform4f(fxShader.uColor, 2.8f * fxScale, 1.85f * fxScale, 0.65f * fxScale, recoilKick * 0.95f)
             sphereMesh.draw()
 
             GLES30.glDepthMask(true)

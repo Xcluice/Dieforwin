@@ -39,6 +39,7 @@ class SkyShader {
     val uHorizonColor: Int
     val uGroundColor: Int
     val uTime: Int
+    val uToneMapDirect: Int
 
     init {
         val vs = """
@@ -68,6 +69,7 @@ class SkyShader {
             uniform vec3 uHorizonColor;
             uniform vec3 uGroundColor;
             uniform float uTime;
+            uniform float uToneMapDirect;
 
             out vec4 fragColor;
 
@@ -100,6 +102,15 @@ class SkyShader {
                 return v;
             }
 
+            vec3 acesToneMap(vec3 x) {
+                const float a = 2.51;
+                const float b = 0.03;
+                const float c = 2.43;
+                const float d = 0.59;
+                const float e = 0.14;
+                return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+            }
+
             void main() {
                 vec4 nearP = uInvVp * vec4(vNdc, -1.0, 1.0);
                 vec4 farP  = uInvVp * vec4(vNdc,  1.0, 1.0);
@@ -110,20 +121,17 @@ class SkyShader {
                 float horizonCurve = pow(1.0 - up, 3.2);
                 vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
 
-                // Below-horizon atmospheric ground bounce
                 if (rd.y < 0.0) {
                     float down = clamp(-rd.y * 4.0, 0.0, 1.0);
                     sky = mix(uHorizonColor, uGroundColor, down);
                 }
 
-                // Mie forward-scattering golden-hour halo + HDR solar disc
                 float sunCos = max(dot(rd, sun), 0.0);
                 float mieWide = pow(sunCos, 5.0) * 0.48;
                 float mieTight = pow(sunCos, 42.0) * 0.85;
                 float sunDisc = smoothstep(0.9988, 0.9996, sunCos) * 5.0;
                 sky += uSunColor * (mieWide + mieTight + sunDisc);
 
-                // Procedural sunlit volumetric cloud layer (GTA VI golden-hour cirrus & cumulus)
                 if (rd.y > 0.03) {
                     vec2 cloudUv = rd.xz / (rd.y + 0.14) * 0.85 + vec2(uTime * 0.006, uTime * 0.0025);
                     float c1 = fbm(cloudUv * 1.4);
@@ -132,11 +140,15 @@ class SkyShader {
                     float horizonFade = smoothstep(0.03, 0.24, rd.y);
                     cloudMask *= horizonFade * 0.62;
 
-                    // Silver-lining sun rim on clouds
                     vec3 cloudBase = mix(uZenithColor * 0.9 + vec3(0.18), uHorizonColor * 1.15, 0.55);
                     vec3 cloudSun = uSunColor * (0.65 + pow(sunCos, 6.0) * 1.35);
                     vec3 cloudCol = mix(cloudBase, cloudSun, clamp(0.35 + pow(sunCos, 3.0) * 0.65, 0.0, 1.0));
                     sky = mix(sky, cloudCol, cloudMask);
+                }
+
+                if (uToneMapDirect > 0.5) {
+                    sky = acesToneMap(sky * 1.12);
+                    sky = pow(sky, vec3(1.0 / 2.2));
                 }
 
                 fragColor = vec4(sky, 1.0);
@@ -151,6 +163,7 @@ class SkyShader {
         uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
         uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
         uTime = GLES30.glGetUniformLocation(programId, "uTime")
+        uToneMapDirect = GLES30.glGetUniformLocation(programId, "uToneMapDirect")
     }
 }
 
@@ -164,6 +177,7 @@ class LitShader {
     val uFlash: Int
     val uMaterial: Int
     val uSunDir: Int
+    val uEnvUp: Int
     val uSunColor: Int
     val uZenithColor: Int
     val uHorizonColor: Int
@@ -194,7 +208,7 @@ class LitShader {
             void main() {
                 vec4 world = uModel * vec4(aPos, 1.0);
                 vWorldPos = world.xyz;
-                vNormal = normalize(mat3(uModel) * aNorm);
+                vNormal = normalize(transpose(inverse(mat3(uModel))) * aNorm);
                 vColor = aCol;
                 vLightSpacePos = uLightSpace * world;
                 gl_Position = uMvp * vec4(aPos, 1.0);
@@ -213,10 +227,10 @@ class LitShader {
             uniform vec3 uCamPos;
             uniform vec3 uTint;
             uniform float uFlash;
-            // x = metallic, y = roughness, z = surfaceMode (0=world, 1=weapon, 2=actor), w = receiveShadow
             uniform vec4 uMaterial;
 
             uniform vec3 uSunDir;
+            uniform vec3 uEnvUp;
             uniform vec3 uSunColor;
             uniform vec3 uZenithColor;
             uniform vec3 uHorizonColor;
@@ -224,8 +238,8 @@ class LitShader {
             uniform float uFogDensity;
 
             uniform sampler2D uShadowMap;
-            uniform vec4 uPointLightPos[4]; // xyz = pos, w = radius
-            uniform vec4 uPointLightCol[4]; // rgb = color, w = intensity
+            uniform vec4 uPointLightPos[4];
+            uniform vec4 uPointLightCol[4];
             uniform float uToneMapDirect;
 
             out vec4 fragColor;
@@ -259,7 +273,6 @@ class LitShader {
                 return mix(nxy0, nxy1, f.z);
             }
 
-            // Cook-Torrance GGX PBR terms
             float distributionGGX(vec3 N, vec3 H, float rough) {
                 float a = rough * rough;
                 float a2 = a * a;
@@ -287,12 +300,12 @@ class LitShader {
                 return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
             }
 
-            // Analytical IBL reflection sampling the GTA VI golden-hour sky
-            vec3 evalEnvReflection(vec3 R, vec3 sunDir, float rough) {
-                float up = clamp(R.y, 0.0, 1.0);
+            vec3 evalEnvReflection(vec3 R, vec3 sunDir, vec3 envUp, float rough) {
+                float rUp = dot(R, envUp);
+                float up = clamp(rUp, 0.0, 1.0);
                 vec3 sky = mix(uHorizonColor, uZenithColor, pow(up, 0.65));
-                if (R.y < 0.0) {
-                    sky = mix(uHorizonColor * 0.72, uGroundColor, clamp(-R.y * 2.5, 0.0, 1.0));
+                if (rUp < 0.0) {
+                    sky = mix(uHorizonColor * 0.72, uGroundColor, clamp(-rUp * 2.5, 0.0, 1.0));
                 }
                 float sunAlign = max(dot(R, sunDir), 0.0);
                 float specExp = mix(72.0, 4.0, rough * rough);
@@ -300,14 +313,13 @@ class LitShader {
                 return sky * 0.85 + uSunColor * sunGlint;
             }
 
-            // 3x3 PCF soft directional shadow lookup
             float computeShadow(vec4 lightPos, float nDotL) {
                 vec3 proj = lightPos.xyz / lightPos.w;
                 proj = proj * 0.5 + 0.5;
                 if (proj.z > 1.0 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) {
                     return 1.0;
                 }
-                float bias = max(0.0032 * (1.0 - nDotL), 0.0010);
+                float bias = max(0.0030 * (1.0 - nDotL), 0.0009);
                 vec2 texelSize = vec2(1.0 / 1024.0);
                 float litSum = 0.0;
                 for (int x = -1; x <= 1; x++) {
@@ -317,9 +329,8 @@ class LitShader {
                     }
                 }
                 float shadow = litSum / 9.0;
-                // Smooth fade near shadow frustum edges
                 float edge = max(abs(proj.x - 0.5), abs(proj.y - 0.5));
-                float edgeFade = smoothstep(0.42, 0.49, edge);
+                float edgeFade = smoothstep(0.43, 0.495, edge);
                 return mix(shadow, 1.0, edgeFade);
             }
 
@@ -336,43 +347,36 @@ class LitShader {
                 vec3 N = normalize(vNormal);
                 vec3 V = normalize(uCamPos - vWorldPos);
                 vec3 sunDir = normalize(uSunDir);
+                vec3 envUp = normalize(uEnvUp);
 
                 vec3 rawAlbedo = clamp(vColor * uTint, 0.0, 1.0);
                 float metallic = uMaterial.x;
                 float roughness = uMaterial.y;
                 float mode = uMaterial.z;
 
-                // Surface-specific micro-detail & material intelligence
                 if (mode < 0.5) {
-                    // World concrete/asphalt/container procedural micro-grain & subtle panel seams
                     float g1 = valueNoise3(vWorldPos * 2.6);
                     float g2 = valueNoise3(vWorldPos * 9.5);
                     float grain = (g1 * 0.65 + g2 * 0.35) - 0.5;
                     rawAlbedo = clamp(rawAlbedo * (1.0 + grain * 0.18), 0.02, 0.98);
                     roughness = clamp(roughness + grain * 0.16, 0.30, 0.96);
 
-                    // Subtle architectural floor/wall grid seams
                     vec3 seam = abs(fract(vWorldPos * 0.25 + 0.5) - 0.5);
                     float seamMask = smoothstep(0.475, 0.498, max(seam.x, seam.z));
                     rawAlbedo *= mix(1.0, 0.86, seamMask * abs(N.y));
                 } else if (mode < 1.5) {
-                    // Weapon material auto-classification:
-                    // Colored wood/OD-green polymer stays satin dielectric; neutral dark/silver stays metallic gun steel
                     float cMax = max(rawAlbedo.r, max(rawAlbedo.g, rawAlbedo.b));
                     float cMin = min(rawAlbedo.r, min(rawAlbedo.g, rawAlbedo.b));
                     float sat = (cMax > 0.001) ? ((cMax - cMin) / cMax) : 0.0;
                     float isSteel = 1.0 - smoothstep(0.14, 0.34, sat);
                     metallic = mix(0.06, 0.86, isSteel);
                     roughness = mix(0.54, 0.26, isSteel);
-                    // Lift super-dark gunmetal slightly so PBR reflections & contours pop cleanly
                     rawAlbedo = mix(rawAlbedo, max(rawAlbedo, vec3(0.11, 0.12, 0.135)), isSteel * 0.65);
                 }
 
-                // Convert sRGB vertex color to linear space for physically accurate PBR
                 vec3 albedo = pow(rawAlbedo, vec3(2.2));
                 vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
-                // 1. Directional Sun Key Light (Cook-Torrance GGX + Soft PCF Shadow)
                 float nDotL = max(dot(N, sunDir), 0.0);
                 float nDotV = max(dot(N, V), 0.001);
                 float shadow = (uMaterial.w > 0.5) ? computeShadow(vLightSpacePos, nDotL) : 1.0;
@@ -386,7 +390,6 @@ class LitShader {
                 vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
                 vec3 directLight = (kD * albedo / PI + specSun) * uSunColor * nDotL * shadow;
 
-                // 2. Dynamic Real-Time Point Lights (muzzle flashes, explosions, weapon pickups)
                 vec3 pointAccum = vec3(0.0);
                 for (int i = 0; i < 4; i++) {
                     float intensity = uPointLightCol[i].w;
@@ -409,17 +412,14 @@ class LitShader {
                     }
                 }
 
-                // 3. Analytical Sky / Horizon / Ground Bounce IBL (GTA VI rich ambient fill)
-                float hemi = N.y * 0.5 + 0.5;
+                float hemi = dot(N, envUp) * 0.5 + 0.5;
                 vec3 skyDiff = mix(uGroundColor * 1.15, mix(uHorizonColor * 0.65, uZenithColor * 1.25, 0.45), hemi);
-                // Warm sun-side bounce even in shadow so shadows look rich & cinematic, never muddy black
                 float bounceSide = max(dot(N, -sunDir), 0.0) * 0.25 + 0.75;
                 vec3 kS_ibl = fresnelSchlickRoughness(nDotV, F0, roughness);
                 vec3 kD_ibl = (vec3(1.0) - kS_ibl) * (1.0 - metallic);
                 vec3 R = reflect(-V, N);
-                vec3 envSpec = evalEnvReflection(R, sunDir, roughness) * kS_ibl * mix(1.0, 0.42, roughness);
+                vec3 envSpec = evalEnvReflection(R, sunDir, envUp, roughness) * kS_ibl * mix(1.0, 0.42, roughness);
 
-                // Ground contact AO + cavity shading
                 float contactAo = (mode < 0.5)
                     ? (smoothstep(-2.4, 0.8, vWorldPos.y) * 0.18 + 0.82)
                     : (0.78 + 0.22 * hemi);
@@ -428,12 +428,10 @@ class LitShader {
 
                 vec3 lit = directLight + pointAccum + ambient;
 
-                // Hit / muzzle emissive flash (HDR bright so it triggers Bloom!)
                 if (uFlash > 0.001) {
                     lit = mix(lit, vec3(2.4, 1.35, 0.55), clamp(uFlash, 0.0, 1.0));
                 }
 
-                // 4. GTA VI Exponential Height-Aware Aerial Perspective + Sun In-Scattering
                 if (uFogDensity > 0.0001) {
                     vec3 camToFrag = vWorldPos - uCamPos;
                     float dist = length(camToFrag);
@@ -447,7 +445,10 @@ class LitShader {
                 }
 
                 if (uToneMapDirect > 0.5) {
-                    lit = acesToneMap(lit * 1.10);
+                    lit = acesToneMap(lit * 1.12);
+                    float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+                    lit *= mix(vec3(0.95, 0.98, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.15, 0.85, luma));
+                    lit = clamp(mix(vec3(luma), lit, 1.12), 0.0, 1.0);
                     lit = pow(lit, vec3(1.0 / 2.2));
                 }
 
@@ -464,6 +465,7 @@ class LitShader {
         uFlash = GLES30.glGetUniformLocation(programId, "uFlash")
         uMaterial = GLES30.glGetUniformLocation(programId, "uMaterial")
         uSunDir = GLES30.glGetUniformLocation(programId, "uSunDir")
+        uEnvUp = GLES30.glGetUniformLocation(programId, "uEnvUp")
         uSunColor = GLES30.glGetUniformLocation(programId, "uSunColor")
         uZenithColor = GLES30.glGetUniformLocation(programId, "uZenithColor")
         uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
@@ -597,24 +599,19 @@ class CompositeShader {
                 vec3 bloom = texture(uBloomTex, vUv).rgb;
                 vec3 col = (hdr + bloom * uBloomStrength) * uExposure;
 
-                // ACES Filmic Tone Mapping
                 col = acesToneMap(col);
 
-                // Subtle GTA VI cinematic split-toning: warm sunlit highlights, rich cool shadows
                 float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
                 vec3 shadowTint = vec3(0.95, 0.98, 1.05);
                 vec3 highTint   = vec3(1.04, 1.01, 0.96);
                 col *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, luma));
 
-                // Mild contrast punch & vibrance
                 col = clamp(mix(vec3(luma), col, 1.12), 0.0, 1.0);
 
-                // Subtle cinematic optical vignette
                 vec2 vig = vUv * (1.0 - vUv.yx);
                 float vMask = pow(clamp(vig.x * vig.y * 16.0, 0.0, 1.0), 0.14);
                 col *= mix(0.84, 1.0, vMask);
 
-                // Linear to sRGB gamma
                 col = pow(col, vec3(1.0 / 2.2));
                 fragColor = vec4(col, 1.0);
             }

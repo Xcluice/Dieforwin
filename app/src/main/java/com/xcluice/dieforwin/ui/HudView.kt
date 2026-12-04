@@ -8,13 +8,15 @@ import android.view.View
 import com.xcluice.dieforwin.R
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
+import java.util.Locale
 import kotlin.math.*
 
 class HudView(
     context: Context,
     private val world: GameWorld,
     private val onPauseClick: () -> Unit,
-    private val onMuteToggle: () -> Boolean
+    private val onMuteToggle: () -> Unit,
+    private val isMuted: () -> Boolean
 ) : View(context) {
 
     private val dp = resources.displayMetrics.density
@@ -92,8 +94,6 @@ class HudView(
 
     // Normalized custom positions (id -> Pair(nx, ny))
     private val customNormPositions = mutableMapOf<String, Pair<Float, Float>>()
-
-    private var muted = false
 
     private data class ActionBtn(
         val id: String,
@@ -186,7 +186,8 @@ class HudView(
     fun exportLayoutString(): String {
         if (customNormPositions.isEmpty()) return ""
         return customNormPositions.entries.joinToString(";") { (k, v) ->
-            "$k:${String.format("%.4f", v.first)},${String.format("%.4f", v.second)}"
+            // Locale.US: a comma decimal separator would break the "x,y" format on reload.
+            "$k:${String.format(Locale.US, "%.4f", v.first)},${String.format(Locale.US, "%.4f", v.second)}"
         }
     }
 
@@ -345,7 +346,7 @@ class HudView(
                             "reload" -> world.input.reloadRequested = true
                             "pickup" -> world.input.pickupRequested = true
                             "pause" -> onPauseClick()
-                            "mute" -> muted = onMuteToggle()
+                            "mute" -> onMuteToggle()
                         }
                     } else if (tappedSlot != -1 && tappedSlot != world.player.activeSlot) {
                         world.input.swapRequested = true
@@ -608,9 +609,9 @@ class HudView(
         c.drawCircle(cx, cy, rad, strokePaint)
 
         val scale = (rad * 0.86f) / world.map.halfSize
-        for (i in 1 until world.soldiers.size) {
-            val b = world.soldiers[i]
-            if (!b.alive) continue
+        // Iterate (not index): the game thread can swap the roster while we draw.
+        for (b in world.soldiers) {
+            if (b.isPlayer || !b.alive) continue
             val dx = (b.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
             val dy = (b.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
             fillPaint.color = if (b.isRemoteHuman) codGold else Color.rgb(232, 72, 60)
@@ -810,7 +811,7 @@ class HudView(
         "reload" -> iconReload
         "pickup" -> iconPickupGun
         "pause" -> iconPause
-        "mute" -> if (muted) iconSfxOff else iconSfxOn
+        "mute" -> if (isMuted()) iconSfxOff else iconSfxOn
         else -> null
     }
 
@@ -825,7 +826,7 @@ class HudView(
                 || (editMode && selectedEditId == b.id)
                 || (b.id == "scope" && p.aiming)
                 || (b.id == "crouch" && p.crouching)
-                || (b.id == "mute" && muted)
+                || (b.id == "mute" && isMuted())
                 || (b.id == "reload" && p.reloadTimer > 0f)
 
             if (b.id == "fire") {

@@ -5,6 +5,7 @@ import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.OutpostMap
+import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -77,6 +78,35 @@ class LanMultiplayerTest {
             assertEquals(LanMultiplayer.MAX_REMOTE_CLIENTS, hostWorld.soldiers.count { it.isRemoteHuman })
         } finally {
             clients.forEach { it.stop() }
+            host.stop()
+        }
+    }
+
+    @Test fun clientGetsAssignedNameLoadoutAndReloadsOverTcp() {
+        val hostWorld = world()
+        val clientWorld = world()
+        clientWorld.playerLoadout = WeaponType.SNIPER
+        val host = LanMultiplayer(hostWorld)
+        val client = LanMultiplayer(clientWorld)
+        fun tick() { hostWorld.update(0.016f); clientWorld.update(0.016f) }
+        try {
+            host.startHost("SOLDIER", 0, Difficulty.VETERAN, 180)
+            Thread.sleep(200)
+            client.joinHost("127.0.0.1", "SOLDIER")
+            assertTrue("client adopts the de-duplicated name", waitUntil { tick(); clientWorld.player.name == "SOLDIER2" })
+            val remote = hostWorld.soldiers.first { it.isRemoteHuman }
+            assertEquals(WeaponType.SNIPER, remote.activeWeapon.type)
+
+            remote.activeWeapon.ammoInMag = 1
+            assertTrue(waitUntil { tick(); clientWorld.player.activeWeapon.ammoInMag == 1 })
+            clientWorld.input.reloadRequested = true
+            assertTrue("manual reload reaches the host and syncs back", waitUntil {
+                tick()
+                remote.activeWeapon.ammoInMag == WeaponType.SNIPER.magSize &&
+                    clientWorld.player.activeWeapon.ammoInMag == WeaponType.SNIPER.magSize
+            })
+        } finally {
+            client.stop()
             host.stop()
         }
     }

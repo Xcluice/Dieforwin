@@ -104,6 +104,7 @@ class GameRenderer(
         adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
 
         if (world.map.mapVersion != builtMapVersion) {
+            mapMesh.release()
             mapMesh = world.map.buildGpuMesh()
             builtMapVersion = world.map.mapVersion
         }

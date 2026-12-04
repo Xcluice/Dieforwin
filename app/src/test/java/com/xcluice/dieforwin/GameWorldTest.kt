@@ -237,4 +237,50 @@ class GameWorldTest {
         assertEquals("COMMANDER IN CHIEF", maxRank.title)
         assertEquals(1f, RankSystem.progressFraction(99999), 0.0001f)
     }
+
+    @Test fun chosenLoadoutSurvivesRespawn() {
+        val w = newWorld()
+        w.playerLoadout = WeaponType.SNIPER
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
+        w.player.alive = false
+        w.player.respawnTimer = 0f
+        w.update(0.016f)
+        assertTrue(w.player.alive)
+        assertEquals(WeaponType.SNIPER, w.player.activeWeapon.type)
+    }
+
+    @Test fun remotePlayerReloadFinishesOnHost() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
+        w.addRemotePlayer(101, "BOB")
+        w.update(0.016f)
+        val bob = w.soldiers.first { it.id == 101 }
+        bob.activeWeapon.ammoInMag = 3
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, false, false, false, reload = true, slot = 0)
+        step(w, 2.0f)
+        assertEquals(WeaponType.RIFLE.magSize, bob.activeWeapon.ammoInMag)
+    }
+
+    @Test fun remotePlayerCanPickUpWeaponOnHost() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
+        w.addRemotePlayer(101, "BOB")
+        w.update(0.016f)
+        val bob = w.soldiers.first { it.id == 101 }
+        val gun = w.map.pickups.first { it.weaponType == WeaponType.SNIPER }
+        bob.pos.set(gun.x, gun.y - 0.5f, gun.z)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.SNIPER.id, false, false, false, pickup = true, slot = 0)
+        w.update(0.016f)
+        assertEquals(WeaponType.SNIPER, bob.activeWeapon.type)
+    }
+
+    @Test fun pausedHostStillRespawns() {
+        val w = newWorld()
+        w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
+        w.player.alive = false
+        w.player.respawnTimer = 0.1f
+        w.phase = MatchPhase.PAUSED
+        step(w, 0.3f)
+        assertTrue(w.player.alive)
+    }
 }

@@ -48,11 +48,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.11.1
-          name: Dieforwin v1.11.1 — Instant Single-Tap Deploy / Play Fix
+          tag_name: v1.11.2
+          name: Dieforwin v1.11.2 — Bug Fixes
           body: |
-            - Mini Militia DA2 Rank System: Added all 23 authentic Doodle Army 2 military ranks (Private to Commander in Chief) with custom procedural military insignia badges (chevrons, rockers, warrant/officer bars, oak leaves, colonel eagle, 1–5 general stars, and Commander crown)
-            - Authentic DA2 EXP Progression: Earn +1 EXP per kill, +10 EXP per finished match, and +5 EXP win bonus with live EXP progress bars on the Home Lobby, Match Over scoreboard, PROMOTED callouts, and a full 23-rank Service Record screen
-            - Instant Single-Tap Deploy/Play Fix: Fixed syncOverlays() reading stale world.phase before glView.queueEvent started the match, which left the menu overlay stuck on screen while the match ran in the background until tapped a second time
-            - Bot Balance: Removed grenade throwing and melee attacks from bots so bots fight strictly with firearms
+            - LAN: joined players can now reload, pick up guns and collect supply crates
+            - LAN: correct VICTORY/DEFEAT when two players share a callsign; EXP counts after every host rematch
+            - LAN: pause-menu Restart now restarts for the host; Room Full and disconnects return to the lobby with a message
+            - Loadout: your chosen primary weapon now stays after respawn
+            - Back button pauses or goes back instead of closing the game
+            - Fixed a minimap crash risk, HUD layout not saving in some languages, and the sound icon getting out of sync
           files: Dieforwin-release.apk

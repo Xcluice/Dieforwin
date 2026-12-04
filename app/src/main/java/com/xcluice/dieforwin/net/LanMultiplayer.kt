@@ -15,6 +15,7 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -69,7 +70,8 @@ class LanMultiplayer(
             Thread({
                 try {
                     while (alive) {
-                        val f = q.take()
+                        // Timed poll so the thread exits after close() instead of blocking forever.
+                        val f = q.poll(500, TimeUnit.MILLISECONDS) ?: continue
                         out.writeInt(f.size)
                         out.write(f)
                         out.flush()
@@ -334,6 +336,9 @@ class LanMultiplayer(
             val dis = DataInputStream(ByteArrayInputStream(buf, 1, buf.size - 1))
             if (dis.readUTF() != MAGIC_BEACON) { c.close(); return }
             val rawName = dis.readUTF()
+            val loadoutId = if (dis.available() >= 1) dis.readUnsignedByte() else WeaponType.RIFLE.id
+            val loadout = WeaponType.values().firstOrNull { it.id == loadoutId && it != WeaponType.PISTOL }
+                ?: WeaponType.RIFLE
 
             val accepted = synchronized(this) {
                 if (clients.count { it.alive } >= MAX_REMOTE_CLIENTS) {
@@ -354,7 +359,7 @@ class LanMultiplayer(
             }
 
             s.soTimeout = 8000
-            world.addRemotePlayer(c.soldierId, c.name)
+            world.addRemotePlayer(c.soldierId, c.name, loadout)
             c.send(frame(PKT_ACCEPT) {
                 it.writeInt(c.soldierId)
                 it.writeInt(sessionToken)
@@ -383,9 +388,13 @@ class LanMultiplayer(
                         val firing = (flags and 4) != 0
                         val melee = (flags and 8) != 0
                         val grenade = (flags and 16) != 0
+                        val reload = (flags and 32) != 0
+                        val pickup = (flags and 64) != 0
+                        val slot = if (d.available() >= 1) d.readUnsignedByte() else -1
                         world.applyRemoteClientState(
                             c.soldierId, x, y, z, yaw, pitch,
-                            crouching, aiming, weaponId, firing, melee, grenade
+                            crouching, aiming, weaponId, firing, melee, grenade,
+                            reload, pickup, slot
                         )
                     }
                     PKT_LEAVE -> {
@@ -417,7 +426,6 @@ class LanMultiplayer(
 
         Thread({
             var conn: LanConn? = null
-            var rejectedFull = false
             try {
                 val s = Socket()
                 s.connect(InetSocketAddress(connectedHostIp, GAME_PORT), 3500)
@@ -430,6 +438,7 @@ class LanMultiplayer(
                 c.send(frame(PKT_JOIN) {
                     it.writeUTF(MAGIC_BEACON)
                     it.writeUTF(localPlayerName)
+                    it.writeByte(world.playerLoadout.id)
                 }, droppable = false)
 
                 Thread({
@@ -449,17 +458,14 @@ class LanMultiplayer(
                     val b = ByteArray(n)
                     c.inp.readFully(b)
                     handleClientIncoming(b, b.size)
-                    if (statusText == "ROOM FULL") {
-                        rejectedFull = true
-                        break
-                    }
+                    if (statusText == "ROOM FULL") break
                 }
             } catch (_: Throwable) {
                 if (statusText != "ROOM FULL") {
                     statusText = if (localAssignedId >= 0) "HOST DISCONNECTED" else "CONNECTION FAILED"
                 }
             } finally {
-                val unexpectedDrop = running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && !rejectedFull
+                val unexpectedDrop = running.get() && sessionGen.get() == gen && role == NetRole.CLIENT
                 if (conn != null && clientToken != 0) {
                     try {
                         conn.send(frame(PKT_LEAVE) { it.writeInt(clientToken) }, droppable = false)
@@ -468,7 +474,7 @@ class LanMultiplayer(
                 conn?.close()
                 if (sessionGen.get() == gen) toHost = null
                 if (unexpectedDrop) {
-                    if (statusText != "CONNECTION FAILED") statusText = "HOST DISCONNECTED"
+                    if (statusText != "CONNECTION FAILED" && statusText != "ROOM FULL") statusText = "HOST DISCONNECTED"
                     onHostDisconnected?.invoke()
                 }
             }
@@ -506,8 +512,11 @@ class LanMultiplayer(
         if (world.consumeNetFireFlag()) flags = flags or 4
         if (world.consumeNetMeleeFlag()) flags = flags or 8
         if (world.consumeNetGrenadeFlag()) flags = flags or 16
+        if (world.consumeNetReloadFlag()) flags = flags or 32
+        if (world.consumeNetPickupFlag()) flags = flags or 64
         dos.writeByte(flags)
         dos.writeByte(p.activeWeapon.type.id)
+        dos.writeByte(p.activeSlot)
     }
 
     private fun encodeSnapshot(): ByteArray = frame(PKT_SNAPSHOT) { dos ->

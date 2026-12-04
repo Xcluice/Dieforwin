@@ -1,6 +1,7 @@
 package com.xcluice.dieforwin
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -27,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import com.xcluice.dieforwin.engine.GameRenderer
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.game.ArenaType
@@ -36,7 +38,6 @@ import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.MatchExpResult
 import com.xcluice.dieforwin.game.OutpostMap
 import com.xcluice.dieforwin.game.RankSystem
-import com.xcluice.dieforwin.game.WeaponSlot
 import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
 import com.xcluice.dieforwin.net.NetRole
@@ -129,6 +130,8 @@ class MainActivity : Activity() {
     private var settingsMenuOpen = false
     private var customizeHudOpen = false
     private var savedLayoutBackup = ""
+    private var forceUpdateShown = false
+    private lateinit var pauseRestartBtn: TextView
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val lanRefreshRunnable = object : Runnable {
@@ -162,8 +165,11 @@ class MainActivity : Activity() {
         lan = LanMultiplayer(world, this).apply {
             onHostDisconnected = {
                 runOnUiThread {
+                    val reason = statusText
+                    stop()
                     hudView.clearAllInputs()
-                    world.lanBannerText = "HOST DISCONNECTED"
+                    world.lanBannerText = ""
+                    Toast.makeText(this@MainActivity, reason, Toast.LENGTH_LONG).show()
                     pendingTargetPhase = MatchPhase.MENU
                     glView.queueEvent {
                         world.phase = MatchPhase.MENU
@@ -193,6 +199,11 @@ class MainActivity : Activity() {
                             lastObservedPhase = world.phase
                         }
                     } else if (world.phase != lastObservedPhase) {
+                        // LAN host started a new round: let the next result count towards career stats.
+                        if (lastObservedPhase == MatchPhase.MATCH_OVER && world.phase == MatchPhase.PLAYING) {
+                            matchStatsRecorded = false
+                            lastMatchExpResult = null
+                        }
                         lastObservedPhase = world.phase
                         syncOverlays()
                     }
@@ -205,18 +216,12 @@ class MainActivity : Activity() {
         hudView = HudView(
             context = this,
             world = world,
-            onPauseClick = {
-                hudView.clearAllInputs()
-                pendingTargetPhase = null
-                world.phase = MatchPhase.PAUSED
-                lastObservedPhase = MatchPhase.PAUSED
-                syncOverlays()
-            },
+            onPauseClick = { pauseMatch() },
             onMuteToggle = {
                 sound.muted = !sound.muted
                 refreshDynamicLabels()
-                sound.muted
-            }
+            },
+            isMuted = { sound.muted }
         ).apply {
             cameraSensitivity = prefs.getFloat("cam_sensitivity", 1.0f).coerceIn(0.30f, 2.50f)
             importLayoutString(prefs.getString("hud_layout_v1", "") ?: "")
@@ -393,9 +398,8 @@ class MainActivity : Activity() {
         pendingTargetPhase = MatchPhase.PLAYING
         glView.queueEvent {
             world.map.loadArena(arena)
+            world.playerLoadout = primary
             world.startNewMatch(diff, dur)
-            world.player.slots[0] = WeaponSlot(primary)
-            world.player.activeSlot = 0
             pendingTargetPhase = null
         }
         lastObservedPhase = MatchPhase.PLAYING
@@ -408,6 +412,7 @@ class MainActivity : Activity() {
         lan.startDiscoveryListener()
         refreshDynamicLabels()
         syncOverlays()
+        uiHandler.removeCallbacks(lanRefreshRunnable)
         uiHandler.post(lanRefreshRunnable)
     }
 
@@ -809,14 +814,7 @@ class MainActivity : Activity() {
         bar.addView(ghostButton("RESET", 11.5f, colMuted, null) {
             hudView.resetLayoutToDefaults()
         }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
-        bar.addView(ghostButton("CANCEL", 11.5f, colCrimson, null) {
-            hudView.importLayoutString(savedLayoutBackup)
-            hudView.editMode = false
-            customizeHudOpen = false
-            settingsMenuOpen = true
-            refreshDynamicLabels()
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        bar.addView(ghostButton("CANCEL", 11.5f, colCrimson, null) { cancelHudEdit() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
         bar.addView(ghostButton("SAVE ▸", 12.5f, colGold, colGold) {
             prefs.edit().putString("hud_layout_v1", hudView.exportLayoutString()).apply()
             hudView.editMode = false
@@ -991,9 +989,8 @@ class MainActivity : Activity() {
             pendingTargetPhase = MatchPhase.PLAYING
             glView.queueEvent {
                 world.map.loadArena(arena)
+                world.playerLoadout = primary
                 lan.startHost(callsign, bots, diff, dur)
-                world.player.slots[0] = WeaponSlot(primary)
-                world.player.activeSlot = 0
                 pendingTargetPhase = null
             }
             lastObservedPhase = MatchPhase.PLAYING
@@ -1019,9 +1016,8 @@ class MainActivity : Activity() {
                 val primary = selectedPrimary
                 pendingTargetPhase = MatchPhase.PLAYING
                 glView.queueEvent {
+                    world.playerLoadout = primary
                     lan.joinHost(ip, callsign)
-                    world.player.slots[0] = WeaponSlot(primary)
-                    world.player.activeSlot = 0
                     pendingTargetPhase = null
                 }
                 lastObservedPhase = MatchPhase.PLAYING
@@ -1063,9 +1059,8 @@ class MainActivity : Activity() {
                 val primary = selectedPrimary
                 pendingTargetPhase = MatchPhase.PLAYING
                 glView.queueEvent {
+                    world.playerLoadout = primary
                     lan.joinHost(r.hostIp, callsign)
-                    world.player.slots[0] = WeaponSlot(primary)
-                    world.player.activeSlot = 0
                     pendingTargetPhase = null
                 }
                 lastObservedPhase = MatchPhase.PLAYING
@@ -1182,12 +1177,7 @@ class MainActivity : Activity() {
         col.addView(pauseTelemetry, LinearLayout.LayoutParams(-2, -2))
         col.addView(View(this).apply { setBackgroundColor(colGold) }, LinearLayout.LayoutParams(dp(44), dp(2)).apply { bottomMargin = dp(16) })
 
-        col.addView(ghostButton("RESUME ▸", 15f, colGold, colGold) {
-            pendingTargetPhase = null
-            world.phase = MatchPhase.PLAYING
-            lastObservedPhase = MatchPhase.PLAYING
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+        col.addView(ghostButton("RESUME ▸", 15f, colGold, colGold) { resumeMatch() }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
 
         val midRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         pauseViewBtn = cleanText("CAM · 1P FPS", 12f, colText, true).apply {
@@ -1204,25 +1194,15 @@ class MainActivity : Activity() {
         col.addView(midRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(10) })
 
         val botRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        botRow.addView(ghostButton("RESTART", 11.5f, colMuted, null) {
-            if (lan.role == NetRole.OFFLINE) {
-                launchOfflineMatch()
-            } else {
-                pendingTargetPhase = null
-                world.phase = MatchPhase.PLAYING
-                lastObservedPhase = MatchPhase.PLAYING
-                syncOverlays()
+        pauseRestartBtn = ghostButton("RESTART", 11.5f, colMuted, null) {
+            when (lan.role) {
+                NetRole.OFFLINE -> launchOfflineMatch()
+                NetRole.HOST -> restartLanMatch()
+                NetRole.CLIENT -> Unit
             }
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
-        botRow.addView(ghostButton("QUIT", 11.5f, colCrimson, null) {
-            lan.stop()
-            hudView.clearAllInputs()
-            world.lanBannerText = ""
-            pendingTargetPhase = null
-            world.phase = MatchPhase.MENU
-            lastObservedPhase = MatchPhase.MENU
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2))
+        }
+        botRow.addView(pauseRestartBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(24) })
+        botRow.addView(ghostButton("QUIT", 11.5f, colCrimson, null) { quitToLobby() }, LinearLayout.LayoutParams(-2, -2))
         col.addView(botRow, LinearLayout.LayoutParams(-2, -2))
 
         wrap.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -1284,15 +1264,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(dp(420), dp(116)).apply { bottomMargin = dp(12) })
 
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) {
-            lan.stop()
-            hudView.clearAllInputs()
-            world.lanBannerText = ""
-            pendingTargetPhase = null
-            world.phase = MatchPhase.MENU
-            lastObservedPhase = MatchPhase.MENU
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(28) })
+        btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) { quitToLobby() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(28) })
         playAgainBtn = ghostButton("PLAY AGAIN ▸", 14f, colGold, colGold) {
             if (lan.role == NetRole.CLIENT) return@ghostButton
             hudView.clearAllInputs()
@@ -1305,6 +1277,7 @@ class MainActivity : Activity() {
             val primary = selectedPrimary
             pendingTargetPhase = MatchPhase.PLAYING
             glView.queueEvent {
+                world.playerLoadout = primary
                 if (lan.role == NetRole.HOST) {
                     lan.restartHostMatch(bots, diff, dur)
                 } else {
@@ -1312,8 +1285,6 @@ class MainActivity : Activity() {
                     world.map.loadArena(arena)
                     world.startNewMatch(diff, dur)
                 }
-                world.player.slots[0] = WeaponSlot(primary)
-                world.player.activeSlot = 0
                 pendingTargetPhase = null
             }
             lastObservedPhase = MatchPhase.PLAYING
@@ -1423,13 +1394,97 @@ class MainActivity : Activity() {
         col.addView(scroll, LinearLayout.LayoutParams(dp(400), dp(110)).apply { bottomMargin = dp(14) })
 
         col.addView(ghostButton("DOWNLOAD APK ▸", 14f, colGold, colGold) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this@MainActivity, "No browser found to download the update", Toast.LENGTH_LONG).show()
+            }
         }, LinearLayout.LayoutParams(-2, -2))
 
         wrap.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        forceUpdateShown = true
         wrap.alpha = 0f
         rootLayout.addView(wrap, FrameLayout.LayoutParams(-1, -1))
         wrap.animate().alpha(1f).setDuration(220).start()
+    }
+
+    private fun pauseMatch() {
+        hudView.clearAllInputs()
+        pendingTargetPhase = null
+        world.phase = MatchPhase.PAUSED
+        lastObservedPhase = MatchPhase.PAUSED
+        syncOverlays()
+    }
+
+    private fun resumeMatch() {
+        pendingTargetPhase = null
+        world.phase = MatchPhase.PLAYING
+        lastObservedPhase = MatchPhase.PLAYING
+        syncOverlays()
+    }
+
+    private fun quitToLobby() {
+        lan.stop()
+        hudView.clearAllInputs()
+        world.lanBannerText = ""
+        pendingTargetPhase = null
+        world.phase = MatchPhase.MENU
+        lastObservedPhase = MatchPhase.MENU
+        syncOverlays()
+    }
+
+    private fun restartLanMatch() {
+        hudView.clearAllInputs()
+        matchStatsRecorded = false
+        lastMatchExpResult = null
+        val bots = lanBotCount
+        val diff = selectedDifficulty
+        val dur = selectedDurationSec
+        val primary = selectedPrimary
+        pendingTargetPhase = MatchPhase.PLAYING
+        glView.queueEvent {
+            world.playerLoadout = primary
+            lan.restartHostMatch(bots, diff, dur)
+            pendingTargetPhase = null
+        }
+        lastObservedPhase = MatchPhase.PLAYING
+        syncOverlays()
+    }
+
+    private fun cancelHudEdit() {
+        hudView.importLayoutString(savedLayoutBackup)
+        hudView.editMode = false
+        customizeHudOpen = false
+        settingsMenuOpen = true
+        refreshDynamicLabels()
+        syncOverlays()
+    }
+
+    /** System back steps out of the current screen instead of closing the game mid-match. */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val phase = pendingTargetPhase ?: world.phase
+        when {
+            forceUpdateShown -> @Suppress("DEPRECATION") super.onBackPressed()
+            phase == MatchPhase.PLAYING -> pauseMatch()
+            phase == MatchPhase.PAUSED -> resumeMatch()
+            phase == MatchPhase.MATCH_OVER -> quitToLobby()
+            customizeHudOpen -> cancelHudEdit()
+            settingsMenuOpen || loadoutMenuOpen || ranksMenuOpen || lanMenuOpen -> {
+                if (lanMenuOpen) {
+                    clearKeyboardFocus()
+                    lan.stop()
+                }
+                if (settingsMenuOpen) prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
+                settingsMenuOpen = false
+                loadoutMenuOpen = false
+                ranksMenuOpen = false
+                lanMenuOpen = false
+                refreshDynamicLabels()
+                syncOverlays()
+            }
+            else -> @Suppress("DEPRECATION") super.onBackPressed()
+        }
     }
 
     private fun syncOverlays() {
@@ -1456,6 +1511,8 @@ class MainActivity : Activity() {
         if (paused) {
             pauseTelemetry.text = "${world.map.arenaType.displayName} · KILLS ${world.playerOrNull?.kills ?: 0} · ${formatClock(world.matchTimeRemaining)} · ${world.playerOrNull?.activeWeapon?.type?.shortName ?: ""}"
             refreshDynamicLabels()
+            // Only the host can restart a LAN round.
+            pauseRestartBtn.visibility = if (lan.role == NetRole.CLIENT) View.GONE else View.VISIBLE
         }
         animateVisibility(pauseOverlay, paused)
 

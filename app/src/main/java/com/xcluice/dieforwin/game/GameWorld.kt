@@ -67,7 +67,8 @@ data class SoldierEntity(
     var aiLastX: Float = 0f,
     var aiLastZ: Float = 0f,
     var hitSeq: Int = 0,
-    var killSeq: Int = 0
+    var killSeq: Int = 0,
+    var loadout: WeaponType = WeaponType.RIFLE
 ) {
     val activeWeapon: WeaponSlot get() = slots[activeSlot]
     val eyeHeight: Float get() = if (crouching) 1.12f else 1.56f
@@ -113,7 +114,8 @@ private class PendingRemote(
     val yaw: Float, val pitch: Float,
     val crouching: Boolean, val aiming: Boolean,
     val weaponId: Int,
-    val firing: Boolean, val melee: Boolean, val grenade: Boolean
+    val firing: Boolean, val melee: Boolean, val grenade: Boolean,
+    val reload: Boolean, val pickup: Boolean, val slot: Int
 )
 
 data class LiveGrenade(
@@ -274,6 +276,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile private var netFireFlag = false
     @Volatile private var netMeleeFlag = false
     @Volatile private var netGrenadeFlag = false
+    @Volatile private var netReloadFlag = false
+    @Volatile private var netPickupFlag = false
+    /** Primary weapon chosen on the Loadout screen; used on every (re)spawn of the local player. */
+    @Volatile var playerLoadout: WeaponType = WeaponType.RIFLE
+    /** LAN client: adopt the host's spawn position and weapon on the next snapshot that includes us. */
+    private var needsHostSync = false
     private var lastClientExplosionCount = 0
 
     val camPos = Vec3(0f, 12f, 24f)
@@ -342,6 +350,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         difficulty = diff
         matchDurationSec = durationSec.coerceAtLeast(60).toFloat()
         input.clearAll()
+        clearNetworkQueues()
         setupRoster("YOU", 5)
         phase = MatchPhase.PLAYING
     }
@@ -352,6 +361,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         difficulty = diff
         matchDurationSec = durationSec.coerceAtLeast(60).toFloat()
         input.clearAll()
+        clearNetworkQueues()
+        lanBannerText = ""
         setupRoster(hostName, botCount)
         phase = MatchPhase.PLAYING
     }
@@ -375,12 +386,27 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         isLanHostMode = false
         lastClientExplosionCount = 0
         input.clearAll()
+        clearNetworkQueues()
+        needsHostSync = true
         setupRoster(playerName, 0)
         phase = MatchPhase.PLAYING
     }
 
-    fun addRemotePlayer(remoteId: Int, name: String) {
-        pendingOps.add { doAddRemotePlayer(remoteId, name) }
+    /** Drops anything still queued from a previous session so it cannot leak into the new one. */
+    private fun clearNetworkQueues() {
+        pendingOps.clear()
+        pendingSnapshot.set(null)
+        synchronized(pendingRemote) { pendingRemote.clear() }
+        remoteLastNs.clear()
+        netFireFlag = false
+        netMeleeFlag = false
+        netGrenadeFlag = false
+        netReloadFlag = false
+        netPickupFlag = false
+    }
+
+    fun addRemotePlayer(remoteId: Int, name: String, loadout: WeaponType = WeaponType.RIFLE) {
+        pendingOps.add { doAddRemotePlayer(remoteId, name, loadout) }
     }
 
     fun removeRemotePlayer(remoteId: Int) {
@@ -393,7 +419,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         yaw: Float, pitch: Float,
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
-        firing: Boolean, melee: Boolean, grenade: Boolean
+        firing: Boolean, melee: Boolean, grenade: Boolean,
+        reload: Boolean = false, pickup: Boolean = false, slot: Int = -1
     ) {
         synchronized(pendingRemote) {
             val prev = pendingRemote[remoteId]
@@ -401,7 +428,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 x, y, z, yaw, pitch, crouching, aiming, weaponId,
                 firing || (prev?.firing == true),
                 melee || (prev?.melee == true),
-                grenade || (prev?.grenade == true)
+                grenade || (prev?.grenade == true),
+                reload || (prev?.reload == true),
+                pickup || (prev?.pickup == true),
+                slot
             )
         }
     }
@@ -439,13 +469,16 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 st.weaponId,
                 allowCombat && st.firing,
                 allowCombat && st.melee,
-                allowCombat && st.grenade
+                allowCombat && st.grenade,
+                allowCombat && st.reload,
+                allowCombat && st.pickup,
+                st.slot
             )
         }
         pendingSnapshot.getAndSet(null)?.invoke()
     }
 
-    private fun doAddRemotePlayer(remoteId: Int, name: String) {
+    private fun doAddRemotePlayer(remoteId: Int, name: String, loadout: WeaponType) {
         if (soldiers.any { it.id == remoteId }) return
         val s = SoldierEntity(
             id = remoteId,
@@ -454,7 +487,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             isRemoteHuman = true,
             tintR = 0.95f,
             tintG = 0.86f,
-            tintB = 0.30f
+            tintB = 0.30f,
+            loadout = loadout
         )
         respawnSoldier(s)
         soldiers.add(s)
@@ -474,7 +508,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         yaw: Float, pitch: Float,
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
-        firing: Boolean, melee: Boolean, grenade: Boolean
+        firing: Boolean, melee: Boolean, grenade: Boolean,
+        reload: Boolean, pickup: Boolean, slot: Int
     ) {
         val s = soldiers.firstOrNull { it.id == remoteId } ?: return
         if (!s.alive) {
@@ -515,12 +550,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.aiming = aiming
 
         // Weapon switching only between what the soldier actually carries (no free refills / free snipers).
-        val slotIdx = s.slots.indexOfFirst { it.type.id == weaponId }
+        val slotIdx = if (slot in s.slots.indices) slot else s.slots.indexOfFirst { it.type.id == weaponId }
         if (slotIdx >= 0 && slotIdx != s.activeSlot) {
             s.activeSlot = slotIdx
             s.reloadTimer = 0f
         }
 
+        if (pickup) {
+            // Wider radius than the local player: the client's position leads the host's by a few frames.
+            nearestWeaponPickup(s, 12.25f)?.let { takeWeapon(s, it) }
+        }
+        if (reload) startReload(s)
         if (firing) tryFireWeapon(s)
         if (melee) performMelee(s)
         if (grenade) throwGrenade(s)
@@ -538,6 +578,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val v = netGrenadeFlag; netGrenadeFlag = false; return v
     }
 
+    fun consumeNetReloadFlag(): Boolean {
+        val v = netReloadFlag; netReloadFlag = false; return v
+    }
+
+    fun consumeNetPickupFlag(): Boolean {
+        val v = netPickupFlag; netPickupFlag = false; return v
+    }
+
     fun snapshotSoldiers(): List<SoldierEntity> = ArrayList(soldiers)
     fun snapshotKillFeed(): List<KillFeedEntry> = killFeed.snapshot()
 
@@ -552,9 +600,18 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         remoteGrenades: List<Vec3>,
         remoteExplosions: List<ExplosionFx>
     ) {
+        // A snapshot that arrives after the player left must not revive the match.
+        if (!isLanClientMode || phase == MatchPhase.MENU) return
         val arenas = ArenaType.values()
         if (arenaOrd in arenas.indices && map.arenaType.ordinal != arenaOrd) {
             map.loadArena(arenas[arenaOrd])
+        }
+        // The clock only jumps upwards when the host started a new round.
+        val newRound = phaseOrd == MatchPhase.PLAYING.ordinal &&
+            (phase == MatchPhase.MATCH_OVER || timeRem > matchTimeRemaining + 5f)
+        if (newRound) {
+            needsHostSync = true
+            resetMomentum()
         }
         matchTimeRemaining = timeRem
         winnerName = winner
@@ -569,6 +626,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         for (rs in remoteStates) {
             if (rs.id == localId) {
                 val p = player
+                p.name = rs.name // the host may have renamed us to keep names unique
                 val wasAlive = p.alive
                 if (rs.hp < p.hp) damageVignette = min(1f, damageVignette + 0.45f)
                 if (rs.killSeq > p.killSeq) {
@@ -590,7 +648,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 p.deaths = rs.deaths
                 p.hitFlash = rs.hitFlash
                 p.grenades = rs.grenades
-                if (rs.ammoInMag >= 0) {
+                if (rs.ammoInMag >= 0 && rs.weaponId == p.activeWeapon.type.id) {
                     p.activeWeapon.ammoInMag = rs.ammoInMag
                     p.activeWeapon.ammoReserve = rs.ammoReserve
                 }
@@ -601,7 +659,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     input.crouching = false
                     input.firing = false
                     input.clearOneShots()
-                } else if (!wasAlive && rs.alive) {
+                } else if (rs.alive && (!wasAlive || needsHostSync)) {
+                    needsHostSync = false
                     p.pos.set(rs.pos)
                     p.vel.set(0f, 0f, 0f)
                     p.reloadTimer = 0f
@@ -679,6 +738,16 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         hitMarkerHeadshot = false
         damageVignette = 0f
         camShake = 0f
+        resetMomentum()
+        for (p in map.pickups) p.cooldown = 0f
+        for ((i, s) in soldiers.withIndex()) {
+            s.kills = 0
+            s.deaths = 0
+            respawnSoldier(s, i % map.spawnPoints.size)
+        }
+    }
+
+    private fun resetMomentum() {
         currentStreak = 0
         bestStreak = 0
         multiKillCount = 0
@@ -694,12 +763,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         wasPlayerLeading = false
         announcedFinal30 = false
         lastCountdownSec = -1
-        for (p in map.pickups) p.cooldown = 0f
-        for ((i, s) in soldiers.withIndex()) {
-            s.kills = 0
-            s.deaths = 0
-            respawnSoldier(s, i % map.spawnPoints.size)
-        }
     }
 
     private fun respawnSoldier(s: SoldierEntity, forcedIndex: Int = -1) {
@@ -727,7 +790,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.grenades = if (s.isPlayer || s.isRemoteHuman) 3 else 0
         s.activeSlot = 0
         s.slots[0] = WeaponSlot(
-            if (s.isPlayer || s.isRemoteHuman) WeaponType.RIFLE
+            if (s.isPlayer) playerLoadout
+            else if (s.isRemoteHuman) s.loadout
             else listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)]
         )
         s.slots[1] = WeaponSlot(WeaponType.PISTOL)
@@ -797,7 +861,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (!hostPausedLan) {
             updatePlayer(dt)
         } else {
-            stepSoldierTimersOnly(player, dt)
+            val host = player
+            if (host.alive) {
+                stepSoldierTimersOnly(host, dt)
+            } else {
+                host.respawnTimer -= dt
+                if (host.respawnTimer <= 0f) respawnSoldier(host)
+            }
         }
 
         if (isLanClientMode) smoothRemoteSoldiers(dt)
@@ -811,6 +881,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                         if (s.respawnTimer <= 0f) respawnSoldier(s)
                     } else {
                         stepSoldierTimersOnly(s, dt)
+                        collectSupplies(s)
                     }
                 } else {
                     updateBot(s, dt)
@@ -910,6 +981,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
         if (input.reloadRequested) {
             input.reloadRequested = false
+            if (isLanClientMode) netReloadFlag = true
             startReload(p)
         }
 
@@ -1130,6 +1202,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (s.timeSinceDamaged > 4.0f && s.hp < s.maxHp) {
             s.hp = min(s.maxHp, s.hp + 12f * dt)
         }
+
+        if (s.reloadTimer > 0f) {
+            s.reloadTimer -= dt
+            if (s.reloadTimer <= 0f) {
+                val w = s.activeWeapon
+                val need = w.type.magSize - w.ammoInMag
+                val take = min(need, w.ammoReserve)
+                w.ammoInMag += take
+                w.ammoReserve -= take
+            }
+        }
     }
 
     private fun stepSoldierPhysicsAndTimers(s: SoldierEntity, dt: Float) {
@@ -1143,59 +1226,57 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
         stepSoldierTimersOnly(s, dt)
 
-        if (s.reloadTimer > 0f) {
-            s.reloadTimer -= dt
-            if (s.reloadTimer <= 0f) {
-                val w = s.activeWeapon
-                val need = w.type.magSize - w.ammoInMag
-                val take = min(need, w.ammoReserve)
-                w.ammoInMag += take
-                w.ammoReserve -= take
-            }
-        }
+        collectSupplies(s)
 
-        var closestWeaponPk: PickupSpawn? = null
-        var closestWeaponDistSq = 6.76f // 2.6m manual pickup radius
-        for (pk in map.pickups) {
-            if (pk.cooldown > 0f) continue
-            val dx = s.pos.x - pk.x
-            val dy = (s.pos.y + 0.9f) - pk.y
-            val dz = s.pos.z - pk.z
-            val d2 = dx * dx + dy * dy + dz * dz
-            if (pk.weaponType == null) {
-                val needsGrenade = (s.isPlayer || s.isRemoteHuman) && s.grenades < 3
-                if (d2 < 2.4f && (s.hp < s.maxHp || needsGrenade || s.activeWeapon.ammoReserve < s.activeWeapon.type.reserveMax)) {
-                    if (!isLanClientMode) s.hp = min(s.maxHp, s.hp + 55f)
-                    if (s.isPlayer || s.isRemoteHuman) s.grenades = min(3, s.grenades + 1)
-                    s.activeWeapon.ammoReserve = s.activeWeapon.type.reserveMax
-                    pk.cooldown = 14f
-                    if (s.isPlayer) sound.playPickup()
-                }
-            } else if (s.isPlayer) {
-                if (d2 < closestWeaponDistSq) {
-                    closestWeaponDistSq = d2
-                    closestWeaponPk = pk
-                }
-            } else if (d2 < 2.2f) {
-                // Bots still pick up weapons when walking over them
-                s.slots[s.activeSlot] = WeaponSlot(pk.weaponType)
-                s.reloadTimer = 0f
-                pk.cooldown = 18f
-            }
-        }
         if (s.isPlayer) {
-            nearbyWeaponPickup = closestWeaponPk
+            val closest = nearestWeaponPickup(s, 6.76f) // 2.6m manual pickup radius
+            nearbyWeaponPickup = closest
             if (input.pickupRequested) {
                 input.pickupRequested = false
-                val pk = closestWeaponPk
-                if (pk != null && pk.weaponType != null && pk.cooldown <= 0f) {
-                    s.slots[s.activeSlot] = WeaponSlot(pk.weaponType)
-                    s.reloadTimer = 0f
-                    pk.cooldown = 18f
+                if (closest != null) {
+                    takeWeapon(s, closest)
+                    if (isLanClientMode) netPickupFlag = true
                     nearbyWeaponPickup = null
                     sound.playPickup()
-                    killFeed.push("PICKED UP ${pk.weaponType.shortName}", 2.6f, true)
+                    killFeed.push("PICKED UP ${closest.weaponType!!.shortName}", 2.6f, true)
                 }
+            }
+        } else if (!s.isRemoteHuman) {
+            // Bots still pick up weapons when walking over them
+            nearestWeaponPickup(s, 2.2f)?.let { takeWeapon(s, it) }
+        }
+    }
+
+    private fun distSqToPickup(s: SoldierEntity, pk: PickupSpawn): Float {
+        val dx = s.pos.x - pk.x
+        val dy = (s.pos.y + 0.9f) - pk.y
+        val dz = s.pos.z - pk.z
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    private fun nearestWeaponPickup(s: SoldierEntity, maxDistSq: Float): PickupSpawn? =
+        map.pickups
+            .filter { it.weaponType != null && it.cooldown <= 0f && distSqToPickup(s, it) < maxDistSq }
+            .minByOrNull { distSqToPickup(s, it) }
+
+    private fun takeWeapon(s: SoldierEntity, pk: PickupSpawn) {
+        val type = pk.weaponType ?: return
+        s.slots[s.activeSlot] = WeaponSlot(type)
+        s.reloadTimer = 0f
+        pk.cooldown = 18f
+    }
+
+    /** Health / ammo / grenade crates are collected just by walking over them. */
+    private fun collectSupplies(s: SoldierEntity) {
+        for (pk in map.pickups) {
+            if (pk.cooldown > 0f || pk.weaponType != null || distSqToPickup(s, pk) >= 2.4f) continue
+            val needsGrenade = (s.isPlayer || s.isRemoteHuman) && s.grenades < 3
+            if (s.hp < s.maxHp || needsGrenade || s.activeWeapon.ammoReserve < s.activeWeapon.type.reserveMax) {
+                if (!isLanClientMode) s.hp = min(s.maxHp, s.hp + 55f)
+                if (s.isPlayer || s.isRemoteHuman) s.grenades = min(3, s.grenades + 1)
+                s.activeWeapon.ammoReserve = s.activeWeapon.type.reserveMax
+                pk.cooldown = 14f
+                if (s.isPlayer) sound.playPickup()
             }
         }
     }

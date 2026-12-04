@@ -23,22 +23,14 @@ data class LanRoomInfo(
     val hostName: String,
     val playerCount: Int,
     val maxPlayers: Int,
-    val lastSeenMs: Long
+    val lastSeenMs: Long,
+    val arenaOrd: Int = 0
 )
 
 enum class NetRole {
     OFFLINE, HOST, CLIENT
 }
 
-/**
- * Jetstrike-style LAN multiplayer:
- * - Framed TCP (ServerSocket + tcpNoDelay Socket, [int len][byte type][payload]) with a dedicated
- *   writer thread & bounded LinkedBlockingQueue where snapshots are droppable so slow clients never
- *   stall the host.
- * - Generation counter (sessionGen) prevents duplicate threads across restarts.
- * - restartHostMatch() restarts the round without kicking connected clients.
- * - Syncs arenaType, grenades, explosions, authoritative ammo, and hit/kill feedback.
- */
 class LanMultiplayer(
     private val world: GameWorld,
     private val context: Context? = null
@@ -61,6 +53,7 @@ class LanMultiplayer(
         private val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 8192))
         val inp = DataInputStream(BufferedInputStream(sock.getInputStream(), 8192))
         private val q = LinkedBlockingQueue<ByteArray>(24)
+        private val writeLock = Any()
         @Volatile var alive = true
         @Volatile var soldierId = -1
         @Volatile var name = "SOLDIER"
@@ -70,9 +63,11 @@ class LanMultiplayer(
                 try {
                     while (alive) {
                         val f = q.take()
-                        out.writeInt(f.size)
-                        out.write(f)
-                        out.flush()
+                        synchronized(writeLock) {
+                            out.writeInt(f.size)
+                            out.write(f)
+                            out.flush()
+                        }
                     }
                 } catch (_: Throwable) {
                     alive = false
@@ -86,6 +81,18 @@ class LanMultiplayer(
                 q.poll()
                 q.offer(frame)
             }
+        }
+
+        fun sendSyncAndClose(frame: ByteArray) {
+            alive = false
+            try {
+                synchronized(writeLock) {
+                    out.writeInt(frame.size)
+                    out.write(frame)
+                    out.flush()
+                }
+            } catch (_: Throwable) {}
+            try { sock.close() } catch (_: Throwable) {}
         }
 
         fun close() {
@@ -144,6 +151,8 @@ class LanMultiplayer(
     private val clients = CopyOnWriteArrayList<LanConn>()
     private val hostRooms = ConcurrentHashMap<String, LanRoomInfo>()
     private var nextClientId = 1
+
+    fun activeHumanCount(): Int = if (role == NetRole.HOST) 1 + clients.count { it.alive } else world.lanLobbyHumans
 
     fun getLocalIpAddress(): String {
         try {
@@ -212,12 +221,14 @@ class LanMultiplayer(
                         val parts = msg.split("|")
                         if (parts.size >= 4 && parts[0] == MAGIC_BEACON) {
                             val ip = pkt.address.hostAddress ?: continue
+                            val aOrd = if (parts.size >= 5) parts[4].toIntOrNull() ?: 0 else 0
                             hostRooms[ip] = LanRoomInfo(
                                 hostIp = ip,
                                 hostName = parts[1].take(12),
                                 playerCount = parts[2].toIntOrNull() ?: 1,
                                 maxPlayers = parts[3].toIntOrNull() ?: (MAX_REMOTE_CLIENTS + 1),
-                                lastSeenMs = System.currentTimeMillis()
+                                lastSeenMs = System.currentTimeMillis(),
+                                arenaOrd = aOrd
                             )
                         }
                     } catch (_: SocketTimeoutException) {}
@@ -235,7 +246,21 @@ class LanMultiplayer(
         }, "dfw-discovery-$gen").also { it.isDaemon = true; it.start() }
     }
 
+    fun openHostLobby(hostName: String, botCount: Int, difficulty: Difficulty, durationSec: Int = 180) {
+        beginHosting(hostName, botCount, difficulty, durationSec, startImmediately = false)
+    }
+
     fun startHost(hostName: String, botCount: Int, difficulty: Difficulty, durationSec: Int = 180) {
+        beginHosting(hostName, botCount, difficulty, durationSec, startImmediately = true)
+    }
+
+    private fun beginHosting(
+        hostName: String,
+        botCount: Int,
+        difficulty: Difficulty,
+        durationSec: Int,
+        startImmediately: Boolean
+    ) {
         stop()
         val gen = sessionGen.incrementAndGet()
         localPlayerName = sanitizeName(hostName, "HOST")
@@ -247,7 +272,11 @@ class LanMultiplayer(
         running.set(true)
         statusText = "HOST @ ${getLocalIpAddress()}"
 
-        world.startLanHostMatch(localPlayerName, botCount, difficulty, durationSec)
+        if (startImmediately) {
+            world.startLanHostMatch(localPlayerName, botCount, difficulty, durationSec)
+        } else {
+            world.startLanHostLobby(localPlayerName, botCount, difficulty, durationSec)
+        }
 
         val ss = try {
             ServerSocket().apply {
@@ -262,7 +291,6 @@ class LanMultiplayer(
         }
         serverSocket = ss
 
-        // 1. Jetstrike-style TCP accept loop
         Thread({
             while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
                 val s = try { ss.accept() } catch (_: Throwable) { break }
@@ -270,7 +298,6 @@ class LanMultiplayer(
             }
         }, "dfw-tcp-accept-$gen").also { it.isDaemon = true; it.start() }
 
-        // 2. Per-interface UDP discovery beacon loop
         Thread({
             var bSock: DatagramSocket? = null
             try {
@@ -289,7 +316,6 @@ class LanMultiplayer(
             }
         }, "dfw-beacon-$gen").also { it.isDaemon = true; it.start() }
 
-        // 3. 30 Hz authoritative snapshot broadcaster (droppable per client queue)
         Thread({
             try {
                 while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
@@ -305,7 +331,6 @@ class LanMultiplayer(
         }, "dfw-snap-loop-$gen").also { it.isDaemon = true; it.start() }
     }
 
-    /** Restarts the match on the host without disconnecting existing LAN clients or spawning duplicate threads. */
     fun restartHostMatch(botCount: Int, difficulty: Difficulty, durationSec: Int = 180) {
         if (role != NetRole.HOST || !running.get()) {
             startHost(localPlayerName, botCount, difficulty, durationSec)
@@ -334,6 +359,9 @@ class LanMultiplayer(
             val dis = DataInputStream(ByteArrayInputStream(buf, 1, buf.size - 1))
             if (dis.readUTF() != MAGIC_BEACON) { c.close(); return }
             val rawName = dis.readUTF()
+            val requestedWeaponId = if (dis.available() >= 1) dis.readUnsignedByte() else WeaponType.RIFLE.id
+            val chosenPrimary = WeaponType.values().firstOrNull { it.id == requestedWeaponId && it != WeaponType.PISTOL }
+                ?: WeaponType.RIFLE
 
             val accepted = synchronized(this) {
                 if (clients.count { it.alive } >= MAX_REMOTE_CLIENTS) {
@@ -347,18 +375,17 @@ class LanMultiplayer(
             }
 
             if (!accepted) {
-                c.send(frame(PKT_FULL) {}, droppable = false)
-                Thread.sleep(150)
-                c.close()
+                c.sendSyncAndClose(frame(PKT_FULL) {})
                 return
             }
 
             s.soTimeout = 8000
-            world.addRemotePlayer(c.soldierId, c.name)
+            world.addRemotePlayer(c.soldierId, c.name, chosenPrimary)
             c.send(frame(PKT_ACCEPT) {
                 it.writeInt(c.soldierId)
                 it.writeInt(sessionToken)
                 it.writeByte(world.map.arenaType.ordinal)
+                it.writeByte(world.phase.ordinal)
             }, droppable = false)
 
             while (running.get() && sessionGen.get() == gen && role == NetRole.HOST && c.alive) {
@@ -383,9 +410,11 @@ class LanMultiplayer(
                         val firing = (flags and 4) != 0
                         val melee = (flags and 8) != 0
                         val grenade = (flags and 16) != 0
+                        val reload = (flags and 32) != 0
+                        val pickup = (flags and 64) != 0
                         world.applyRemoteClientState(
                             c.soldierId, x, y, z, yaw, pitch,
-                            crouching, aiming, weaponId, firing, melee, grenade
+                            crouching, aiming, weaponId, firing, melee, grenade, reload, pickup
                         )
                     }
                     PKT_LEAVE -> {
@@ -394,7 +423,6 @@ class LanMultiplayer(
                 }
             }
         } catch (_: Throwable) {
-            // Client disconnected or sent malformed frame
         } finally {
             c.close()
             clients.remove(c)
@@ -402,7 +430,15 @@ class LanMultiplayer(
         }
     }
 
-    fun joinHost(hostIp: String, playerName: String) {
+    fun joinHostLobby(hostIp: String, playerName: String, primaryWeaponId: Int = WeaponType.RIFLE.id) {
+        beginJoin(hostIp, playerName, primaryWeaponId, waitInLobby = true)
+    }
+
+    fun joinHost(hostIp: String, playerName: String, primaryWeaponId: Int = WeaponType.RIFLE.id) {
+        beginJoin(hostIp, playerName, primaryWeaponId, waitInLobby = false)
+    }
+
+    private fun beginJoin(hostIp: String, playerName: String, primaryWeaponId: Int, waitInLobby: Boolean) {
         stop()
         val gen = sessionGen.incrementAndGet()
         localPlayerName = sanitizeName(playerName, "SOLDIER")
@@ -413,7 +449,11 @@ class LanMultiplayer(
         running.set(true)
         statusText = "CONNECTING TO $connectedHostIp..."
 
-        world.startLanClientMatch(localPlayerName)
+        if (waitInLobby) {
+            world.startLanClientLobby(localPlayerName)
+        } else {
+            world.startLanClientMatch(localPlayerName)
+        }
 
         Thread({
             var conn: LanConn? = null
@@ -430,6 +470,7 @@ class LanMultiplayer(
                 c.send(frame(PKT_JOIN) {
                     it.writeUTF(MAGIC_BEACON)
                     it.writeUTF(localPlayerName)
+                    it.writeByte(primaryWeaponId)
                 }, droppable = false)
 
                 Thread({
@@ -461,11 +502,10 @@ class LanMultiplayer(
             } finally {
                 val unexpectedDrop = running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && !rejectedFull
                 if (conn != null && clientToken != 0) {
-                    try {
-                        conn.send(frame(PKT_LEAVE) { it.writeInt(clientToken) }, droppable = false)
-                    } catch (_: Throwable) {}
+                    conn.sendSyncAndClose(frame(PKT_LEAVE) { it.writeInt(clientToken) })
+                } else {
+                    conn?.close()
                 }
-                conn?.close()
                 if (sessionGen.get() == gen) toHost = null
                 if (unexpectedDrop) {
                     if (statusText != "CONNECTION FAILED") statusText = "HOST DISCONNECTED"
@@ -476,6 +516,8 @@ class LanMultiplayer(
     }
 
     fun stop() {
+        val prevHost = toHost
+        val tok = clientToken
         sessionGen.incrementAndGet()
         running.set(false)
         role = NetRole.OFFLINE
@@ -484,8 +526,16 @@ class LanMultiplayer(
         serverSocket = null
         for (c in clients) c.close()
         clients.clear()
-        toHost?.close()
         toHost = null
+        if (prevHost != null) {
+            if (tok != 0) {
+                Thread({
+                    prevHost.sendSyncAndClose(frame(PKT_LEAVE) { it.writeInt(tok) })
+                }, "dfw-leave-flush").also { it.isDaemon = true; it.start() }
+            } else {
+                prevHost.close()
+            }
+        }
         try { discoverySocket?.close() } catch (_: Throwable) {}
         discoverySocket = null
         try { mcLock?.release() } catch (_: Throwable) {}
@@ -493,7 +543,7 @@ class LanMultiplayer(
     }
 
     private fun encodeClientState(): ByteArray = frame(PKT_CLIENT_STATE) { dos ->
-        val p = world.player
+        val p = world.playerOrNull ?: return@frame
         dos.writeInt(clientToken)
         dos.writeFloat(p.pos.x)
         dos.writeFloat(p.pos.y)
@@ -506,6 +556,8 @@ class LanMultiplayer(
         if (world.consumeNetFireFlag()) flags = flags or 4
         if (world.consumeNetMeleeFlag()) flags = flags or 8
         if (world.consumeNetGrenadeFlag()) flags = flags or 16
+        if (world.consumeNetReloadFlag()) flags = flags or 32
+        if (world.consumeNetPickupFlag()) flags = flags or 64
         dos.writeByte(flags)
         dos.writeByte(p.activeWeapon.type.id)
     }
@@ -573,10 +625,10 @@ class LanMultiplayer(
             val id = dis.readInt()
             clientToken = dis.readInt()
             val arenaOrd = if (dis.available() >= 1) dis.readUnsignedByte() else 0
+            val hostPhaseOrd = if (dis.available() >= 1) dis.readUnsignedByte() else MatchPhase.PLAYING.ordinal
             localAssignedId = id
             statusText = "LAN @ $connectedHostIp"
-            // Queue arena switch via snapshot pipeline so it runs on the GL thread
-            world.applyHostSnapshot(id, arenaOrd, world.matchTimeRemaining, MatchPhase.PLAYING.ordinal, "", emptyList(), emptyList())
+            world.applyHostSnapshot(id, arenaOrd, world.matchTimeRemaining, hostPhaseOrd, "", emptyList(), emptyList())
             return
         }
         if (type == PKT_FULL) {

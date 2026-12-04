@@ -48,12 +48,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.12.0
-          name: Dieforwin v1.12.0 — AAA GTA VI Lighting & Real Firearms
+          tag_name: v1.12.1
+          name: Dieforwin v1.12.1 — Jetstrike LAN Lobby & 20-Bug Stability Fix
           body: |
-            - GTA VI-Inspired AAA Lighting Engine: Upgraded OpenGL ES 3.0 renderer with Cook-Torrance GGX PBR shading, analytical sky/horizon IBL reflections, and procedural surface micro-detail
-            - Procedural Golden-Hour Atmospheric Sky Dome: Replaced flat sky clear with Rayleigh/Mie sky scattering, glowing HDR sun disc, and sunlit drifting clouds tailored per arena (Vice-City Golden Hour Outpost, Sunset Harbor Shipment, Blue-Hour Twilight Catacombs)
-            - Real-Time Directional Soft Shadows: Added 1024x1024 3x3 PCF shadow mapping cast by bunkers, containers, crates, and soldiers
-            - HDR Bloom, Dynamic Point Lights & ACES Filmic Grading: Added offscreen HDR + quarter-res Gaussian bloom, live muzzle-flash and explosion point lights illuminating nearby walls and your gun barrel, height-aware aerial perspective, and GTA VI split-tone ACES filmic color grading
-            - Real-World Firearm 3D Models: Replaced old placeholder models with realistic AK-47 Assault Rifle, AWP .338 Sniper, Remington M870 Tactical Pump Shotgun, and USP-45 Tactical Pistol (zero 3dserver dependency, ~0.9 MB APK)
+            - Jetstrike-Style LAN Multiplayer Lobby: Redesigned Multiplayer into HOST LAN ("HOSTING ON LAN" waiting room with live player count & START MATCH), JOIN LAN ("JOIN LAN GAME" with live Wi-Fi room cards + direct IP fallback), and CONNECTED waiting room
+            - OpenGL ES 3.0 & Lighting Fixes: Extension-gated HDR Bloom with clean direct ACES Filmic fallback on Android 8.0+ GPUs, EGL resume handle safety, map mesh GPU cleanup, wider shadow frustum with full soldier shadows, horizon-locked gun reflections, inverse-transpose normals, and exact per-weapon muzzle/ADS alignment
+            - Gameplay, Controls & Audio Fixes: Loadout persists across respawns, multi-finger simultaneous HUD taps never drop, weapon-specific reload SFX (immune to nearby bots), clean match-end input reset, and proper Android Back button navigation
+            - LAN Sync Fixes: Synced client loadout, manual reload, weapon pickups, dynamic map bounds, and instant synchronous PKT_LEAVE disconnect notification
           files: Dieforwin-release.apk

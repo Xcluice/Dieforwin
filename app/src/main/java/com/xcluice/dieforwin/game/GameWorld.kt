@@ -179,9 +179,10 @@ data class ExplosionFx(
 data class BloodFx(
     val pos: Vec3,
     val vel: Vec3,
-    var life: Float = 0.42f,
-    val maxLife: Float = 0.42f,
-    val size: Float = 0.13f
+    var life: Float = 0.48f,
+    val maxLife: Float = 0.48f,
+    val size: Float = 0.11f,
+    var onFloor: Boolean = false
 )
 
 data class KillFeedEntry(val text: String, var timer: Float = 4.5f, val highlight: Boolean = false)
@@ -1308,10 +1309,18 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         explosions.removeIf { it.life -= dt; it.life <= 0f }
         bloodFx.removeIf { b ->
             b.life -= dt
-            b.vel.y -= 9.5f * dt
-            b.pos.x += b.vel.x * dt
-            b.pos.y += b.vel.y * dt
-            b.pos.z += b.vel.z * dt
+            if (!b.onFloor) {
+                b.vel.y -= 13.5f * dt
+                b.pos.x += b.vel.x * dt
+                b.pos.y += b.vel.y * dt
+                b.pos.z += b.vel.z * dt
+                if (b.pos.y <= 0.03f) {
+                    b.pos.y = 0.03f
+                    b.vel.set(0f, 0f, 0f)
+                    b.onFloor = true
+                    b.life = min(b.life + 3.2f, 4.2f)
+                }
+            }
             b.life <= 0f
         }
         if (!isLanClientMode) {
@@ -1949,15 +1958,16 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun spawnBloodBurst(hitPos: Vec3, shotDir: Vec3, count: Int) {
         for (i in 0 until count) {
-            val sx = (rng.nextFloat() * 2f - 1f) * 2.2f
-            val sy = rng.nextFloat() * 2.4f + 0.4f
-            val sz = (rng.nextFloat() * 2f - 1f) * 2.2f
-            val vel = Vec3(shotDir.x * 1.4f + sx, sy, shotDir.z * 1.4f + sz)
-            val life = 0.28f + rng.nextFloat() * 0.22f
-            val size = 0.08f + rng.nextFloat() * 0.09f
-            bloodFx.add(BloodFx(hitPos.copyVec(), vel, life, life, size))
+            val spray = if (i % 3 == 0) 3.4f else 1.8f
+            val sx = (rng.nextFloat() * 2f - 1f) * spray
+            val sy = rng.nextFloat() * 2.6f + 0.35f
+            val sz = (rng.nextFloat() * 2f - 1f) * spray
+            val vel = Vec3(shotDir.x * 2.4f + sx, sy, shotDir.z * 2.4f + sz)
+            val life = 0.36f + rng.nextFloat() * 0.26f
+            val size = 0.055f + rng.nextFloat() * 0.075f
+            bloodFx.add(BloodFx(hitPos.copyVec(), vel, life, life, size, false))
         }
-        while (bloodFx.size > 64) bloodFx.removeAt(0)
+        while (bloodFx.size > 96) bloodFx.removeAt(0)
     }
 
     private fun pRecoil(s: SoldierEntity, amount: Float) {

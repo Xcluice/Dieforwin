@@ -24,7 +24,8 @@ data class LanRoomInfo(
     val playerCount: Int,
     val maxPlayers: Int,
     val lastSeenMs: Long,
-    val arenaOrd: Int = 0
+    val arenaOrd: Int = 0,
+    val gameModeOrd: Int = 0
 )
 
 enum class NetRole {
@@ -223,13 +224,15 @@ class LanMultiplayer(
                         if (parts.size >= 4 && parts[0] == MAGIC_BEACON) {
                             val ip = pkt.address.hostAddress ?: continue
                             val aOrd = if (parts.size >= 5) parts[4].toIntOrNull() ?: 0 else 0
+                            val mOrd = if (parts.size >= 6) parts[5].toIntOrNull() ?: 0 else 0
                             hostRooms[ip] = LanRoomInfo(
                                 hostIp = ip,
                                 hostName = parts[1].take(12),
                                 playerCount = parts[2].toIntOrNull() ?: 1,
                                 maxPlayers = parts[3].toIntOrNull() ?: (MAX_REMOTE_CLIENTS + 1),
                                 lastSeenMs = System.currentTimeMillis(),
-                                arenaOrd = aOrd
+                                arenaOrd = aOrd,
+                                gameModeOrd = mOrd
                             )
                         }
                     } catch (_: SocketTimeoutException) {}
@@ -305,7 +308,7 @@ class LanMultiplayer(
                 bSock = DatagramSocket().apply { broadcast = true }
                 while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
                     val humanCount = 1 + clients.count { it.alive }
-                    val payload = "$MAGIC_BEACON|$localPlayerName|$humanCount|${MAX_REMOTE_CLIENTS + 1}|${world.map.arenaType.ordinal}".toByteArray(Charsets.UTF_8)
+                    val payload = "$MAGIC_BEACON|$localPlayerName|$humanCount|${MAX_REMOTE_CLIENTS + 1}|${world.map.arenaType.ordinal}|${world.gameMode.ordinal}".toByteArray(Charsets.UTF_8)
                     for (addr in broadcastTargets()) {
                         try { bSock.send(DatagramPacket(payload, payload.size, addr, DISCOVERY_PORT)) } catch (_: Throwable) {}
                     }
@@ -387,6 +390,7 @@ class LanMultiplayer(
                 it.writeInt(sessionToken)
                 it.writeByte(world.map.arenaType.ordinal)
                 it.writeByte(world.phase.ordinal)
+                it.writeByte(world.gameMode.ordinal)
             }, droppable = false)
 
             while (running.get() && sessionGen.get() == gen && role == NetRole.HOST && c.alive) {
@@ -619,6 +623,29 @@ class LanMultiplayer(
             dos.writeFloat(ex.life)
             dos.writeFloat(ex.radius)
         }
+
+        // Extended TDM + live LAN gunfire tracers (backwards-compatible tail)
+        dos.writeByte(world.gameMode.ordinal)
+        dos.writeShort(world.teamAlphaScore)
+        dos.writeShort(world.teamBravoScore)
+        val soldiersOut = list.take(12)
+        dos.writeByte(soldiersOut.size)
+        for (s in soldiersOut) {
+            dos.writeByte(s.team)
+        }
+        val netTracers = world.snapshotRecentTracers().takeLast(10)
+        dos.writeByte(netTracers.size)
+        for (t in netTracers) {
+            dos.writeInt(t.seq)
+            dos.writeInt(t.shooterId)
+            dos.writeByte(t.weaponId)
+            dos.writeFloat(t.sx)
+            dos.writeFloat(t.sy)
+            dos.writeFloat(t.sz)
+            dos.writeFloat(t.ex)
+            dos.writeFloat(t.ey)
+            dos.writeFloat(t.ez)
+        }
     }
 
     private fun handleClientIncoming(data: ByteArray, length: Int) {
@@ -629,9 +656,13 @@ class LanMultiplayer(
             clientToken = dis.readInt()
             val arenaOrd = if (dis.available() >= 1) dis.readUnsignedByte() else 0
             val hostPhaseOrd = if (dis.available() >= 1) dis.readUnsignedByte() else MatchPhase.PLAYING.ordinal
+            val modeOrd = if (dis.available() >= 1) dis.readUnsignedByte() else GameMode.TDM.ordinal
             localAssignedId = id
             statusText = "LAN @ $connectedHostIp"
-            world.applyHostSnapshot(id, arenaOrd, world.matchTimeRemaining, hostPhaseOrd, "", emptyList(), emptyList())
+            world.applyHostSnapshot(
+                id, arenaOrd, world.matchTimeRemaining, hostPhaseOrd, "", emptyList(), emptyList(),
+                gameModeOrd = modeOrd
+            )
             return
         }
         if (type == PKT_FULL) {
@@ -691,7 +722,44 @@ class LanMultiplayer(
         for (i in 0 until exCount) {
             exList.add(ExplosionFx(Vec3(dis.readFloat(), dis.readFloat(), dis.readFloat()), dis.readFloat(), 0.45f, dis.readFloat()))
         }
-        world.applyHostSnapshot(localAssignedId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedList, gList, exList)
+        var modeOrd = world.gameMode.ordinal
+        var alphaScore = world.teamAlphaScore
+        var bravoScore = world.teamBravoScore
+        val remoteTracers = ArrayList<NetTracerEvent>()
+        if (dis.available() >= 5) {
+            modeOrd = dis.readUnsignedByte()
+            alphaScore = dis.readShort().toInt()
+            bravoScore = dis.readShort().toInt()
+            if (dis.available() >= 1) {
+                val teamCount = dis.readUnsignedByte()
+                for (i in 0 until teamCount) {
+                    val tm = dis.readUnsignedByte()
+                    if (i < remoteStates.size) {
+                        remoteStates[i] = remoteStates[i].copy(team = tm)
+                    }
+                }
+            }
+            if (dis.available() >= 1) {
+                val tCount = dis.readUnsignedByte()
+                for (i in 0 until tCount) {
+                    if (dis.available() < 33) break
+                    val seq = dis.readInt()
+                    val shooterId = dis.readInt()
+                    val wid = dis.readUnsignedByte()
+                    val sx = dis.readFloat()
+                    val sy = dis.readFloat()
+                    val sz = dis.readFloat()
+                    val ex = dis.readFloat()
+                    val ey = dis.readFloat()
+                    val ez = dis.readFloat()
+                    remoteTracers.add(NetTracerEvent(seq, shooterId, wid, sx, sy, sz, ex, ey, ez))
+                }
+            }
+        }
+        world.applyHostSnapshot(
+            localAssignedId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedList, gList, exList,
+            modeOrd, alphaScore, bravoScore, remoteTracers
+        )
     }
 }
 
@@ -713,5 +781,14 @@ data class RemoteSoldierSnapshot(
     val ammoReserve: Int = 0,
     val grenades: Int = 3,
     val hitSeq: Int = 0,
-    val killSeq: Int = 0
+    val killSeq: Int = 0,
+    val team: Int = 0
+)
+
+data class NetTracerEvent(
+    val seq: Int,
+    val shooterId: Int,
+    val weaponId: Int,
+    val sx: Float, val sy: Float, val sz: Float,
+    val ex: Float, val ey: Float, val ez: Float
 )

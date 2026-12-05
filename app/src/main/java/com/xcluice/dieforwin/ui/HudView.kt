@@ -29,6 +29,10 @@ class HudView(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bloodVignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var bloodVignetteW = 0f
+    private var bloodVignetteH = 0f
+    private val bloodSplatPath = Path()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = offWhite
         typeface = GameFont.bold(context)
@@ -1084,37 +1088,79 @@ class HudView(
         c.drawCircle(cx, cy, 3.5f * dp * snap, fillPaint)
     }
 
-    /** Classic Call of Duty bloody screen-edge vignette & crimson splatters on hit / low HP. */
+    /** Realistic Call of Duty radial blood vignette + irregular multi-lobe splatters & directional streaks. */
     private fun drawCodBloodOverlay(c: Canvas, w: Float, h: Float, intensity: Float, pulseHeart: Boolean) {
-        val beat = if (pulseHeart) 0.72f + 0.28f * abs(sin((System.currentTimeMillis() % 850L) / 850f * PI.toFloat())) else 1f
+        val beat = if (pulseHeart) 0.74f + 0.26f * abs(sin((System.currentTimeMillis() % 820L) / 820f * PI.toFloat())) else 1f
         val k = (intensity * beat).coerceIn(0f, 1f)
-        // Soft deep-crimson peripheral vignette
-        val edgeA = (k * 155f).toInt().coerceIn(0, 175)
-        strokePaint.color = Color.argb(edgeA, 138, 12, 12)
-        strokePaint.strokeWidth = (28f + k * 28f) * dp
-        c.drawRect(0f, 0f, w, h, strokePaint)
 
-        // Organic COD-style blood splatters anchored around the screen edges
-        val spots = arrayOf(
-            floatArrayOf(0.05f, 0.14f, 22f), floatArrayOf(0.11f, 0.08f, 14f), floatArrayOf(0.08f, 0.23f, 9f),
-            floatArrayOf(0.94f, 0.16f, 24f), floatArrayOf(0.89f, 0.09f, 13f), floatArrayOf(0.92f, 0.27f, 10f),
-            floatArrayOf(0.06f, 0.84f, 26f), floatArrayOf(0.13f, 0.91f, 15f), floatArrayOf(0.09f, 0.74f, 9f),
-            floatArrayOf(0.94f, 0.82f, 25f), floatArrayOf(0.87f, 0.90f, 16f), floatArrayOf(0.91f, 0.72f, 11f),
-            floatArrayOf(0.28f, 0.04f, 16f), floatArrayOf(0.72f, 0.05f, 18f),
-            floatArrayOf(0.32f, 0.96f, 15f), floatArrayOf(0.68f, 0.95f, 17f)
+        // Smooth radial peripheral blood vignette (clear center, deep arterial red at edges)
+        if (w != bloodVignetteW || h != bloodVignetteH) {
+            bloodVignetteW = w
+            bloodVignetteH = h
+            val rad = max(w, h) * 0.68f
+            bloodVignettePaint.shader = RadialGradient(
+                w * 0.5f, h * 0.5f, rad,
+                intArrayOf(
+                    Color.argb(0, 90, 4, 6),
+                    Color.argb(0, 90, 4, 6),
+                    Color.argb(115, 118, 6, 10),
+                    Color.argb(230, 68, 2, 5)
+                ),
+                floatArrayOf(0f, 0.48f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        bloodVignettePaint.alpha = (k * 235f).toInt().coerceIn(0, 240)
+        c.drawRect(0f, 0f, w, h, bloodVignettePaint)
+
+        // Organic irregular multi-lobe blood splatters + directional streaks around the viewport edges
+        val splats = arrayOf(
+            floatArrayOf(0.04f, 0.14f, 24f, 0.3f), floatArrayOf(0.11f, 0.06f, 15f, 1.1f),
+            floatArrayOf(0.95f, 0.15f, 26f, 2.4f), floatArrayOf(0.88f, 0.08f, 14f, 3.5f),
+            floatArrayOf(0.05f, 0.84f, 28f, 4.2f), floatArrayOf(0.14f, 0.92f, 16f, 5.1f),
+            floatArrayOf(0.94f, 0.83f, 27f, 0.9f), floatArrayOf(0.86f, 0.91f, 17f, 2.0f),
+            floatArrayOf(0.26f, 0.03f, 18f, 1.6f), floatArrayOf(0.74f, 0.04f, 19f, 3.1f),
+            floatArrayOf(0.30f, 0.97f, 17f, 4.7f), floatArrayOf(0.70f, 0.96f, 19f, 5.6f)
         )
-        for (i in spots.indices) {
-            val sp = spots[i]
+        for (i in splats.indices) {
+            val sp = splats[i]
             val sx = sp[0] * w
             val sy = sp[1] * h
-            val r = sp[2] * dp * (0.75f + 0.35f * k)
-            val a = (k * (165f - (i % 3) * 28f)).toInt().coerceIn(0, 190)
-            fillPaint.color = Color.argb(a, 152, 14, 16)
-            c.drawCircle(sx, sy, r, fillPaint)
-            // Secondary splatter satellites
-            fillPaint.color = Color.argb((a * 0.85f).toInt(), 118, 8, 10)
-            c.drawCircle(sx + r * 0.85f, sy - r * 0.45f, r * 0.36f, fillPaint)
-            c.drawCircle(sx - r * 0.70f, sy + r * 0.62f, r * 0.28f, fillPaint)
+            val baseR = sp[2] * dp * (0.78f + 0.34f * k)
+            val seed = sp[3]
+            val a = (k * (195f - (i % 3) * 26f)).toInt().coerceIn(0, 215)
+
+            // Irregular jagged star-blob path
+            bloodSplatPath.reset()
+            val lobes = 11
+            for (j in 0 until lobes) {
+                val ang = seed + j * (2f * PI.toFloat() / lobes)
+                val jitter = 0.58f + 0.55f * abs(sin(seed * 3.1f + j * 1.9f))
+                val rr = baseR * jitter
+                val px = sx + cos(ang) * rr
+                val py = sy + sin(ang) * rr
+                if (j == 0) bloodSplatPath.moveTo(px, py) else bloodSplatPath.lineTo(px, py)
+            }
+            bloodSplatPath.close()
+            fillPaint.color = Color.argb(a, 112, 5, 9)
+            c.drawPath(bloodSplatPath, fillPaint)
+
+            // Darker coagulated core
+            fillPaint.color = Color.argb((a * 0.85f).toInt(), 64, 2, 4)
+            c.drawCircle(sx, sy, baseR * 0.42f, fillPaint)
+
+            // Directional blood streaks & fine micro-droplets radiating outward
+            for (d in 0 until 3) {
+                val da = seed + d * 2.1f + 0.5f
+                val dist = baseR * (1.05f + d * 0.35f)
+                val dx = sx + cos(da) * dist
+                val dy = sy + sin(da) * dist
+                strokePaint.color = Color.argb((a * 0.78f).toInt(), 126, 7, 11)
+                strokePaint.strokeWidth = (2.6f - d * 0.6f) * dp
+                c.drawLine(sx + cos(da) * baseR * 0.55f, sy + sin(da) * baseR * 0.55f, dx, dy, strokePaint)
+                fillPaint.color = Color.argb((a * 0.82f).toInt(), 98, 4, 7)
+                c.drawCircle(dx + cos(da) * 4f * dp, dy + sin(da) * 4f * dp, (3.2f - d * 0.7f) * dp, fillPaint)
+            }
         }
     }
 

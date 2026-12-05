@@ -14,7 +14,32 @@ import kotlin.random.Random
 enum class Difficulty(val label: String, val botAccuracy: Float, val botReaction: Float, val botFireRateScale: Float) {
     RECRUIT("RECRUIT", 0.085f, 0.55f, 1.45f),
     VETERAN("VETERAN", 0.040f, 0.30f, 1.15f),
-    COMMANDO("COMMANDO", 0.021f, 0.16f, 0.92f)
+    COMMANDO("COMMANDO", 0.021f, 0.16f, 0.92f),
+    /** Bots scale with the player's career rank; the numbers here are only a fallback. */
+    AUTO("AUTO", 0.060f, 0.40f, 1.25f)
+}
+
+/** How well bots fight: aim spread (lower is deadlier), reaction time and fire-rate scale. */
+data class BotSkill(val accuracy: Float, val reaction: Float, val fireRateScale: Float) {
+    /** 0 = harmless, 1 = hardest. Drives the threat meter in Settings. */
+    val threat: Float get() = ((0.100f - accuracy) / (0.100f - 0.018f)).coerceIn(0f, 1f)
+
+    companion object {
+        fun forRank(level: Int): BotSkill {
+            val maxLevel = RankSystem.RANKS.size
+            // Eased so the early, quickly-earned ranks already feel a step up.
+            val t = ((level.coerceIn(1, maxLevel) - 1f) / (maxLevel - 1f)).pow(0.7f)
+            return BotSkill(
+                MathUtil.lerp(0.100f, 0.018f, t),
+                MathUtil.lerp(0.65f, 0.13f, t),
+                MathUtil.lerp(1.60f, 0.88f, t)
+            )
+        }
+
+        fun of(difficulty: Difficulty, rankLevel: Int): BotSkill =
+            if (difficulty == Difficulty.AUTO) forRank(rankLevel)
+            else BotSkill(difficulty.botAccuracy, difficulty.botReaction, difficulty.botFireRateScale)
+    }
 }
 
 enum class MatchPhase {
@@ -202,8 +227,11 @@ class InputState {
     @Volatile var meleeRequested = false
     @Volatile var pickupRequested = false
     @Volatile var streakRequested = false
+    /** CODM sprint lock: keeps sprinting forward with the thumb off the joystick. */
+    @Volatile var sprintLock = false
 
     fun clearAll() {
+        sprintLock = false
         moveX = 0f
         moveY = 0f
         firing = false
@@ -277,6 +305,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private var nextNetTracerSeq: Int = 1
     private var lastClientTracerSeq: Int = 0
     @Volatile var difficulty: Difficulty = Difficulty.VETERAN
+    /** Career rank level of the local player (the host in LAN), used by [Difficulty.AUTO]. */
+    @Volatile var playerRankLevel: Int = 1
+    val botSkill: BotSkill get() = BotSkill.of(difficulty, playerRankLevel)
     @Volatile var matchDurationSec: Float = 180f
     @Volatile var matchTimeRemaining: Float = 180f
     @Volatile var winnerName: String = ""
@@ -1180,6 +1211,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             input.aiming = false
             input.crouching = false
             input.firing = false
+            input.sprintLock = false
             input.clearOneShots()
             if (!isLanClientMode) {
                 p.respawnTimer -= dt
@@ -1199,9 +1231,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         p.crouching = input.crouching
         p.aiming = input.aiming && p.slideTimer <= 0f
+        // As in CODM, firing, aiming or crouching (which slides first) drops the sprint lock.
+        if (input.firing || input.aiming || input.crouching) input.sprintLock = false
+        val moveX = if (input.sprintLock) 0f else input.moveX
+        val moveY = if (input.sprintLock) 1f else input.moveY
 
         // Push the stick fully forward to sprint (COD Mobile style).
-        val wantsSprint = input.moveY > 0.92f && !p.aiming && !input.firing && !p.crouching && p.slideTimer <= 0f
+        val wantsSprint = moveY > 0.92f && !p.aiming && !input.firing && !p.crouching && p.slideTimer <= 0f
         if (p.sprinting && input.firing) p.fireCooldown = max(p.fireCooldown, SPRINT_OUT_SEC)
         p.sprinting = wantsSprint
 
@@ -1227,8 +1263,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 p.aiming -> 4.0f
                 else -> 6.6f
             }
-            val wishX = (rightX * input.moveX + fwdX * input.moveY) * speed
-            val wishZ = (rightZ * input.moveX + fwdZ * input.moveY) * speed
+            val wishX = (rightX * moveX + fwdX * moveY) * speed
+            val wishZ = (rightZ * moveX + fwdZ * moveY) * speed
             p.vel.x = MathUtil.lerp(p.vel.x, wishX, (dt * 14f).coerceAtMost(1f))
             p.vel.z = MathUtil.lerp(p.vel.z, wishZ, (dt * 14f).coerceAtMost(1f))
         }
@@ -1400,12 +1436,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
             b.aiReactTimer += dt
             if (b.aiBurstPause > 0f) b.aiBurstPause -= dt
-            if (b.aiReactTimer >= difficulty.botReaction && b.aiBurstPause <= 0f) {
+            if (b.aiReactTimer >= botSkill.reaction && b.aiBurstPause <= 0f) {
                 val situational = bestDist * 0.0003f +
                     b.vel.horizLength() * 0.0015f +
                     bestEnemy.vel.horizLength() * 0.0020f
                 val before = b.activeWeapon.ammoInMag
-                tryFireWeapon(b, extraSpread = difficulty.botAccuracy + situational, fireScale = difficulty.botFireRateScale)
+                tryFireWeapon(b, extraSpread = botSkill.accuracy + situational, fireScale = botSkill.fireRateScale)
                 if (b.activeWeapon.ammoInMag < before) {
                     b.aiBurstLeft--
                     if (b.aiBurstLeft <= 0) {

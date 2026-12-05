@@ -3,6 +3,7 @@ package com.xcluice.dieforwin.ui
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.Drawable
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import com.xcluice.dieforwin.R
@@ -186,6 +187,18 @@ class HudView(
 
     fun hasCustomLayout(): Boolean = customNormPositions.isNotEmpty()
 
+    /** Joystick first, then each control, as (x, y, radius / width) fractions for the settings preview. */
+    fun layoutPreview(): List<FloatArray> {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return emptyList()
+        val out = ArrayList<FloatArray>()
+        out.add(floatArrayOf(joyCenterX / w, joyCenterY / h, joyRadius / w))
+        for (b in customizableButtons) out.add(floatArrayOf(b.cx / w, b.cy / h, b.radius / w))
+        out.add(floatArrayOf(gunBarCx / w, gunBarCy / h, gunBarH * 0.5f / w))
+        return out
+    }
+
     fun exportLayoutString(): String {
         if (customNormPositions.isEmpty()) return ""
         return customNormPositions.entries.joinToString(";") { (k, v) ->
@@ -222,6 +235,8 @@ class HudView(
         pendingTaps.clear()
         moveThumbX = joyCenterX
         moveThumbY = joyCenterY
+        sprintLockOffered = false
+        sprintLockHover = false
         for (b in allButtons) b.pressed = false
         world.input.clearAll()
         invalidate()
@@ -271,7 +286,11 @@ class HudView(
                 val jdx = px - joyCenterX
                 val jdy = py - joyCenterY
                 val joyHitR = joyRadius * 1.48f
-                if (movePointerId == -1 && (jdx * jdx + jdy * jdy <= joyHitR * joyHitR)) {
+                if (world.input.sprintLock && isOnSprintLock(px, py)) {
+                    // Tapping the lit lock releases it.
+                    world.input.sprintLock = false
+                } else if (movePointerId == -1 && (jdx * jdx + jdy * jdy <= joyHitR * joyHitR)) {
+                    world.input.sprintLock = false
                     movePointerId = pid
                     updateJoystickThumb(px, py)
                 } else if (lookPointerId == -1) {
@@ -340,6 +359,15 @@ class HudView(
                     }
                 }
                 if (pid == movePointerId) {
+                    // Letting go on top of the lock keeps the soldier sprinting.
+                    if (sprintLockHover) {
+                        world.input.sprintLock = true
+                        world.input.crouching = false
+                        world.input.aiming = false
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    }
+                    sprintLockHover = false
+                    sprintLockOffered = false
                     movePointerId = -1
                     moveThumbX = joyCenterX
                     moveThumbY = joyCenterY
@@ -374,6 +402,79 @@ class HudView(
         moveThumbY = joyCenterY + ny * clamped
         world.input.moveX = (nx * (clamped / maxJoy)).coerceIn(-1f, 1f)
         world.input.moveY = (-ny * (clamped / maxJoy)).coerceIn(-1f, 1f)
+
+        // Pushed (nearly) all the way forward: offer the sprint lock above the stick.
+        val offered = world.input.moveY > SPRINT_OFFER || (sprintLockOffered && dy < -maxJoy)
+        if (offered && !sprintLockOffered) sprintLockOfferedAt = System.currentTimeMillis()
+        sprintLockOffered = offered
+        sprintLockHover = offered && isOnSprintLock(x, y)
+    }
+
+    private val SPRINT_OFFER = 0.86f
+    private var sprintLockOffered = false
+    private var sprintLockHover = false
+    private var sprintLockOfferedAt = 0L
+    private val sprintLockRadius get() = 21f * dp
+    private val sprintLockX get() = joyCenterX
+    private val sprintLockY get() = max(sprintLockRadius + 4f * dp, joyCenterY - joyRadius - 46f * dp)
+
+    /** Generous target: anywhere on the icon, or dragged past it, counts. */
+    private fun isOnSprintLock(x: Float, y: Float): Boolean =
+        abs(x - sprintLockX) <= sprintLockRadius * 2.2f &&
+            y <= sprintLockY + sprintLockRadius * 1.35f && y >= sprintLockY - sprintLockRadius * 4f
+
+    private fun drawSprintLock(c: Canvas) {
+        val locked = world.input.sprintLock
+        if (!locked && !sprintLockOffered) return
+        val now = System.currentTimeMillis()
+        val appear = if (locked) 1f else ((now - sprintLockOfferedAt) / 160f).coerceIn(0f, 1f)
+        val ease = 1f - (1f - appear) * (1f - appear)
+        val cx = sprintLockX
+        val cy = sprintLockY + (1f - ease) * 18f * dp
+        val r = sprintLockRadius * (if (sprintLockHover) 1.18f else 0.7f + 0.3f * ease)
+        val lit = locked || sprintLockHover
+
+        // Chevrons stream upwards from the stick towards the lock.
+        val top = cy + r + 6f * dp
+        val bottom = joyCenterY - joyRadius - 2f * dp
+        if (bottom > top) {
+            strokePaint.strokeWidth = 2.2f * dp
+            for (i in 0 until 3) {
+                val t = ((now % 750L) / 750f + i / 3f) % 1f
+                val y = bottom - (bottom - top) * t
+                strokePaint.color = Color.argb((sin(t * PI.toFloat()) * 210f * ease).toInt(), 245, 200, 54)
+                c.drawLine(cx - 6f * dp, y + 4f * dp, cx, y, strokePaint)
+                c.drawLine(cx, y, cx + 6f * dp, y + 4f * dp, strokePaint)
+            }
+        }
+
+        fillPaint.color = if (lit) codGold else Color.argb((165 * ease).toInt(), 8, 11, 16)
+        c.drawCircle(cx, cy, r, fillPaint)
+        strokePaint.color = if (lit) offWhite else Color.argb((220 * ease).toInt(), 244, 246, 248)
+        strokePaint.strokeWidth = 1.6f * dp
+        c.drawCircle(cx, cy, r, strokePaint)
+        if (locked) {
+            val pulse = (now % 1200L) / 1200f
+            strokePaint.color = Color.argb(((1f - pulse) * 190f).toInt(), 245, 200, 54)
+            c.drawCircle(cx, cy, r * (1f + pulse * 0.6f), strokePaint)
+        }
+
+        // Padlock: the shackle drops shut once locked.
+        val ink = if (lit) Color.rgb(12, 14, 18) else Color.argb((255 * ease).toInt(), 244, 246, 248)
+        val lift = if (locked) 0f else r * 0.14f
+        strokePaint.color = ink
+        strokePaint.strokeWidth = r * 0.13f
+        c.drawArc(cx - r * 0.25f, cy - r * 0.52f - lift, cx + r * 0.25f, cy - r * 0.02f - lift, 180f, 180f, false, strokePaint)
+        c.drawLine(cx - r * 0.25f, cy - r * 0.27f - lift, cx - r * 0.25f, cy - r * 0.08f, strokePaint)
+        c.drawLine(cx + r * 0.25f, cy - r * 0.27f - lift, cx + r * 0.25f, cy - r * 0.08f - lift, strokePaint)
+        fillPaint.color = ink
+        c.drawRect(cx - r * 0.40f, cy - r * 0.10f, cx + r * 0.40f, cy + r * 0.44f, fillPaint)
+
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSize = 9f * dp
+        textPaint.color = if (lit) codGold else Color.argb((220 * ease).toInt(), 244, 246, 248)
+        val label = if (locked) "SPRINTING" else if (sprintLockHover) "RELEASE TO LOCK" else "SLIDE UP TO LOCK"
+        c.drawText(label, cx + r + 7f * dp, cy + 3f * dp, textPaint)
     }
 
     private fun handleEditTouch(event: MotionEvent): Boolean {
@@ -526,6 +627,7 @@ class HudView(
             drawBottomReloadHint(canvas, w, h)
         }
         drawJoystick(canvas)
+        if (!editMode && p.alive) drawSprintLock(canvas)
         drawFloatingControls(canvas)
 
         if (!editMode && !p.alive) {
@@ -993,7 +1095,9 @@ class HudView(
         c.drawCircle(joyCenterX, joyCenterY, joyRadius, strokePaint)
 
         fillPaint.color = if (movePointerId != -1) Color.argb(220, 245, 200, 54) else Color.argb(150, 240, 244, 248)
-        c.drawCircle(moveThumbX, moveThumbY, 15f * dp, fillPaint)
+        val locked = !editMode && world.input.sprintLock && movePointerId == -1
+        if (locked) fillPaint.color = Color.argb(220, 245, 200, 54)
+        c.drawCircle(moveThumbX, if (locked) joyCenterY - joyRadius else moveThumbY, 15f * dp, fillPaint)
 
         if (editMode && selectedEditId == "joy") {
             textPaint.textAlign = Paint.Align.CENTER

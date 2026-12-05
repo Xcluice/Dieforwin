@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -25,7 +24,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import com.xcluice.dieforwin.engine.GameRenderer
 import com.xcluice.dieforwin.engine.SoundEngine
@@ -37,6 +35,7 @@ import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.MatchExpResult
 import com.xcluice.dieforwin.game.OutpostMap
 import com.xcluice.dieforwin.game.RankSystem
+import com.xcluice.dieforwin.game.SoldierEntity
 import com.xcluice.dieforwin.game.WeaponSlot
 import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
@@ -44,6 +43,11 @@ import com.xcluice.dieforwin.net.NetRole
 import com.xcluice.dieforwin.ui.GameFont
 import com.xcluice.dieforwin.ui.HudView
 import com.xcluice.dieforwin.ui.RankBadgeView
+import com.xcluice.dieforwin.ui.Outcome
+import com.xcluice.dieforwin.ui.ResultData
+import com.xcluice.dieforwin.ui.ResultRow
+import com.xcluice.dieforwin.ui.ResultView
+import com.xcluice.dieforwin.ui.SettingsView
 import com.xcluice.dieforwin.ui.ReleaseUpdateInfo
 import com.xcluice.dieforwin.ui.UpdateChecker
 
@@ -78,27 +82,13 @@ class MainActivity : Activity() {
     private lateinit var menuRightCol: LinearLayout
     private lateinit var menuBottomRow: LinearLayout
 
-    private lateinit var sensValueLabel: TextView
-    private lateinit var sensSeekBar: SeekBar
-    private lateinit var settingsCamBtn: TextView
-    private lateinit var settingsAudioBtn: TextView
-    private lateinit var settingsLayoutStatus: TextView
 
     private lateinit var pauseTelemetry: TextView
     private lateinit var pauseViewBtn: TextView
     private lateinit var pauseAudioBtn: TextView
 
-    private lateinit var matchOverBanner: TextView
-    private lateinit var matchOverTeamScore: TextView
-    private lateinit var matchOverMvpBadge: TextView
-    private lateinit var matchOverSub: TextView
-    private lateinit var matchOverRule: View
-    private lateinit var matchOverTable: LinearLayout
-    private lateinit var matchOverRankBadge: RankBadgeView
-    private lateinit var matchOverExpText: TextView
-    private lateinit var matchOverExpFill: View
-    private lateinit var matchOverPromoBanner: TextView
-    private lateinit var playAgainBtn: TextView
+    private lateinit var resultView: ResultView
+    private lateinit var settingsView: SettingsView
 
     private lateinit var menuRankBadge: RankBadgeView
     private lateinit var menuExpFill: View
@@ -118,7 +108,8 @@ class MainActivity : Activity() {
     private lateinit var lanHostCountText: TextView
     private lateinit var lanHostStartBtn: TextView
     private lateinit var lanHostArenaBtns: List<TextView>
-    private lateinit var lanHostDiffBtns: List<TextView>
+    private lateinit var lanHostSkillBtn: TextView
+    private lateinit var lanHostTimeBtn: TextView
     private lateinit var lanHostModeBtn: TextView
     private lateinit var lanHostRuleHint: TextView
     private lateinit var lanHostBotBtn: TextView
@@ -133,7 +124,7 @@ class MainActivity : Activity() {
 
     private var selectedGameMode = GameMode.TDM
     private var selectedArena = ArenaType.OUTPOST
-    private var selectedDifficulty = Difficulty.VETERAN
+    private var selectedDifficulty = Difficulty.AUTO
     private var selectedDurationSec = 180
     private var selectedPrimary = WeaponType.RIFLE
     @Volatile private var pendingTargetPhase: MatchPhase? = null
@@ -176,6 +167,8 @@ class MainActivity : Activity() {
 
         prefs = getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
         sound = SoundEngine(this)
+        selectedDifficulty = Difficulty.values().firstOrNull { it.name == prefs.getString("bot_skill", null) } ?: Difficulty.AUTO
+        selectedDurationSec = prefs.getInt("match_sec", 180)
         val map = OutpostMap()
         world = GameWorld(map, sound)
         lan = LanMultiplayer(world, this).apply {
@@ -405,15 +398,27 @@ class MainActivity : Activity() {
     }
 
     private fun cycleRules() {
-        val diffs = Difficulty.values()
-        selectedDifficulty = diffs[(diffs.indexOf(selectedDifficulty) + 1) % diffs.size]
-        selectedDurationSec = when (selectedDifficulty) {
-            Difficulty.RECRUIT -> 120
-            Difficulty.VETERAN -> 180
-            Difficulty.COMMANDO -> 240
-        }
+        val lengths = listOf(120, 180, 240, 300)
+        selectedDurationSec = lengths[(lengths.indexOf(selectedDurationSec) + 1) % lengths.size]
+        prefs.edit().putInt("match_sec", selectedDurationSec).apply()
         refreshDynamicLabels()
     }
+
+    private fun chooseBotSkill(skill: Difficulty) {
+        selectedDifficulty = skill
+        prefs.edit().putString("bot_skill", skill.name).apply()
+        refreshDynamicLabels()
+    }
+
+    /** "MY RANK (SGT)" when bots follow the career rank, otherwise the fixed level. */
+    private fun botSkillLabel(): String =
+        if (selectedDifficulty == Difficulty.AUTO) {
+            "MY RANK (${RankSystem.rankForExp(prefs.getInt("career_exp", 0)).abbr})"
+        } else {
+            selectedDifficulty.label
+        }
+
+    private fun clockLabel(): String = "${selectedDurationSec / 60}:00"
 
     private fun launchOfflineMatch() {
         clearKeyboardFocus()
@@ -506,7 +511,10 @@ class MainActivity : Activity() {
             menuLoadoutValue.text = "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}"
         }
         if (::menuRulesValue.isInitialized) {
-            menuRulesValue.text = "${selectedDifficulty.label} · ${selectedDurationSec / 60}:00 TIMED"
+            menuRulesValue.text = "${clockLabel()} TIMED · BOTS ${botSkillLabel()}"
+        }
+        if (::world.isInitialized) {
+            world.playerRankLevel = RankSystem.rankForExp(prefs.getInt("career_exp", 0)).level
         }
         if (::menuCareerLabel.isInitialized) {
             val exp = prefs.getInt("career_exp", 0)
@@ -523,33 +531,13 @@ class MainActivity : Activity() {
             }
         }
         if (::menuDeployMeta.isInitialized) {
-            menuDeployMeta.text = "${selectedGameMode.shortLabel} / ${selectedArena.displayName} / ${selectedPrimary.shortName} / ${selectedDifficulty.label}"
+            menuDeployMeta.text = "${selectedGameMode.shortLabel} / ${selectedArena.displayName} / ${selectedPrimary.shortName} / ${clockLabel()}"
         }
         if (::pauseViewBtn.isInitialized) {
             pauseViewBtn.text = "CAM · $fpsLabel"
         }
         if (::pauseAudioBtn.isInitialized) {
             pauseAudioBtn.text = if (sound.muted) "SFX · OFF" else "SFX · ON"
-        }
-        if (::sensValueLabel.isInitialized) {
-            val pct = (hudView.cameraSensitivity * 100f).toInt()
-            val tier = when {
-                pct < 75 -> "LOW"
-                pct <= 125 -> "NORMAL"
-                pct <= 185 -> "HIGH"
-                else -> "ULTRA"
-            }
-            sensValueLabel.text = "$pct% ($tier)"
-        }
-        if (::settingsCamBtn.isInitialized) {
-            settingsCamBtn.text = "CAM · $fpsLabel"
-        }
-        if (::settingsAudioBtn.isInitialized) {
-            settingsAudioBtn.text = if (sound.muted) "SFX · OFF" else "SFX · ON"
-            settingsAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
-        }
-        if (::settingsLayoutStatus.isInitialized) {
-            settingsLayoutStatus.text = if (hudView.hasCustomLayout()) "CUSTOM HUD ACTIVE" else "DEFAULT HUD ACTIVE"
         }
     }
 
@@ -666,7 +654,7 @@ class MainActivity : Activity() {
             loadoutMenuOpen = true
             syncOverlays()
         }
-        val (rulesItem, rulesVal) = leftMenuItem("RULES", "${selectedDifficulty.label} · ${selectedDurationSec / 60}:00 TIMED") { cycleRules() }
+        val (rulesItem, rulesVal) = leftMenuItem("MATCH LENGTH", "${clockLabel()} TIMED") { cycleRules() }
         menuModeValue = modeVal
         menuMapValue = mapVal
         menuLoadoutValue = loadoutVal
@@ -726,7 +714,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         menuDeployMeta = cleanText(
-            "${selectedArena.displayName} / ${selectedPrimary.shortName} / ${selectedDifficulty.label}",
+            "${selectedArena.displayName} / ${selectedPrimary.shortName} / ${clockLabel()}",
             10f, colMuted, true
         ).apply { letterSpacing = 0.06f }
 
@@ -741,126 +729,48 @@ class MainActivity : Activity() {
     }
 
     private fun buildSettingsScreen(): FrameLayout {
-        val wrap = FrameLayout(this).apply { setBackgroundColor(colFullScrim); isClickable = true }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(16), dp(28), dp(16))
+        val activity = this
+        settingsView = SettingsView(this, object : SettingsView.Host {
+            override var sensitivity: Float
+                get() = hudView.cameraSensitivity
+                set(value) { hudView.cameraSensitivity = value }
+            override var botSkill: Difficulty
+                get() = selectedDifficulty
+                set(value) { chooseBotSkill(value) }
+            override val rank get() = RankSystem.rankForExp(prefs.getInt("career_exp", 0))
+            override var firstPerson: Boolean
+                get() = renderer.firstPerson
+                set(value) { renderer.firstPerson = value; refreshDynamicLabels() }
+            override var muted: Boolean
+                get() = sound.muted
+                set(value) { sound.muted = value; refreshDynamicLabels() }
+            override val customHud: Boolean get() = hudView.hasCustomLayout()
+            override fun hudLayout(): List<FloatArray> = hudView.layoutPreview()
+            override fun editHud() {
+                savedLayoutBackup = hudView.exportLayoutString()
+                settingsMenuOpen = false
+                customizeHudOpen = true
+                hudView.editMode = true
+                activity.syncOverlays()
+            }
+            override fun resetHud() {
+                hudView.resetLayoutToDefaults()
+                prefs.edit().remove("hud_layout_v1").apply()
+            }
+            override fun done() {
+                settingsMenuOpen = false
+                saveSensitivity()
+                refreshDynamicLabels()
+                activity.syncOverlays()
+            }
+            override fun saveSensitivity() {
+                prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
+            }
+        })
+        return FrameLayout(this).apply {
+            isClickable = true
+            addView(settingsView, FrameLayout.LayoutParams(-1, -1))
         }
-
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(cleanText("SETTINGS", 18f, colText, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(ghostButton("DONE ▸", 12.5f, colGold, colGold) {
-            settingsMenuOpen = false
-            prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
-            refreshDynamicLabels()
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2))
-        root.addView(header)
-        root.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); bottomMargin = dp(16) })
-
-        val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        leftCol.addView(cleanText("CAMERA SENSITIVITY", 11f, colGold, true).apply { letterSpacing = 0.08f })
-        sensValueLabel = cleanText("100% (NORMAL)", 13.5f, colText, true).apply {
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        leftCol.addView(sensValueLabel)
-
-        sensSeekBar = SeekBar(this).apply {
-            max = 220
-            progress = ((hudView.cameraSensitivity * 100f).toInt() - 30).coerceIn(0, 220)
-            progressTintList = ColorStateList.valueOf(colGold)
-            thumbTintList = ColorStateList.valueOf(colGold)
-            progressBackgroundTintList = ColorStateList.valueOf(colHairline)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, prog: Int, fromUser: Boolean) {
-                    hudView.cameraSensitivity = (30 + prog) / 100f
-                    refreshDynamicLabels()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    prefs.edit().putFloat("cam_sensitivity", hudView.cameraSensitivity).apply()
-                }
-            })
-        }
-        leftCol.addView(sensSeekBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
-        val sensStepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        sensStepRow.addView(ghostButton("-10%", 11f, colMuted, null) {
-            val next = (hudView.cameraSensitivity - 0.10f).coerceIn(0.30f, 2.50f)
-            hudView.cameraSensitivity = next
-            sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
-            prefs.edit().putFloat("cam_sensitivity", next).apply()
-            refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
-        sensStepRow.addView(ghostButton("RESET", 11f, colText, null) {
-            hudView.cameraSensitivity = 1.0f
-            sensSeekBar.progress = 70
-            prefs.edit().putFloat("cam_sensitivity", 1.0f).apply()
-            refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
-        sensStepRow.addView(ghostButton("+10%", 11f, colMuted, null) {
-            val next = (hudView.cameraSensitivity + 0.10f).coerceIn(0.30f, 2.50f)
-            hudView.cameraSensitivity = next
-            sensSeekBar.progress = ((next * 100f).toInt() - 30).coerceIn(0, 220)
-            prefs.edit().putFloat("cam_sensitivity", next).apply()
-            refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2))
-        leftCol.addView(sensStepRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(14) })
-
-        val prefRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        settingsCamBtn = cleanText("CAM · 1P FPS", 11f, colText, true).apply {
-            setPadding(0, dp(6), dp(12), dp(6))
-            setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
-        }
-        settingsAudioBtn = cleanText("SFX · ON", 11f, colGold, true).apply {
-            setPadding(dp(10), dp(6), 0, dp(6))
-            setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
-        }
-        prefRow.addView(settingsCamBtn)
-        prefRow.addView(cleanText("·", 11f, colMuted, false))
-        prefRow.addView(settingsAudioBtn)
-        leftCol.addView(prefRow, LinearLayout.LayoutParams(-2, -2))
-
-        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rightCol.addView(cleanText("CUSTOMIZE CONTROLS", 11f, colGold, true).apply { letterSpacing = 0.08f })
-        settingsLayoutStatus = cleanText("DEFAULT HUD ACTIVE", 10.5f, colMuted, false).apply {
-            setPadding(0, dp(4), 0, dp(6))
-        }
-        rightCol.addView(settingsLayoutStatus)
-        val descTv = TextView(this).apply {
-            text = "Drag Fire, Scope, Jump, Crouch, Melee, Grenade, Reload, Joystick, and Gun Bar anywhere."
-            textSize = 11f
-            setTextColor(colText)
-            typeface = GameFont.bold(this@MainActivity)
-            setPadding(0, 0, 0, dp(14))
-        }
-        rightCol.addView(descTv)
-
-        val ctrlBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        ctrlBtnRow.addView(ghostButton("EDIT HUD ▸", 13f, colGold, colGold) {
-            savedLayoutBackup = hudView.exportLayoutString()
-            settingsMenuOpen = false
-            customizeHudOpen = true
-            hudView.editMode = true
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(20) })
-
-        ctrlBtnRow.addView(ghostButton("RESET HUD", 11.5f, colMuted, null) {
-            hudView.resetLayoutToDefaults()
-            prefs.edit().remove("hud_layout_v1").apply()
-            refreshDynamicLabels()
-        }, LinearLayout.LayoutParams(-2, -2))
-        rightCol.addView(ctrlBtnRow, LinearLayout.LayoutParams(-2, -2))
-
-        cols.addView(leftCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(24) })
-        cols.addView(View(this).apply { setBackgroundColor(colHairline) }, LinearLayout.LayoutParams(dp(1), dp(170)).apply { rightMargin = dp(24) })
-        cols.addView(rightCol, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(cols)
-
-        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
-        return wrap
     }
 
     private fun buildCustomizeControlsBar(): FrameLayout {
@@ -1028,22 +938,17 @@ class MainActivity : Activity() {
         lanHostPanel.addView(arenaRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         val diffRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val dBtns = mutableListOf<TextView>()
-        for (d in Difficulty.values()) {
-            val tv = ghostButton(d.label, 11f, colMuted, null) {
-                selectedDifficulty = d
-                selectedDurationSec = when (d) {
-                    Difficulty.RECRUIT -> 120
-                    Difficulty.VETERAN -> 180
-                    Difficulty.COMMANDO -> 240
-                }
-                refreshDynamicLabels()
-                refreshLanScreensUi()
-            }
-            dBtns.add(tv)
-            diffRow.addView(tv, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(14) })
+        lanHostSkillBtn = ghostButton("BOT SKILL", 11f, colGold, null) {
+            val order = listOf(Difficulty.AUTO, Difficulty.RECRUIT, Difficulty.VETERAN, Difficulty.COMMANDO)
+            chooseBotSkill(order[(order.indexOf(selectedDifficulty) + 1) % order.size])
+            refreshLanScreensUi()
         }
-        lanHostDiffBtns = dBtns
+        diffRow.addView(lanHostSkillBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        lanHostTimeBtn = ghostButton("TIME", 11f, colText, null) {
+            cycleRules()
+            refreshLanScreensUi()
+        }
+        diffRow.addView(lanHostTimeBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
         lanHostModeBtn = ghostButton("MODE: TDM", 11f, colAlphaBlue, colAlphaBlue) {
             cycleMode()
             refreshLanScreensUi()
@@ -1197,12 +1102,8 @@ class MainActivity : Activity() {
                     tv.setTextColor(if (active) colGold else colMuted)
                     tv.background = if (active) underlineDrawable(colGold) else null
                 }
-                val diffs = Difficulty.values()
-                lanHostDiffBtns.forEachIndexed { i, tv ->
-                    val active = diffs[i] == selectedDifficulty
-                    tv.setTextColor(if (active) colGold else colMuted)
-                    tv.background = if (active) underlineDrawable(colGold) else null
-                }
+                lanHostSkillBtn.text = "BOTS ${botSkillLabel()}"
+                lanHostTimeBtn.text = "TIME ${clockLabel()}"
                 lanHostModeBtn.text = "MODE: ${selectedGameMode.shortLabel}"
                 val mCol = if (selectedGameMode == GameMode.TDM) colAlphaBlue else colGold
                 lanHostModeBtn.setTextColor(mCol)
@@ -1399,218 +1300,90 @@ class MainActivity : Activity() {
     }
 
     private fun buildMatchOverScreen(): FrameLayout {
-        // Translucent vertical gradient scrim so the live 3D MVP camera showcase shines right behind the UI
-        val wrap = FrameLayout(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#B8070A0F"), Color.parseColor("#38070A0F"), Color.parseColor("#D8070A0F"))
-            )
+        resultView = ResultView(this, onLobby = { leaveMatchToLobby() }, onPlayAgain = { playAgain() })
+        return FrameLayout(this).apply {
             isClickable = true
+            addView(resultView, FrameLayout.LayoutParams(-1, -1))
         }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(36), dp(10), dp(36), dp(10))
-        }
+    }
 
-        matchOverBanner = cleanText("VICTORY", 25f, colGold, true).apply { letterSpacing = 0.16f }
-        matchOverTeamScore = cleanText("", 15f, colText, true).apply {
-            letterSpacing = 0.10f
-            setPadding(0, dp(1), 0, dp(2))
-            visibility = View.GONE
-        }
-        matchOverMvpBadge = cleanText("", 10.5f, colGold, true).apply {
-            letterSpacing = 0.08f
-            setPadding(0, dp(1), 0, dp(2))
-        }
-        matchOverSub = cleanText("", 9.5f, colMuted, true).apply {
-            setPadding(0, dp(1), 0, dp(4))
-        }
-        matchOverRule = View(this).apply { setBackgroundColor(colGold) }
-        root.addView(matchOverBanner, LinearLayout.LayoutParams(-2, -2))
-        root.addView(matchOverTeamScore, LinearLayout.LayoutParams(-2, -2))
-        root.addView(matchOverMvpBadge, LinearLayout.LayoutParams(-2, -2))
-        root.addView(matchOverSub, LinearLayout.LayoutParams(-2, -2))
-        matchOverPromoBanner = cleanText("", 10.5f, colGold, true).apply {
-            letterSpacing = 0.10f
-            setPadding(0, dp(1), 0, dp(2))
-            visibility = View.GONE
-        }
-        root.addView(matchOverPromoBanner, LinearLayout.LayoutParams(-2, -2))
-        root.addView(matchOverRule, LinearLayout.LayoutParams(dp(56), dp(2)).apply { bottomMargin = dp(6) })
+    private fun leaveMatchToLobby() {
+        lan.stop()
+        hudView.clearAllInputs()
+        world.lanBannerText = ""
+        pendingTargetPhase = null
+        world.phase = MatchPhase.MENU
+        lastObservedPhase = MatchPhase.MENU
+        syncOverlays()
+    }
 
-        val expRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        matchOverRankBadge = RankBadgeView(this)
-        expRow.addView(matchOverRankBadge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) })
-        val expCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        matchOverExpText = cleanText("", 9.5f, colGold, true)
-        expCol.addView(matchOverExpText, LinearLayout.LayoutParams(-2, -2))
-        val moTrack = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2EFFFFFF")) }
-        matchOverExpFill = View(this).apply { setBackgroundColor(colGold) }
-        moTrack.addView(matchOverExpFill, FrameLayout.LayoutParams(dp(12), dp(3)))
-        expCol.addView(moTrack, LinearLayout.LayoutParams(dp(260), dp(3)).apply { topMargin = dp(3) })
-        expRow.addView(expCol, LinearLayout.LayoutParams(-2, -2))
-        root.addView(expRow, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
-
-        val colHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(4), dp(4), dp(5)) }
-        colHead.addView(cleanText("#", 9.5f, colMuted, true), LinearLayout.LayoutParams(dp(26), -2))
-        colHead.addView(cleanText("PLAYER", 9.5f, colMuted, true), LinearLayout.LayoutParams(0, -2, 1.6f))
-        colHead.addView(cleanText("K", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        colHead.addView(cleanText("D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-        colHead.addView(cleanText("K/D", 9.5f, colMuted, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-        root.addView(colHead, LinearLayout.LayoutParams(dp(420), -2))
-        root.addView(hairlineH(), LinearLayout.LayoutParams(dp(420), dp(1)))
-
-        val scroll = ScrollView(this)
-        matchOverTable = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(matchOverTable)
-        root.addView(scroll, LinearLayout.LayoutParams(dp(420), dp(116)).apply { bottomMargin = dp(12) })
-
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        btnRow.addView(ghostButton("LOBBY", 12.5f, colMuted, null) {
-            lan.stop()
-            hudView.clearAllInputs()
-            world.lanBannerText = ""
-            pendingTargetPhase = null
-            world.phase = MatchPhase.MENU
-            lastObservedPhase = MatchPhase.MENU
-            syncOverlays()
-        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(28) })
-        playAgainBtn = ghostButton("PLAY AGAIN ▸", 14f, colGold, colGold) {
-            if (lan.role == NetRole.CLIENT) return@ghostButton
-            hudView.clearAllInputs()
-            matchStatsRecorded = false
-            lastMatchExpResult = null
-            val mode = selectedGameMode
-            val arena = selectedArena
-            val bots = lanBotCount
-            val diff = selectedDifficulty
-            val dur = selectedDurationSec
-            val primary = selectedPrimary
-            pendingTargetPhase = MatchPhase.PLAYING
-            glView.queueEvent {
-                world.gameMode = mode
-                world.preferredPrimary = primary
-                if (lan.role == NetRole.HOST) {
-                    lan.restartHostMatch(bots, diff, dur)
-                } else {
-                    lan.stop()
-                    world.map.loadArena(arena)
-                    world.startNewMatch(diff, dur)
-                }
-                world.player.chosenPrimary = primary
-                world.player.slots[0] = WeaponSlot(primary)
-                world.player.activeSlot = 0
-                world.triggerMatchIntro(2.6f)
-                pendingTargetPhase = null
+    private fun playAgain() {
+        if (lan.role == NetRole.CLIENT) return
+        hudView.clearAllInputs()
+        matchStatsRecorded = false
+        lastMatchExpResult = null
+        val mode = selectedGameMode
+        val arena = selectedArena
+        val bots = lanBotCount
+        val diff = selectedDifficulty
+        val dur = selectedDurationSec
+        val primary = selectedPrimary
+        pendingTargetPhase = MatchPhase.PLAYING
+        glView.queueEvent {
+            world.gameMode = mode
+            world.preferredPrimary = primary
+            if (lan.role == NetRole.HOST) {
+                lan.restartHostMatch(bots, diff, dur)
+            } else {
+                lan.stop()
+                world.map.loadArena(arena)
+                world.startNewMatch(diff, dur)
             }
-            lastObservedPhase = MatchPhase.PLAYING
-            syncOverlays()
+            world.player.chosenPrimary = primary
+            world.player.slots[0] = WeaponSlot(primary)
+            world.player.activeSlot = 0
+            world.triggerMatchIntro(2.6f)
+            pendingTargetPhase = null
         }
-        btnRow.addView(playAgainBtn, LinearLayout.LayoutParams(-2, -2))
-        root.addView(btnRow, LinearLayout.LayoutParams(-2, -2))
-
-        wrap.addView(root, FrameLayout.LayoutParams(-1, -1))
-        return wrap
+        lastObservedPhase = MatchPhase.PLAYING
+        syncOverlays()
     }
 
     private fun populateMatchOverScoreboard() {
-        val isTdm = world.gameMode == GameMode.TDM
-        val isDraw = world.winnerName == "DRAW"
-        val won = if (isTdm) {
-            !isDraw && ((world.player.team == 0 && world.winnerName == "ALPHA") ||
-                (world.player.team == 1 && world.winnerName == "BRAVO"))
-        } else {
-            !isDraw && world.winnerName == world.player.name
+        val me = world.playerOrNull ?: return
+        val teamMode = world.gameMode == GameMode.TDM
+        val outcome = when {
+            world.winnerName == "DRAW" -> Outcome.DRAW
+            teamMode && world.winnerName == (if (me.team == 0) "ALPHA" else "BRAVO") -> Outcome.WIN
+            !teamMode && world.winnerName == me.name -> Outcome.WIN
+            else -> Outcome.LOSS
         }
-        val accent = when {
-            isDraw -> colText
-            won -> colGold
-            else -> colCrimson
+        fun row(s: SoldierEntity) = ResultRow(s.name, s.kills, s.deaths, s.isPlayer, if (teamMode) s.team == me.team else s.isPlayer)
+        val ranked = world.soldiers.sortedWith(compareByDescending<SoldierEntity> { it.kills }.thenBy { it.deaths })
+        val mvp = world.mvpSoldier() ?: me
+        val expRes = recordMatchCareerStats(outcome == Outcome.WIN)
+        world.playerRankLevel = expRes.newRank.level
+        val caption = buildString {
+            append(world.map.arenaType.displayName).append(" · ").append(world.gameMode.label)
+            if (teamMode && outcome != Outcome.DRAW) append(" · ").append(world.winnerName).append(" WINS")
+            else if (!teamMode && outcome == Outcome.LOSS) append(" · ").append(world.winnerName).append(" WINS")
         }
-        matchOverRule.setBackgroundColor(accent)
-        matchOverBanner.text = when {
-            isDraw -> "DRAW"
-            isTdm && won -> "ALPHA VICTORY"
-            isTdm -> "BRAVO VICTORY"
-            won -> "VICTORY"
-            else -> "DEFEAT"
-        }
-        matchOverBanner.setTextColor(accent)
-        if (isTdm) {
-            matchOverTeamScore.text = "ALPHA  ${world.teamAlphaScore}   —   ${world.teamBravoScore}  BRAVO"
-            matchOverTeamScore.setTextColor(if (won) colAlphaBlue else colCrimson)
-            matchOverTeamScore.visibility = View.VISIBLE
-        } else {
-            matchOverTeamScore.visibility = View.GONE
-        }
-        val mvp = world.mvpSoldier()
-        if (mvp != null) {
-            val mvpKd = if (mvp.deaths == 0) mvp.kills.toFloat() else mvp.kills.toFloat() / mvp.deaths.toFloat()
-            val mvpTag = if (mvp.isPlayer) "${mvp.name} (YOU)" else mvp.name
-            matchOverMvpBadge.text = "★ MATCH MVP · $mvpTag · ${mvp.kills}K / ${mvp.deaths}D (${String.format("%.2f", mvpKd)}) · ${mvp.activeWeapon.type.shortName} ★"
-            matchOverMvpBadge.visibility = View.VISIBLE
-        } else {
-            matchOverMvpBadge.visibility = View.GONE
-        }
-        val expRes = recordMatchCareerStats(won)
-        val bestStr = if (world.bestStreak >= 2) " · BEST STREAK ${world.bestStreak}" else ""
-        matchOverSub.text = if (isDraw) {
-            "${world.map.arenaType.displayName} · ${world.gameMode.shortLabel} · MATCH TIED$bestStr"
-        } else {
-            "${world.map.arenaType.displayName} · ${world.gameMode.shortLabel} · WINNER: ${world.winnerName}$bestStr"
-        }
-        matchOverRankBadge.insignia = expRes.newRank.insignia
-        val winPart = if (expRes.winBonusExp > 0) " +${expRes.winBonusExp} WIN" else ""
-        val nextR = RankSystem.nextRank(expRes.newRank)
-        val progStr = if (nextR != null) "${expRes.totalExpAfter}/${nextR.minExp} EXP" else "MAX RANK"
-        matchOverExpText.text = "LVL ${expRes.newRank.level} ${expRes.newRank.title} · +${expRes.totalGained} EXP (+${expRes.killExp}K +${expRes.completionExp}M$winPart) · $progStr"
-        val moLp = matchOverExpFill.layoutParams
-        moLp.width = (dp(260) * RankSystem.progressFraction(expRes.totalExpAfter).coerceIn(0.04f, 1f)).toInt()
-        matchOverExpFill.layoutParams = moLp
-        if (expRes.promoted) {
-            matchOverPromoBanner.text = "★ PROMOTED TO LVL ${expRes.newRank.level} ${expRes.newRank.title}! ★"
-            matchOverPromoBanner.visibility = View.VISIBLE
-        } else {
-            matchOverPromoBanner.visibility = View.GONE
-        }
-        if (::playAgainBtn.isInitialized) {
-            if (lan.role == NetRole.CLIENT) {
-                playAgainBtn.text = "WAITING FOR HOST..."
-                playAgainBtn.setTextColor(colMuted)
-                playAgainBtn.background = null
-            } else {
-                playAgainBtn.text = "PLAY AGAIN ▸"
-                playAgainBtn.setTextColor(colGold)
-                playAgainBtn.background = underlineDrawable(colGold)
-            }
-        }
-
-        matchOverTable.removeAllViews()
-        val ranked = world.soldiers.sortedByDescending { it.kills }
-        ranked.forEachIndexed { idx, s ->
-            val isMe = s.isPlayer
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(4), dp(5), dp(4), dp(5))
-            }
-            val kd = if (s.deaths == 0) s.kills.toFloat() else s.kills.toFloat() / s.deaths.toFloat()
-            val tc = when {
-                isMe -> colGold
-                isTdm && s.team == 0 -> colAlphaBlue
-                isTdm && s.team == 1 -> colCrimson
-                else -> colText
-            }
-            val teamPrefix = if (isTdm) (if (s.team == 0) "[A] " else "[B] ") else ""
-            val labelName = "$teamPrefix${s.name}${if (isMe) " (YOU)" else ""}"
-            row.addView(cleanText("${idx + 1}", 11.5f, tc, true), LinearLayout.LayoutParams(dp(26), -2))
-            row.addView(cleanText(labelName, 11.5f, tc, isMe), LinearLayout.LayoutParams(0, -2, 1.6f))
-            row.addView(cleanText("${s.kills}", 11.5f, tc, true).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-            row.addView(cleanText("${s.deaths}", 11.5f, colMuted, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.7f))
-            row.addView(cleanText(String.format("%.2f", kd), 11.5f, tc, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 0.8f))
-            matchOverTable.addView(row)
-            matchOverTable.addView(hairlineH(Color.parseColor("#1EFFFFFF")), LinearLayout.LayoutParams(-1, dp(1)))
-        }
+        resultView.bind(
+            ResultData(
+                outcome = outcome,
+                teamMode = teamMode,
+                caption = caption,
+                allyScore = if (me.team == 0) world.teamAlphaScore else world.teamBravoScore,
+                enemyScore = if (me.team == 0) world.teamBravoScore else world.teamAlphaScore,
+                rows = ranked.map { row(it) },
+                mvp = row(mvp),
+                mvpWeaponId = mvp.activeWeapon.type.id,
+                mvpWeaponName = mvp.activeWeapon.type.shortName,
+                exp = expRes,
+                bestStreak = world.bestStreak,
+                canReplay = lan.role != NetRole.CLIENT
+            )
+        )
     }
 
     private fun showForceUpdateScreen(info: ReleaseUpdateInfo) {
@@ -1667,7 +1440,9 @@ class MainActivity : Activity() {
             menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
         }
         animateVisibility(loadoutOverlay, activePhase == MatchPhase.MENU && loadoutMenuOpen)
-        animateVisibility(settingsOverlay, activePhase == MatchPhase.MENU && settingsMenuOpen)
+        val showSettings = activePhase == MatchPhase.MENU && settingsMenuOpen
+        if (showSettings && settingsOverlay.visibility != View.VISIBLE) settingsView.restart()
+        animateVisibility(settingsOverlay, showSettings)
         animateVisibility(customizeOverlay, activePhase == MatchPhase.MENU && customizeHudOpen)
         animateVisibility(lanOverlay, activePhase == MatchPhase.MENU && lanMenuOpen)
         animateVisibility(ranksOverlay, activePhase == MatchPhase.MENU && ranksMenuOpen)
@@ -1680,7 +1455,10 @@ class MainActivity : Activity() {
         animateVisibility(pauseOverlay, paused)
 
         val over = activePhase == MatchPhase.MATCH_OVER
-        if (over) populateMatchOverScoreboard()
+        if (over) {
+            populateMatchOverScoreboard()
+            if (matchOverOverlay.visibility != View.VISIBLE) resultView.restart()
+        }
         animateVisibility(matchOverOverlay, over)
 
         camTogglePill.visibility = if (activePhase == MatchPhase.PLAYING) View.VISIBLE else View.GONE

@@ -6,6 +6,9 @@ Native Android 3D tactical shooter built in **Kotlin + OpenGL ES 3.0** (`minSdk 
 - **3 Playable 3D Arenas**: `OUTPOST` (2-story bunker, ramps, flank tunnel, sniper watchtower), `SHIPMENT` (tight shipping-container CQB), and `CATACOMBS` (underground pillars & catwalks)
 - **Live 1P FPS / 3P OTS Camera**: Toggleable COD-style first-person 3D weapon viewmodel with recoil, ADS, reload tilt, and muzzle flash, or 3rd-person over-the-shoulder view
 - **COD-Style Combat**: Auto sprint and slide, sprint-out and ADS timing, recoil and spread bloom, damage falloff, UAV (3 kills) and airstrike (5 kills) scorestreaks
+- **Sprint Lock**: Push the stick fully forward and slide up onto the lock to keep sprinting; firing, aiming, crouching or touching the stick releases it
+- **Rank-Matched Bots**: Bot skill follows your career rank, or can be fixed to Recruit, Veteran or Commando in Settings
+- **Animated Menus**: Visual Settings screen and end-of-match screen with MVP, XP and scoreboard
 - **Jointed Operators & Textured Maps**: Procedurally built soldiers with two-bone IK animation, shader-textured ground, concrete, sandbags, containers and crates
 - **Analytical Hitboxes & Real Firearm Audio**: Vertical cylinder body + tight head hitbox (1.75× headshot multiplier) and 13 recorded combat `.ogg` SFX via `SoundPool`
 - **Smart Bot AI**: Recruit / Veteran / Commando bots with cover-seeking, burst fire, strafing, flanking, grenades, and melee

@@ -40,17 +40,17 @@ class RankBadgeView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val s = min(w, h)
+        render(c, width * 0.5f, height * 0.5f, min(width, height).toFloat())
+    }
+
+    /** Draws the badge anywhere on a canvas, for screens that compose it into their own artwork. */
+    fun render(c: Canvas, cx: Float, cy: Float, s: Float, kind: InsigniaKind = insignia) {
         if (s <= 2f) return
-        val cx = w * 0.5f
-        val cy = h * 0.5f
 
         // Subtle DA2 olive/khaki military shield backing
         drawShieldBackdrop(c, cx, cy, s * 0.46f)
 
-        when (insignia) {
+        when (kind) {
             InsigniaKind.CHEVRON_1 -> drawChevrons(c, cx, cy, s, 1, 0)
             InsigniaKind.CHEVRON_1_ROCKER_1 -> drawChevrons(c, cx, cy, s, 1, 1)
             InsigniaKind.CHEVRON_2 -> drawChevrons(c, cx, cy, s, 2, 0)

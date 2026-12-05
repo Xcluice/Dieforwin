@@ -48,12 +48,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.14.0
-          name: Dieforwin v1.14.0 — Team Deathmatch, Live LAN Gunfire & Motion Graphics
+          tag_name: v1.15.0
+          name: Dieforwin v1.15.0 — Sprint Lock, Rank-Matched Bots & New Screens
           body: |
-            - Crisp long-range visibility with ~65% less fog across Outpost, Shipment, and Catacombs
-            - Finished LAN multiplayer: joined players now see bullet tracers and hear spatial distance-attenuated gunfire from all players and bots, plus waiting-room sync fix
-            - COD-like Team Deathmatch (TDM) with top split ALPHA vs BRAVO score bar, team-colored minimap, and Jetstrike-style human+bot squad play (with zero friendly fire and selectable TDM / FFA)
-            - Per-gun first-person reload choreography for AK-47, M870, AWP, and USP-45 with animated gloved arms, layered high-impact weapon & explosion SFX, and punchier screen shake with roll tilt
-            - Motion graphics: cinematic aerial Match Intro fly-in countdown, animated Kill Streak banners, and live 3D end-of-match MVP camera showcase behind the COD Win Screen
+            - CODM-style sprint lock: push the stick fully forward, slide up onto the lock and release to keep sprinting
+            - Bots now match your career rank; Settings can lock them to Recruit, Veteran or Commando
+            - New animated Settings screen: aim gauge, bot skill tiles with threat meter, view and sound tiles, control layout preview
+            - New animated end-of-match screen: emblem and banner, team scores, MVP card, XP bar with promotions, scoreboard with medals
+            - Match length is now chosen separately from bot skill
+            - All LAN players should use this version
           files: Dieforwin-release.apk

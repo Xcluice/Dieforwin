@@ -4,6 +4,7 @@ import com.xcluice.dieforwin.engine.SoldierRig
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.ArenaType
+import com.xcluice.dieforwin.game.BotSkill
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.KillFeedBuffer
@@ -324,5 +325,35 @@ class GameWorldTest {
         SoldierRig.pose(SoldierRig.Input().apply { crouch = 1f }, parts, joints)
         assertTrue("crouched head matches the crouch hitbox", joints.head.y in 0.95f..1.22f)
         assertTrue(parts.all { m -> m.all { it.isFinite() } })
+    }
+
+    @Test fun sprintLockKeepsSprintingUntilTheTriggerIsPulled() {
+        val w = newWorld()
+        w.startNewMatch(Difficulty.RECRUIT, 120)
+        step(w, 0.2f)
+        val p = w.player
+        p.spawnProtectTimer = 60f
+        w.input.sprintLock = true
+        step(w, 0.2f)
+        assertTrue("sprints with the thumb off the stick", p.sprinting)
+        w.input.firing = true
+        step(w, 0.05f)
+        assertFalse(w.input.sprintLock)
+        assertFalse(p.sprinting)
+    }
+
+    @Test fun botSkillRisesWithRankAndSettingsCanOverrideIt() {
+        val levels = (1..RankSystem.RANKS.size).map { BotSkill.forRank(it) }
+        for ((a, b) in levels.zipWithNext()) {
+            assertTrue(b.accuracy < a.accuracy && b.reaction < a.reaction && b.fireRateScale < a.fireRateScale)
+        }
+        assertEquals(0f, levels.first().threat, 0.01f)
+        assertEquals(1f, levels.last().threat, 0.01f)
+        val w = newWorld()
+        w.playerRankLevel = 10
+        w.startNewMatch(Difficulty.AUTO, 120)
+        assertEquals(BotSkill.forRank(10), w.botSkill)
+        w.startNewMatch(Difficulty.COMMANDO, 120)
+        assertEquals(Difficulty.COMMANDO.botAccuracy, w.botSkill.accuracy, 0f)
     }
 }

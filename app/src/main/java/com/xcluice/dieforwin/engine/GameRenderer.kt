@@ -445,6 +445,15 @@ class GameRenderer(
             drawFxMesh(sphereMesh, 2.40f * fxScale, 1.15f * fxScale, 0.32f * fxScale, alpha * 0.72f)
         }
 
+        for (bl in world.bloodFx) {
+            val a = (bl.life / bl.maxLife).coerceIn(0f, 1f)
+            val rad = bl.size * (0.75f + (1f - a) * 0.9f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, bl.pos.x, bl.pos.y, bl.pos.z)
+            Matrix.scaleM(modelMatrix, 0, rad, rad, rad)
+            drawFxMesh(sphereMesh, 0.62f, 0.03f, 0.03f, a * 0.88f)
+        }
+
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
 

@@ -5,6 +5,9 @@ import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.BotSkill
+import com.xcluice.dieforwin.game.CoinEconomy
+import com.xcluice.dieforwin.game.OperatorSkin
+import com.xcluice.dieforwin.game.TacticalAbility
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameMode
 import com.xcluice.dieforwin.game.TDM_SCORE_LIMIT
@@ -388,5 +391,52 @@ class GameWorldTest {
                 }
             }
         }
+    }
+
+    @Test fun coinEconomyRewardsKillsHeadshotsWinAndMvp() {
+        val loss = CoinEconomy.calculateMatchReward(kills = 4, headshots = 1, won = false, isMvp = false)
+        assertEquals(40, loss.killCoins)
+        assertEquals(5, loss.headshotCoins)
+        assertEquals(25, loss.completionCoins)
+        assertEquals(0, loss.winBonusCoins)
+        assertEquals(0, loss.mvpBonusCoins)
+        assertEquals(70, loss.total)
+
+        val winMvp = CoinEconomy.calculateMatchReward(kills = 10, headshots = 3, won = true, isMvp = true)
+        assertEquals(100 + 15 + 25 + 50 + 30, winMvp.total)
+    }
+
+    @Test fun operatorCustomizationAppliesSkinAndCallsign() {
+        val w = newWorld()
+        w.applyLocalOperatorAppearance("GHOSTX", OperatorSkin.GOLD_VIPER)
+        assertEquals("GHOSTX", w.playerCallsign)
+        assertEquals("GHOSTX", w.player.name)
+        assertEquals(OperatorSkin.GOLD_VIPER.tintR, w.player.tintR, 0.001f)
+        w.startNewMatch(Difficulty.RECRUIT, 180)
+        assertEquals("GHOSTX", w.player.name)
+        assertEquals(OperatorSkin.GOLD_VIPER.tintR, w.player.tintR, 0.001f)
+    }
+
+    @Test fun tacticalAbilitiesChargePassivelyAndActivate() {
+        val w = newWorld()
+        w.equippedAbility = TacticalAbility.OVERDRIVE
+        w.startLanHostMatch("HOST", 0, Difficulty.RECRUIT, 180)
+        w.player.hp = 50f
+        step(w, TacticalAbility.OVERDRIVE.chargeSec + 0.5f)
+        assertTrue("ability charged passively over time", w.abilityCharge >= 1f)
+        w.input.streakRequested = true
+        w.update(0.016f)
+        assertEquals(0f, w.abilityCharge, 0.01f)
+        assertTrue("overdrive active", w.overdriveTimer > 0f)
+        assertTrue("overdrive healed player", w.player.hp >= 90f)
+
+        // Blink Dash reloads magazine and grants phase dodge
+        w.equippedAbility = TacticalAbility.BLINK_DASH
+        w.abilityCharge = 1f
+        w.player.activeWeapon.ammoInMag = 2
+        w.input.streakRequested = true
+        w.update(0.016f)
+        assertTrue("blink dodge timer active", w.blinkInvulnTimer > 0f)
+        assertEquals(w.player.activeWeapon.type.magSize, w.player.activeWeapon.ammoInMag)
     }
 }

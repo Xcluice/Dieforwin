@@ -3,6 +3,7 @@ package com.xcluice.dieforwin.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import com.xcluice.dieforwin.game.MatchCoinReward
 import com.xcluice.dieforwin.game.MatchExpResult
 import com.xcluice.dieforwin.game.RankSystem
 import kotlin.math.abs
@@ -33,7 +34,9 @@ data class ResultData(
     val exp: MatchExpResult,
     val bestStreak: Int,
     /** LAN clients wait for the host to restart. */
-    val canReplay: Boolean
+    val canReplay: Boolean,
+    val coins: MatchCoinReward,
+    val coinsClaimed: Boolean
 )
 
 /**
@@ -43,7 +46,8 @@ data class ResultData(
 class ResultView(
     context: Context,
     private val onLobby: () -> Unit,
-    private val onPlayAgain: () -> Unit
+    private val onPlayAgain: () -> Unit,
+    private val onClaimCoins: () -> Unit
 ) : ArtScreen(context) {
 
     private var data: ResultData? = null
@@ -76,6 +80,7 @@ class ResultView(
         drawMvpCard(c, 14f, 118f, 14f + side, h - 98f, d)
         drawExpCard(c, 14f, h - 90f, 14f + side, h - 10f, d)
         drawScoreboard(c, w - 14f - side, 118f, w - 14f, h - 10f, d, accent)
+        drawCoinClaimBar(c, w, h, side, d)
         drawButtons(c, w, h, side, d)
     }
 
@@ -348,6 +353,41 @@ class ResultView(
             text(c, "${row.deaths}", r - 12f, base, size, MUTED, RIGHT)
         }
         c.restore()
+    }
+
+    private fun drawCoinClaimBar(c: Canvas, w: Float, h: Float, side: Float, d: ResultData) {
+        val t = easeOut(progress(0.82f, 0.35f))
+        val dy = (1f - t) * 70f
+        val l = 14f + side + 10f
+        val r = w - l
+        val top = h - 94f + dy
+        val bot = h - 58f + dy
+        val claimed = d.coinsClaimed
+        val total = d.coins.total
+
+        if (!claimed) {
+            val pulse = 0.5f + 0.5f * sin(age * 6f)
+            c.drawPath(plate(l, top, r, bot, 9f), gradient(l, top, r, bot, GOLD, GOLD_DEEP))
+            c.drawPath(plate(l, top, r, bot, 9f), line(alpha(TEXT, 0.45f + 0.45f * pulse), 1.8f))
+            val coinX = l + 20f
+            val coinY = (top + bot) * 0.5f
+            c.drawCircle(coinX, coinY, 8.5f, fill(INK))
+            c.drawCircle(coinX, coinY, 6f, fill(GOLD))
+            text(c, "C", coinX, coinY + 3f, 8.5f, INK, CENTER)
+            text(c, "CLAIM +$total COINS", (l + r) * 0.5f + 6f, top + 16f, 12.5f, INK, CENTER, r - l - 44f)
+            val sub = buildString {
+                append("KILLS +${d.coins.killCoins}")
+                if (d.coins.headshotCoins > 0) append(" · HS +${d.coins.headshotCoins}")
+                if (d.coins.winBonusCoins > 0) append(" · WIN +${d.coins.winBonusCoins}")
+                if (d.coins.mvpBonusCoins > 0) append(" · MVP +${d.coins.mvpBonusCoins}")
+            }
+            text(c, sub, (l + r) * 0.5f + 6f, bot - 6f, 7.5f, alpha(INK, 0.85f), CENTER, r - l - 36f)
+            tappable(l, top, r, bot, "claim_coins") { onClaimCoins() }
+        } else {
+            c.drawPath(plate(l, top, r, bot, 9f), fill(alpha(PANEL, 0.92f)))
+            c.drawPath(plate(l, top, r, bot, 9f), line(alpha(GOLD, 0.55f), 1.4f))
+            text(c, "✓  +$total COINS CLAIMED", (l + r) * 0.5f, (top + bot) * 0.5f + 4.5f, 12f, GOLD, CENTER, r - l - 20f)
+        }
     }
 
     private fun drawButtons(c: Canvas, w: Float, h: Float, side: Float, d: ResultData) {

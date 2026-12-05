@@ -48,13 +48,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.16.0
-          name: Dieforwin v1.16.0 — First to 30, Team Spawns & Teammate Tags
+          tag_name: v1.17.0
+          name: Dieforwin v1.17.0 — Operator Customization, Coin Economy & Tactical Abilities
           body: |
-            - Team Deathmatch is now first to 30 kills (or most kills when time runs out)
-            - Teams spawn at their own end of the map and move away if it is under attack
-            - Blue marker and name above every teammate
-            - Joined LAN players now get the airstrike at a 5 kill streak
-            - Your player name is saved, and can be set on the Join screen
-            - All LAN players need this version
+            - New dedicated OPERATOR screen: customize your callsign and unlock 6 character skins with live 3D rotating preview (removed duplicated name boxes from LAN screens)
+            - Coin Economy & Post-Match Claiming: earn coins from kills (+10), headshots (+5), match completion (+25), wins (+50), and MVP (+30) — claim your coins on the match result screen
+            - New Tactical Abilities Armory: buy and equip 6 active abilities (UAV Recon, Overdrive Stim, Thermal Pulse wall-sense, Aegis Shield, Blink Dash, Orbital Strike) that charge over time AND boost on every kill
+            - HUD ability ring with live charge progress, Thermal Pulse 3D enemy markers, and Overdrive/Aegis screen effects
+            - Pure CODM-style 1-Tap ADS + Fire, smooth sticky aim assist, and 60% lower recoil for effortless gunplay
+            - COD-style 3D impact blood bursts on hits & kills plus organic bloody screen-edge splatter when damaged
           files: Dieforwin-release.apk

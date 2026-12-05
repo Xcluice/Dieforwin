@@ -1,6 +1,7 @@
 package com.xcluice.dieforwin
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -28,6 +29,10 @@ import android.widget.TextView
 import com.xcluice.dieforwin.engine.GameRenderer
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.game.ArenaType
+import com.xcluice.dieforwin.game.CoinEconomy
+import com.xcluice.dieforwin.game.MatchCoinReward
+import com.xcluice.dieforwin.game.OperatorSkin
+import com.xcluice.dieforwin.game.TacticalAbility
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameMode
 import com.xcluice.dieforwin.game.GameWorld
@@ -40,7 +45,9 @@ import com.xcluice.dieforwin.game.WeaponSlot
 import com.xcluice.dieforwin.game.WeaponType
 import com.xcluice.dieforwin.net.LanMultiplayer
 import com.xcluice.dieforwin.net.NetRole
+import com.xcluice.dieforwin.ui.AbilitiesView
 import com.xcluice.dieforwin.ui.GameFont
+import com.xcluice.dieforwin.ui.OperatorView
 import com.xcluice.dieforwin.ui.HudView
 import com.xcluice.dieforwin.ui.RankBadgeView
 import com.xcluice.dieforwin.ui.Outcome
@@ -64,6 +71,8 @@ class MainActivity : Activity() {
 
     private lateinit var menuOverlay: FrameLayout
     private lateinit var loadoutOverlay: FrameLayout
+    private lateinit var operatorOverlay: FrameLayout
+    private lateinit var abilitiesOverlay: FrameLayout
     private lateinit var settingsOverlay: FrameLayout
     private lateinit var customizeOverlay: FrameLayout
     private lateinit var lanOverlay: FrameLayout
@@ -76,6 +85,9 @@ class MainActivity : Activity() {
     private lateinit var menuModeValue: TextView
     private lateinit var menuMapValue: TextView
     private lateinit var menuLoadoutValue: TextView
+    private lateinit var menuOperatorValue: TextView
+    private lateinit var menuAbilitiesValue: TextView
+    private lateinit var menuCoinsBadge: TextView
     private lateinit var menuRulesValue: TextView
     private lateinit var menuDeployMeta: TextView
     private lateinit var menuLeftCol: LinearLayout
@@ -89,6 +101,8 @@ class MainActivity : Activity() {
 
     private lateinit var resultView: ResultView
     private lateinit var settingsView: SettingsView
+    private lateinit var operatorView: OperatorView
+    private lateinit var abilitiesView: AbilitiesView
 
     private lateinit var menuRankBadge: RankBadgeView
     private lateinit var menuExpFill: View
@@ -119,8 +133,8 @@ class MainActivity : Activity() {
     private lateinit var lanWaitPlayersText: TextView
     private lateinit var lanWaitArenaText: TextView
     private lateinit var lanWaitDotsText: TextView
-    private lateinit var callsignInput: EditText
-    private lateinit var joinCallsignInput: EditText
+    private lateinit var lanHostCallsignText: TextView
+    private lateinit var lanJoinCallsignText: TextView
     private var playerName = ""
     private lateinit var manualIpInput: EditText
 
@@ -138,7 +152,17 @@ class MainActivity : Activity() {
     private var lastObservedPhase = MatchPhase.MENU
     private var lanMenuOpen = false
     private var loadoutMenuOpen = false
+    private var operatorMenuOpen = false
+    private var abilitiesMenuOpen = false
     private var settingsMenuOpen = false
+    private var playerCoins = 0
+    private var selectedSkin = OperatorSkin.RANGER
+    private var selectedAbility = TacticalAbility.UAV_RECON
+    private val unlockedSkins = mutableSetOf(OperatorSkin.RANGER.id)
+    private val unlockedAbilities = mutableSetOf(TacticalAbility.UAV_RECON.id)
+    private var pendingMatchCoinReward: MatchCoinReward? = null
+    private var matchCoinsClaimed = false
+    private var lastResultData: ResultData? = null
     private var customizeHudOpen = false
     private var savedLayoutBackup = ""
 
@@ -172,8 +196,17 @@ class MainActivity : Activity() {
         selectedDifficulty = Difficulty.values().firstOrNull { it.name == prefs.getString("bot_skill", null) } ?: Difficulty.AUTO
         selectedDurationSec = prefs.getInt("match_sec", 180)
         playerName = prefs.getString("callsign", "") ?: ""
+        playerCoins = prefs.getInt("player_coins", 0).coerceAtLeast(0)
+        selectedSkin = OperatorSkin.byId(prefs.getString("equipped_skin", OperatorSkin.RANGER.id))
+        selectedAbility = TacticalAbility.byId(prefs.getString("equipped_ability", TacticalAbility.UAV_RECON.id))
+        prefs.getStringSet("unlocked_skins", null)?.let { unlockedSkins.addAll(it) }
+        prefs.getStringSet("unlocked_abilities", null)?.let { unlockedAbilities.addAll(it) }
+        unlockedSkins.add(OperatorSkin.RANGER.id)
+        unlockedAbilities.add(TacticalAbility.UAV_RECON.id)
         val map = OutpostMap()
         world = GameWorld(map, sound)
+        world.applyLocalOperatorAppearance(playerName.ifBlank { "YOU" }, selectedSkin)
+        world.equippedAbility = selectedAbility
         lan = LanMultiplayer(world, this).apply {
             onHostDisconnected = {
                 runOnUiThread {
@@ -212,8 +245,12 @@ class MainActivity : Activity() {
                     } else if (world.phase != lastObservedPhase) {
                         // LAN host started a new round: let the next result count towards career stats.
                         if (lastObservedPhase == MatchPhase.MATCH_OVER && world.phase == MatchPhase.PLAYING) {
+                            if (!matchCoinsClaimed && pendingMatchCoinReward != null) claimPendingMatchCoins()
                             matchStatsRecorded = false
                             lastMatchExpResult = null
+                            pendingMatchCoinReward = null
+                            matchCoinsClaimed = false
+                            lastResultData = null
                         }
                         lastObservedPhase = world.phase
                         if (world.phase == MatchPhase.PLAYING && lanSubScreen == LanSubScreen.WAIT) {
@@ -250,6 +287,8 @@ class MainActivity : Activity() {
 
         menuOverlay = buildBorderlessLobby()
         loadoutOverlay = buildLoadoutScreen()
+        operatorOverlay = buildOperatorScreen()
+        abilitiesOverlay = buildAbilitiesScreen()
         settingsOverlay = buildSettingsScreen()
         customizeOverlay = buildCustomizeControlsBar()
         lanOverlay = buildLanScreen()
@@ -273,6 +312,8 @@ class MainActivity : Activity() {
 
         rootLayout.addView(menuOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(loadoutOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(operatorOverlay, FrameLayout.LayoutParams(-1, -1))
+        rootLayout.addView(abilitiesOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(settingsOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(customizeOverlay, FrameLayout.LayoutParams(-1, -1))
         rootLayout.addView(lanOverlay, FrameLayout.LayoutParams(-1, -1))
@@ -357,17 +398,62 @@ class MainActivity : Activity() {
         refreshDynamicLabels()
     }
 
-    /** Name entry that remembers what was typed across app restarts. */
-    private fun callsignField(): EditText = underlinedInput("SOLDIER", playerName).apply {
-        filters = arrayOf(android.text.InputFilter.LengthFilter(10))
-        addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) {
-                playerName = s?.toString()?.trim() ?: ""
-                prefs.edit().putString("callsign", playerName).apply()
+    private fun saveProgression() {
+        prefs.edit()
+            .putInt("player_coins", playerCoins)
+            .putString("equipped_skin", selectedSkin.id)
+            .putString("equipped_ability", selectedAbility.id)
+            .putStringSet("unlocked_skins", HashSet(unlockedSkins))
+            .putStringSet("unlocked_abilities", HashSet(unlockedAbilities))
+            .putString("callsign", playerName)
+            .apply()
+    }
+
+    private fun showEditCallsignDialog() {
+        val input = EditText(this).apply {
+            setText(playerName)
+            hint = "ENTER CALLSIGN"
+            setTextColor(colText)
+            setHintTextColor(colMuted)
+            textSize = 15f
+            typeface = GameFont.bold(this@MainActivity)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            filters = arrayOf(android.text.InputFilter.LengthFilter(10))
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            setSelection(text.length)
+        }
+        val box = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#111722"))
+            addView(input, FrameLayout.LayoutParams(-1, -2))
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("OPERATOR CALLSIGN")
+            .setView(box)
+            .setPositiveButton("SAVE") { _, _ ->
+                playerName = input.text.toString().trim().uppercase().take(10)
+                saveProgression()
+                val display = playerName.ifBlank { "YOU" }
+                val skin = selectedSkin
+                glView.queueEvent { world.applyLocalOperatorAppearance(display, skin) }
+                refreshDynamicLabels()
+                if (::operatorView.isInitialized) operatorView.invalidate()
+                hideSystemUi()
             }
-        })
+            .setNegativeButton("CANCEL") { _, _ -> hideSystemUi() }
+            .setOnDismissListener { hideSystemUi() }
+            .show()
+    }
+
+    private fun claimPendingMatchCoins() {
+        val reward = pendingMatchCoinReward ?: return
+        if (matchCoinsClaimed) return
+        matchCoinsClaimed = true
+        playerCoins += reward.total
+        saveProgression()
+        sound.playPickup()
+        lastResultData = lastResultData?.copy(coinsClaimed = true)?.also { resultView.bind(it) }
+        refreshDynamicLabels()
     }
 
     private fun cycleArena() {
@@ -442,15 +528,23 @@ class MainActivity : Activity() {
         hudView.clearAllInputs()
         matchStatsRecorded = false
         lastMatchExpResult = null
+        pendingMatchCoinReward = null
+        matchCoinsClaimed = false
+        lastResultData = null
         val mode = selectedGameMode
         val arena = selectedArena
         val diff = selectedDifficulty
         val dur = selectedDurationSec
         val primary = selectedPrimary
+        val callsign = playerName.ifBlank { "YOU" }
+        val skin = selectedSkin
+        val ability = selectedAbility
         pendingTargetPhase = MatchPhase.PLAYING
         glView.queueEvent {
             world.gameMode = mode
             world.preferredPrimary = primary
+            world.applyLocalOperatorAppearance(callsign, skin)
+            world.equippedAbility = ability
             world.map.loadArena(arena)
             world.startNewMatch(diff, dur)
             world.player.chosenPrimary = primary
@@ -468,8 +562,9 @@ class MainActivity : Activity() {
         lanMenuOpen = true
         val mode = selectedGameMode
         val arena = selectedArena
-        if (::callsignInput.isInitialized) callsignInput.setText(playerName)
         val callsign = playerName.ifBlank { "HOST" }
+        val skin = selectedSkin
+        val ability = selectedAbility
         val bots = lanBotCount
         val diff = selectedDifficulty
         val dur = selectedDurationSec
@@ -477,6 +572,8 @@ class MainActivity : Activity() {
         glView.queueEvent {
             world.gameMode = mode
             world.preferredPrimary = primary
+            world.applyLocalOperatorAppearance(callsign, skin)
+            world.equippedAbility = ability
             world.map.loadArena(arena)
             lan.openHostLobby(callsign, bots, diff, dur)
         }
@@ -489,7 +586,6 @@ class MainActivity : Activity() {
     private fun openJoinLanScreen() {
         lanSubScreen = LanSubScreen.JOIN
         lanMenuOpen = true
-        if (::joinCallsignInput.isInitialized) joinCallsignInput.setText(playerName)
         lan.startDiscoveryListener()
         refreshLanScreensUi()
         syncOverlays()
@@ -527,6 +623,15 @@ class MainActivity : Activity() {
         }
         if (::menuLoadoutValue.isInitialized) {
             menuLoadoutValue.text = "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}"
+        }
+        if (::menuOperatorValue.isInitialized) {
+            menuOperatorValue.text = "${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}"
+        }
+        if (::menuAbilitiesValue.isInitialized) {
+            menuAbilitiesValue.text = "${selectedAbility.displayName} · ${selectedAbility.chargeSec.toInt()}S"
+        }
+        if (::menuCoinsBadge.isInitialized) {
+            menuCoinsBadge.text = "$playerCoins C"
         }
         if (::menuRulesValue.isInitialized) {
             menuRulesValue.text = "${clockLabel()} TIMED · BOTS ${botSkillLabel()}"
@@ -614,6 +719,14 @@ class MainActivity : Activity() {
         topLeft.addView(idCol)
 
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        menuCoinsBadge = cleanText("0 C", 11.5f, colGold, true).apply {
+            letterSpacing = 0.06f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener {
+                abilitiesMenuOpen = true
+                syncOverlays()
+            }
+        }
         menuViewBtn = cleanText("1P FPS", 11f, colText, true).apply {
             letterSpacing = 0.05f
             setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -629,6 +742,8 @@ class MainActivity : Activity() {
             refreshDynamicLabels()
             syncOverlays()
         }
+        topRight.addView(menuCoinsBadge)
+        topRight.addView(cleanText("·", 11f, colMuted, false))
         topRight.addView(menuViewBtn)
         topRight.addView(cleanText("·", 11f, colMuted, false))
         topRight.addView(menuAudioBtn)
@@ -649,7 +764,7 @@ class MainActivity : Activity() {
         fun leftMenuItem(tag: String, value: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(7), dp(12), dp(7))
+                setPadding(0, dp(5), dp(12), dp(5))
                 setOnClickListener {
                     onClick()
                     animate().cancel()
@@ -672,18 +787,32 @@ class MainActivity : Activity() {
             loadoutMenuOpen = true
             syncOverlays()
         }
+        val (operatorItem, operatorVal) = leftMenuItem("OPERATOR", "${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}") {
+            operatorMenuOpen = true
+            syncOverlays()
+        }
+        val (abilitiesItem, abilitiesVal) = leftMenuItem("ABILITIES", "${selectedAbility.displayName}") {
+            abilitiesMenuOpen = true
+            syncOverlays()
+        }
         val (rulesItem, rulesVal) = leftMenuItem("MATCH LENGTH", "${clockLabel()} TIMED") { cycleRules() }
         menuModeValue = modeVal
         menuMapValue = mapVal
         menuLoadoutValue = loadoutVal
+        menuOperatorValue = operatorVal
+        menuAbilitiesValue = abilitiesVal
         menuRulesValue = rulesVal
 
         menuLeftCol.addView(modeItem, LinearLayout.LayoutParams(-2, -2))
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(120), dp(1)))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
         menuLeftCol.addView(mapItem, LinearLayout.LayoutParams(-2, -2))
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(120), dp(1)))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
         menuLeftCol.addView(loadoutItem, LinearLayout.LayoutParams(-2, -2))
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(120), dp(1)))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
+        menuLeftCol.addView(operatorItem, LinearLayout.LayoutParams(-2, -2))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
+        menuLeftCol.addView(abilitiesItem, LinearLayout.LayoutParams(-2, -2))
+        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
         menuLeftCol.addView(rulesItem, LinearLayout.LayoutParams(-2, -2))
 
         menuRightCol = LinearLayout(this).apply {
@@ -744,6 +873,95 @@ class MainActivity : Activity() {
 
         wrap.addView(shell, FrameLayout.LayoutParams(-1, -1))
         return wrap
+    }
+
+    private fun buildOperatorScreen(): FrameLayout {
+        operatorView = OperatorView(this, object : OperatorView.Host {
+            override val callsign: String get() = playerName.ifBlank { "YOU" }
+            override val coins: Int get() = playerCoins
+            override val rank get() = RankSystem.rankForExp(prefs.getInt("career_exp", 0))
+            override val equippedSkin: OperatorSkin get() = selectedSkin
+            override fun isSkinUnlocked(skin: OperatorSkin): Boolean = skin.cost == 0 || unlockedSkins.contains(skin.id)
+            override fun onEditCallsign() = showEditCallsignDialog()
+            override fun onSelectOrBuySkin(skin: OperatorSkin) {
+                if (isSkinUnlocked(skin)) {
+                    selectedSkin = skin
+                    saveProgression()
+                    val name = playerName.ifBlank { "YOU" }
+                    glView.queueEvent { world.applyLocalOperatorAppearance(name, skin) }
+                    sound.playSwap()
+                    refreshDynamicLabels()
+                    operatorView.invalidate()
+                } else if (playerCoins >= skin.cost) {
+                    playerCoins -= skin.cost
+                    unlockedSkins.add(skin.id)
+                    selectedSkin = skin
+                    saveProgression()
+                    val name = playerName.ifBlank { "YOU" }
+                    glView.queueEvent { world.applyLocalOperatorAppearance(name, skin) }
+                    sound.playPickup()
+                    refreshDynamicLabels()
+                    operatorView.invalidate()
+                } else {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Need ${skin.cost - playerCoins} more coins — earn coins from kills!",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            override fun onDone() {
+                operatorMenuOpen = false
+                refreshDynamicLabels()
+                syncOverlays()
+            }
+        })
+        return FrameLayout(this).apply {
+            isClickable = true
+            addView(operatorView, FrameLayout.LayoutParams(-1, -1))
+        }
+    }
+
+    private fun buildAbilitiesScreen(): FrameLayout {
+        abilitiesView = AbilitiesView(this, object : AbilitiesView.Host {
+            override val coins: Int get() = playerCoins
+            override val equippedAbility: TacticalAbility get() = selectedAbility
+            override fun isAbilityUnlocked(ability: TacticalAbility): Boolean = ability.cost == 0 || unlockedAbilities.contains(ability.id)
+            override fun onSelectOrBuyAbility(ability: TacticalAbility) {
+                if (isAbilityUnlocked(ability)) {
+                    selectedAbility = ability
+                    saveProgression()
+                    glView.queueEvent { world.equippedAbility = ability }
+                    sound.playSwap()
+                    refreshDynamicLabels()
+                    abilitiesView.invalidate()
+                } else if (playerCoins >= ability.cost) {
+                    playerCoins -= ability.cost
+                    unlockedAbilities.add(ability.id)
+                    selectedAbility = ability
+                    saveProgression()
+                    glView.queueEvent { world.equippedAbility = ability }
+                    sound.playPickup()
+                    refreshDynamicLabels()
+                    abilitiesView.invalidate()
+                } else {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Need ${ability.cost - playerCoins} more coins — earn coins from kills!",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            override fun onDone() {
+                abilitiesMenuOpen = false
+                refreshDynamicLabels()
+                syncOverlays()
+            }
+        })
+        return FrameLayout(this).apply {
+            isClickable = true
+            addView(abilitiesView, FrameLayout.LayoutParams(-1, -1))
+        }
     }
 
     private fun buildSettingsScreen(): FrameLayout {
@@ -980,8 +1198,8 @@ class MainActivity : Activity() {
         }
         diffRow.addView(lanHostBotBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
 
-        callsignInput = callsignField()
-        diffRow.addView(callsignInput, LinearLayout.LayoutParams(dp(110), -2))
+        lanHostCallsignText = cleanText("OP: ${playerName.ifBlank { "HOST" }}", 10.5f, colGold, true)
+        diffRow.addView(lanHostCallsignText, LinearLayout.LayoutParams(-2, -2))
         lanHostPanel.addView(diffRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         lanHostStartBtn = ghostButton("START (WAITING FOR PLAYERS)", 15f, colGold, colGold) {
@@ -992,16 +1210,23 @@ class MainActivity : Activity() {
             hudView.clearAllInputs()
             matchStatsRecorded = false
             lastMatchExpResult = null
+            pendingMatchCoinReward = null
+            matchCoinsClaimed = false
+            lastResultData = null
             val mode = selectedGameMode
             val bots = lanBotCount
             val diff = selectedDifficulty
             val dur = selectedDurationSec
             val primary = selectedPrimary
             val hostName = playerName
+            val skin = selectedSkin
+            val ability = selectedAbility
             pendingTargetPhase = MatchPhase.PLAYING
             glView.queueEvent {
                 world.gameMode = mode
                 world.preferredPrimary = primary
+                world.applyLocalOperatorAppearance(hostName.ifBlank { "HOST" }, skin)
+                world.equippedAbility = ability
                 lan.setHostName(hostName)
                 lan.restartHostMatch(bots, diff, dur)
                 world.player.chosenPrimary = primary
@@ -1032,11 +1257,8 @@ class MainActivity : Activity() {
         lanJoinPanel.addView(joinHeader)
         lanJoinPanel.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(6); bottomMargin = dp(10) })
 
-        val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        nameRow.addView(cleanText("YOUR NAME", 11f, colGold, true), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
-        joinCallsignInput = callsignField()
-        nameRow.addView(joinCallsignInput, LinearLayout.LayoutParams(dp(160), -2))
-        lanJoinPanel.addView(nameRow, LinearLayout.LayoutParams(-1, -2))
+        lanJoinCallsignText = cleanText("OPERATOR: ${playerName.ifBlank { "SOLDIER" }} · EDIT IN OPERATOR SCREEN", 10.5f, colMuted, true)
+        lanJoinPanel.addView(lanJoinCallsignText, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         lanJoinEmptyBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1095,12 +1317,19 @@ class MainActivity : Activity() {
         hudView.clearAllInputs()
         matchStatsRecorded = false
         lastMatchExpResult = null
+        pendingMatchCoinReward = null
+        matchCoinsClaimed = false
+        lastResultData = null
         val callsign = playerName.ifBlank { "SOLDIER" }
         val primary = selectedPrimary
+        val skin = selectedSkin
+        val ability = selectedAbility
         lanSubScreen = LanSubScreen.WAIT
         lanMenuOpen = true
         glView.queueEvent {
             world.preferredPrimary = primary
+            world.applyLocalOperatorAppearance(callsign, skin)
+            world.equippedAbility = ability
             lan.joinHostLobby(ip, callsign, primary.id)
         }
         refreshLanScreensUi()
@@ -1135,6 +1364,7 @@ class MainActivity : Activity() {
                 lanHostModeBtn.setTextColor(mCol)
                 lanHostModeBtn.background = underlineDrawable(mCol)
                 lanHostBotBtn.text = "BOTS: $lanBotCount"
+                if (::lanHostCallsignText.isInitialized) lanHostCallsignText.text = "OP: ${playerName.ifBlank { "HOST" }}"
                 lanHostRuleHint.text = if (selectedGameMode == GameMode.TDM) {
                     "Team Deathmatch: humans team up on Alpha with bots filling seats vs Bravo."
                 } else {
@@ -1142,6 +1372,9 @@ class MainActivity : Activity() {
                 }
             }
             LanSubScreen.JOIN -> {
+                if (::lanJoinCallsignText.isInitialized) {
+                    lanJoinCallsignText.text = "OPERATOR: ${playerName.ifBlank { "SOLDIER" }} · ${selectedSkin.displayName} (EDIT IN OPERATOR)"
+                }
                 val rooms = lan.discoveredRooms
                 if (rooms.isEmpty()) {
                     lanJoinEmptyBox.visibility = View.VISIBLE
@@ -1326,7 +1559,12 @@ class MainActivity : Activity() {
     }
 
     private fun buildMatchOverScreen(): FrameLayout {
-        resultView = ResultView(this, onLobby = { leaveMatchToLobby() }, onPlayAgain = { playAgain() })
+        resultView = ResultView(
+            this,
+            onLobby = { leaveMatchToLobby() },
+            onPlayAgain = { playAgain() },
+            onClaimCoins = { claimPendingMatchCoins() }
+        )
         return FrameLayout(this).apply {
             isClickable = true
             addView(resultView, FrameLayout.LayoutParams(-1, -1))
@@ -1334,6 +1572,7 @@ class MainActivity : Activity() {
     }
 
     private fun leaveMatchToLobby() {
+        if (!matchCoinsClaimed && pendingMatchCoinReward != null) claimPendingMatchCoins()
         lan.stop()
         hudView.clearAllInputs()
         world.lanBannerText = ""
@@ -1345,19 +1584,28 @@ class MainActivity : Activity() {
 
     private fun playAgain() {
         if (lan.role == NetRole.CLIENT) return
+        if (!matchCoinsClaimed && pendingMatchCoinReward != null) claimPendingMatchCoins()
         hudView.clearAllInputs()
         matchStatsRecorded = false
         lastMatchExpResult = null
+        pendingMatchCoinReward = null
+        matchCoinsClaimed = false
+        lastResultData = null
         val mode = selectedGameMode
         val arena = selectedArena
         val bots = lanBotCount
         val diff = selectedDifficulty
         val dur = selectedDurationSec
         val primary = selectedPrimary
+        val callsign = playerName.ifBlank { "YOU" }
+        val skin = selectedSkin
+        val ability = selectedAbility
         pendingTargetPhase = MatchPhase.PLAYING
         glView.queueEvent {
             world.gameMode = mode
             world.preferredPrimary = primary
+            world.applyLocalOperatorAppearance(callsign, skin)
+            world.equippedAbility = ability
             if (lan.role == NetRole.HOST) {
                 lan.restartHostMatch(bots, diff, dur)
             } else {
@@ -1394,22 +1642,30 @@ class MainActivity : Activity() {
             if (teamMode && outcome != Outcome.DRAW) append(" · ").append(world.winnerName).append(" WINS")
             else if (!teamMode && outcome == Outcome.LOSS) append(" · ").append(world.winnerName).append(" WINS")
         }
-        resultView.bind(
-            ResultData(
-                outcome = outcome,
-                teamMode = teamMode,
-                caption = caption,
-                allyScore = if (me.team == 0) world.teamAlphaScore else world.teamBravoScore,
-                enemyScore = if (me.team == 0) world.teamBravoScore else world.teamAlphaScore,
-                rows = ranked.map { row(it) },
-                mvp = row(mvp),
-                mvpWeaponId = mvp.activeWeapon.type.id,
-                mvpWeaponName = mvp.activeWeapon.type.shortName,
-                exp = expRes,
-                bestStreak = world.bestStreak,
-                canReplay = lan.role != NetRole.CLIENT
-            )
+        val coinReward = pendingMatchCoinReward ?: CoinEconomy.calculateMatchReward(
+            kills = me.kills,
+            headshots = world.playerHeadshots,
+            won = outcome == Outcome.WIN,
+            isMvp = mvp.isPlayer
+        ).also { pendingMatchCoinReward = it }
+        val resultData = ResultData(
+            outcome = outcome,
+            teamMode = teamMode,
+            caption = caption,
+            allyScore = if (me.team == 0) world.teamAlphaScore else world.teamBravoScore,
+            enemyScore = if (me.team == 0) world.teamBravoScore else world.teamAlphaScore,
+            rows = ranked.map { row(it) },
+            mvp = row(mvp),
+            mvpWeaponId = mvp.activeWeapon.type.id,
+            mvpWeaponName = mvp.activeWeapon.type.shortName,
+            exp = expRes,
+            bestStreak = world.bestStreak,
+            canReplay = lan.role != NetRole.CLIENT,
+            coins = coinReward,
+            coinsClaimed = matchCoinsClaimed
         )
+        lastResultData = resultData
+        resultView.bind(resultData)
     }
 
     private fun showForceUpdateScreen(info: ReleaseUpdateInfo) {
@@ -1453,7 +1709,7 @@ class MainActivity : Activity() {
 
     private fun syncOverlays() {
         val activePhase = pendingTargetPhase ?: world.phase
-        val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
+        val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !operatorMenuOpen && !abilitiesMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
         animateVisibility(menuOverlay, showMain)
@@ -1466,6 +1722,13 @@ class MainActivity : Activity() {
             menuBottomRow.animate().translationY(0f).alpha(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
         }
         animateVisibility(loadoutOverlay, activePhase == MatchPhase.MENU && loadoutMenuOpen)
+        val showOperator = activePhase == MatchPhase.MENU && operatorMenuOpen
+        if (showOperator && operatorOverlay.visibility != View.VISIBLE) operatorView.restart()
+        animateVisibility(operatorOverlay, showOperator)
+        glView.queueEvent { world.operatorPreviewMode = showOperator }
+        val showAbilities = activePhase == MatchPhase.MENU && abilitiesMenuOpen
+        if (showAbilities && abilitiesOverlay.visibility != View.VISIBLE) abilitiesView.restart()
+        animateVisibility(abilitiesOverlay, showAbilities)
         val showSettings = activePhase == MatchPhase.MENU && settingsMenuOpen
         if (showSettings && settingsOverlay.visibility != View.VISIBLE) settingsView.restart()
         animateVisibility(settingsOverlay, showSettings)
@@ -1543,6 +1806,16 @@ class MainActivity : Activity() {
                 refreshDynamicLabels()
                 syncOverlays()
             }
+            operatorMenuOpen -> {
+                operatorMenuOpen = false
+                refreshDynamicLabels()
+                syncOverlays()
+            }
+            abilitiesMenuOpen -> {
+                abilitiesMenuOpen = false
+                refreshDynamicLabels()
+                syncOverlays()
+            }
             ranksMenuOpen -> {
                 ranksMenuOpen = false
                 refreshDynamicLabels()
@@ -1565,6 +1838,7 @@ class MainActivity : Activity() {
                 syncOverlays()
             }
             world.phase == MatchPhase.MATCH_OVER -> {
+                if (!matchCoinsClaimed && pendingMatchCoinReward != null) claimPendingMatchCoins()
                 lan.stop()
                 hudView.clearAllInputs()
                 world.lanBannerText = ""

@@ -48,14 +48,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.13.0
-          name: Dieforwin v1.13.0 — Operators, Maps and Scorestreaks
+          tag_name: v1.14.0
+          name: Dieforwin v1.14.0 — Team Deathmatch, Live LAN Gunfire & Motion Graphics
           body: |
-            - New soldier models with plate carrier, helmet and goggles; jointed running, crouch, reload and death animations; first-person arms
-            - New textured ground, walls, sandbags, shipping containers, debris and military crates
-            - COD-style movement and gunplay: auto sprint, slide, sprint-out delay, aim time, recoil, spread, damage falloff
-            - Scorestreaks: UAV at 3 kills, airstrike at 5 (host and offline)
-            - Hit markers, kill medals, damage direction indicator; enemies show on the minimap only when firing or during UAV
-            - Keeps the v1.12.1 lighting, shadows, gun models and LAN lobby
-            - All LAN players need this version
+            - Crisp long-range visibility with ~65% less fog across Outpost, Shipment, and Catacombs
+            - Finished LAN multiplayer: joined players now see bullet tracers and hear spatial distance-attenuated gunfire from all players and bots, plus waiting-room sync fix
+            - COD-like Team Deathmatch (TDM) with top split ALPHA vs BRAVO score bar, team-colored minimap, and Jetstrike-style human+bot squad play (with zero friendly fire and selectable TDM / FFA)
+            - Per-gun first-person reload choreography for AK-47, M870, AWP, and USP-45 with animated gloved arms, layered high-impact weapon & explosion SFX, and punchier screen shake with roll tilt
+            - Motion graphics: cinematic aerial Match Intro fly-in countdown, animated Kill Streak banners, and live 3D end-of-match MVP camera showcase behind the COD Win Screen
           files: Dieforwin-release.apk

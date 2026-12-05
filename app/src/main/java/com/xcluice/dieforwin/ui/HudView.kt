@@ -57,7 +57,6 @@ class HudView(
             invalidate()
         }
 
-    // Fixed joystick anchor (never jumps when tapping elsewhere on left!)
     private var joyCenterX = 0f
     private var joyCenterY = 0f
     private val joyRadius get() = 50f * dp
@@ -74,26 +73,25 @@ class HudView(
     private var lastFireLookX = 0f
     private var lastFireLookY = 0f
 
-    // Tap-only guard: prevents accidental clicks while swiping over buttons
-    private var pendingTapPointerId = -1
-    private var pendingTapBtn: ActionBtn? = null
-    private var pendingTapGunSlot: Int = -1
-    private var pendingTapDownX = 0f
-    private var pendingTapDownY = 0f
+    // Per-pointer tap-only guard: supports simultaneous multi-finger button taps while rejecting swipes
+    private data class PendingTap(
+        val btn: ActionBtn?,
+        val gunSlot: Int,
+        val downX: Float,
+        val downY: Float
+    )
+    private val pendingTaps = HashMap<Int, PendingTap>()
 
-    // Top-right Free Fire style weapon switcher bounds
     private var gunBarCx = 0f
     private var gunBarCy = 0f
     private val gunBarW get() = 176f * dp
     private val gunBarH get() = 38f * dp
 
-    // Customize Controls drag state
     private var dragEditPointerId = -1
     private var selectedEditId: String? = null
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
 
-    // Normalized custom positions (id -> Pair(nx, ny))
     private val customNormPositions = mutableMapOf<String, Pair<Float, Float>>()
 
     private data class ActionBtn(
@@ -220,9 +218,7 @@ class HudView(
         movePointerId = -1
         lookPointerId = -1
         firePointerId = -1
-        pendingTapPointerId = -1
-        pendingTapBtn = null
-        pendingTapGunSlot = -1
+        pendingTaps.clear()
         moveThumbX = joyCenterX
         moveThumbY = joyCenterY
         for (b in allButtons) b.pressed = false
@@ -233,7 +229,7 @@ class HudView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (editMode) return handleEditTouch(event)
         if (world.phase != MatchPhase.PLAYING) {
-            if (movePointerId != -1 || lookPointerId != -1 || firePointerId != -1 || pendingTapPointerId != -1) {
+            if (movePointerId != -1 || lookPointerId != -1 || firePointerId != -1 || pendingTaps.isNotEmpty()) {
                 clearAllInputs()
             }
             return false
@@ -256,31 +252,21 @@ class HudView(
                         lastFireLookX = px
                         lastFireLookY = py
                         world.input.firing = true
-                    } else if (pendingTapPointerId == -1) {
+                    } else {
                         hitBtn.pressed = true
-                        pendingTapPointerId = pid
-                        pendingTapBtn = hitBtn
-                        pendingTapGunSlot = -1
-                        pendingTapDownX = px
-                        pendingTapDownY = py
+                        pendingTaps[pid] = PendingTap(hitBtn, -1, px, py)
                     }
                     invalidate()
                     return true
                 }
 
-                // Check Free Fire top-right gun switcher
                 val hitSlot = findGunBarSlot(px, py)
-                if (hitSlot != -1 && pendingTapPointerId == -1) {
-                    pendingTapPointerId = pid
-                    pendingTapBtn = null
-                    pendingTapGunSlot = hitSlot
-                    pendingTapDownX = px
-                    pendingTapDownY = py
+                if (hitSlot != -1) {
+                    pendingTaps[pid] = PendingTap(null, hitSlot, px, py)
                     invalidate()
                     return true
                 }
 
-                // Fixed-position joystick: only activates when touching inside the fixed joystick ring area
                 val jdx = px - joyCenterX
                 val jdy = py - joyCenterY
                 val joyHitR = joyRadius * 1.48f
@@ -301,16 +287,14 @@ class HudView(
                     val x = event.getX(i)
                     val y = event.getY(i)
 
-                    if (id == pendingTapPointerId) {
-                        val dx = x - pendingTapDownX
-                        val dy = y - pendingTapDownY
-                        val effectiveSlop = if (pendingTapBtn?.id == "pause" || pendingTapBtn?.id == "mute") 24f * dp else tapSlop
+                    val tap = pendingTaps[id]
+                    if (tap != null) {
+                        val dx = x - tap.downX
+                        val dy = y - tap.downY
+                        val effectiveSlop = if (tap.btn?.id == "pause" || tap.btn?.id == "mute") 24f * dp else tapSlop
                         if (dx * dx + dy * dy > effectiveSlop * effectiveSlop) {
-                            // Finger swiped! Cancel tap so swiping over buttons never triggers a click
-                            pendingTapBtn?.pressed = false
-                            pendingTapBtn = null
-                            pendingTapGunSlot = -1
-                            pendingTapPointerId = -1
+                            tap.btn?.pressed = false
+                            pendingTaps.remove(id)
                             if (lookPointerId == -1) {
                                 lookPointerId = id
                                 lastLookX = x
@@ -332,13 +316,10 @@ class HudView(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                if (pid == pendingTapPointerId) {
-                    val tappedBtn = pendingTapBtn
-                    val tappedSlot = pendingTapGunSlot
-                    pendingTapPointerId = -1
-                    pendingTapBtn = null
-                    pendingTapGunSlot = -1
-
+                val tap = pendingTaps.remove(pid)
+                if (tap != null) {
+                    val tappedBtn = tap.btn
+                    val tappedSlot = tap.gunSlot
                     if (tappedBtn != null) {
                         tappedBtn.pressed = false
                         when (tappedBtn.id) {
@@ -353,7 +334,7 @@ class HudView(
                             "pause" -> onPauseClick()
                             "mute" -> onMuteToggle()
                         }
-                    } else if (tappedSlot != -1 && tappedSlot != world.player.activeSlot) {
+                    } else if (tappedSlot != -1 && tappedSlot != (world.playerOrNull?.activeSlot ?: -1)) {
                         world.input.swapRequested = true
                     }
                 }
@@ -407,13 +388,11 @@ class HudView(
             MotionEvent.ACTION_DOWN -> {
                 dragEditPointerId = pid
                 selectedEditId = null
-                // Hit test gunbar
                 if (abs(px - gunBarCx) <= gunBarW * 0.52f && abs(py - gunBarCy) <= gunBarH * 0.65f) {
                     selectedEditId = "gunbar"
                     dragOffsetX = gunBarCx - px
                     dragOffsetY = gunBarCy - py
                 } else {
-                    // Hit test joystick
                     val jdx = px - joyCenterX; val jdy = py - joyCenterY
                     if (jdx * jdx + jdy * jdy <= (joyRadius * 1.15f) * (joyRadius * 1.15f)) {
                         selectedEditId = "joy"
@@ -501,7 +480,6 @@ class HudView(
         val h = height.toFloat()
 
         if (editMode) {
-            // Subtle dark scrim so controls stand out clearly while dragging
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
             if (p.alive && p.aiming && p.activeWeapon.type.isSniperScope) {
@@ -650,7 +628,6 @@ class HudView(
         c.drawLine(px, py, px - sin(p.yaw) * 8f * dp, py - cos(p.yaw) * 8f * dp, strokePaint)
     }
 
-    /** Top-center match status (pure timed match: rank + kills + countdown) + Top-Medium HP Bar */
     private fun drawTopStatusAndHp(c: Canvas, w: Float) {
         val p = world.playerOrNull ?: return
         val mins = (world.matchTimeRemaining / 60f).toInt()
@@ -676,7 +653,6 @@ class HudView(
         textPaint.color = if (finalStretch) Color.rgb(240, 82, 72) else offWhite
         c.drawText("${world.map.arenaType.displayName}  $timeStr", w * 0.5f + 10f * dp, 24f * dp, textPaint)
 
-        // HP Bar at top-medium (top center)
         val barW = 190f * dp
         val barH = 5f * dp
         val barLeft = (w - barW) * 0.5f
@@ -710,7 +686,6 @@ class HudView(
         }
     }
 
-    /** Punchy borderless killstreak / multi-kill / leader callout banner */
     private fun drawCalloutBanner(c: Canvas, w: Float) {
         val alpha = ((world.calloutTimer / 0.35f).coerceIn(0f, 1f) * 255f).toInt()
         val accent = when (world.calloutAccent) {
@@ -822,7 +797,6 @@ class HudView(
         c.drawText(world.hitPopupText, cx, cy - 26f * dp - rise, textPaint)
     }
 
-    /** Free Fire style top-right dual-slot gun switcher (borderless, zero heavy boxes) */
     private fun drawFreeFireGunSwitcher(c: Canvas) {
         val p = world.playerOrNull ?: return
         val left = gunBarCx - gunBarW * 0.5f
@@ -841,24 +815,20 @@ class HudView(
             val slot = p.slots[slotIdx]
             val active = p.activeSlot == slotIdx
 
-            // Crisp Free Fire style top accent bar on active gun
             fillPaint.color = if (active) codGold else Color.argb(75, 255, 255, 255)
             c.drawRect(sx + 4f * dp, top, sx + halfW - 4f * dp, top + (if (active) 2.5f else 1f) * dp, fillPaint)
 
-            // Weapon label (e.g., "1  RIFLE" or "2  PISTOL")
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.textSize = if (active) 11f * dp else 10f * dp
             textPaint.color = if (active) codGold else Color.argb(175, 200, 208, 218)
             c.drawText("${slotIdx + 1} · ${slot.type.shortName}", sx + 6f * dp, top + 16f * dp, textPaint)
 
-            // Ammo count
             textPaint.textSize = if (active) 12.5f * dp else 10.5f * dp
             textPaint.color = if (active) offWhite else Color.argb(150, 190, 198, 208)
             val ammoText = if (active && p.reloadTimer > 0f) "RELOAD" else "${slot.ammoInMag}/${slot.ammoReserve}"
             c.drawText(ammoText, sx + 6f * dp, top + 31f * dp, textPaint)
         }
 
-        // Hairline center separator
         fillPaint.color = Color.argb(95, 255, 255, 255)
         c.drawRect(gunBarCx - 0.5f * dp, top + 4f * dp, gunBarCx + 0.5f * dp, top + gunBarH - 4f * dp, fillPaint)
     }

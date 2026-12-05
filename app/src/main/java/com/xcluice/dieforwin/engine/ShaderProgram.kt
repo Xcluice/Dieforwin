@@ -3,14 +3,190 @@ package com.xcluice.dieforwin.engine
 import android.opengl.GLES30
 import android.util.Log
 
+class ShadowShader {
+    val programId: Int
+    val uLightMvp: Int
+
+    init {
+        val vs = """
+            #version 300 es
+            precision highp float;
+            layout(location = 0) in vec3 aPos;
+            uniform mat4 uLightMvp;
+            void main() {
+                gl_Position = uLightMvp * vec4(aPos, 1.0);
+            }
+        """.trimIndent()
+
+        val fs = """
+            #version 300 es
+            precision highp float;
+            void main() {
+            }
+        """.trimIndent()
+
+        programId = compileProgram(vs, fs)
+        uLightMvp = GLES30.glGetUniformLocation(programId, "uLightMvp")
+    }
+}
+
+class SkyShader {
+    val programId: Int
+    val uInvVp: Int
+    val uSunDir: Int
+    val uSunColor: Int
+    val uZenithColor: Int
+    val uHorizonColor: Int
+    val uGroundColor: Int
+    val uTime: Int
+    val uToneMapDirect: Int
+
+    init {
+        val vs = """
+            #version 300 es
+            precision highp float;
+            const vec2 POS[3] = vec2[3](
+                vec2(-1.0, -1.0),
+                vec2( 3.0, -1.0),
+                vec2(-1.0,  3.0)
+            );
+            out vec2 vNdc;
+            void main() {
+                vNdc = POS[gl_VertexID];
+                gl_Position = vec4(vNdc, 0.9999, 1.0);
+            }
+        """.trimIndent()
+
+        val fs = """
+            #version 300 es
+            precision highp float;
+            in vec2 vNdc;
+
+            uniform mat4 uInvVp;
+            uniform vec3 uSunDir;
+            uniform vec3 uSunColor;
+            uniform vec3 uZenithColor;
+            uniform vec3 uHorizonColor;
+            uniform vec3 uGroundColor;
+            uniform float uTime;
+            uniform float uToneMapDirect;
+
+            out vec4 fragColor;
+
+            float hash21(vec2 p) {
+                p = fract(p * vec2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return fract(p.x * p.y);
+            }
+
+            float vnoise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float a = hash21(i);
+                float b = hash21(i + vec2(1.0, 0.0));
+                float c = hash21(i + vec2(0.0, 1.0));
+                float d = hash21(i + vec2(1.0, 1.0));
+                return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            }
+
+            float fbm(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+                for (int i = 0; i < 4; i++) {
+                    v += a * vnoise(p);
+                    p = rot * p * 2.05;
+                    a *= 0.5;
+                }
+                return v;
+            }
+
+            vec3 acesToneMap(vec3 x) {
+                const float a = 2.51;
+                const float b = 0.03;
+                const float c = 2.43;
+                const float d = 0.59;
+                const float e = 0.14;
+                return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+            }
+
+            void main() {
+                vec4 nearP = uInvVp * vec4(vNdc, -1.0, 1.0);
+                vec4 farP  = uInvVp * vec4(vNdc,  1.0, 1.0);
+                vec3 rd = normalize(farP.xyz / farP.w - nearP.xyz / nearP.w);
+                vec3 sun = normalize(uSunDir);
+
+                float up = clamp(rd.y, 0.0, 1.0);
+                float horizonCurve = pow(1.0 - up, 3.2);
+                vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
+
+                if (rd.y < 0.0) {
+                    float down = clamp(-rd.y * 4.0, 0.0, 1.0);
+                    sky = mix(uHorizonColor, uGroundColor, down);
+                }
+
+                float sunCos = max(dot(rd, sun), 0.0);
+                float mieWide = pow(sunCos, 5.0) * 0.48;
+                float mieTight = pow(sunCos, 42.0) * 0.85;
+                float sunDisc = smoothstep(0.9988, 0.9996, sunCos) * 5.0;
+                sky += uSunColor * (mieWide + mieTight + sunDisc);
+
+                if (rd.y > 0.03) {
+                    vec2 cloudUv = rd.xz / (rd.y + 0.14) * 0.85 + vec2(uTime * 0.006, uTime * 0.0025);
+                    float c1 = fbm(cloudUv * 1.4);
+                    float c2 = fbm(cloudUv * 3.1 - vec2(uTime * 0.004, 0.0));
+                    float cloudMask = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+                    float horizonFade = smoothstep(0.03, 0.24, rd.y);
+                    cloudMask *= horizonFade * 0.62;
+
+                    vec3 cloudBase = mix(uZenithColor * 0.9 + vec3(0.18), uHorizonColor * 1.15, 0.55);
+                    vec3 cloudSun = uSunColor * (0.65 + pow(sunCos, 6.0) * 1.35);
+                    vec3 cloudCol = mix(cloudBase, cloudSun, clamp(0.35 + pow(sunCos, 3.0) * 0.65, 0.0, 1.0));
+                    sky = mix(sky, cloudCol, cloudMask);
+                }
+
+                if (uToneMapDirect > 0.5) {
+                    sky = acesToneMap(sky * 1.12);
+                    sky = pow(sky, vec3(1.0 / 2.2));
+                }
+
+                fragColor = vec4(sky, 1.0);
+            }
+        """.trimIndent()
+
+        programId = compileProgram(vs, fs)
+        uInvVp = GLES30.glGetUniformLocation(programId, "uInvVp")
+        uSunDir = GLES30.glGetUniformLocation(programId, "uSunDir")
+        uSunColor = GLES30.glGetUniformLocation(programId, "uSunColor")
+        uZenithColor = GLES30.glGetUniformLocation(programId, "uZenithColor")
+        uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
+        uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
+        uTime = GLES30.glGetUniformLocation(programId, "uTime")
+        uToneMapDirect = GLES30.glGetUniformLocation(programId, "uToneMapDirect")
+    }
+}
+
 class LitShader {
     val programId: Int
     val uMvp: Int
     val uModel: Int
+    val uLightSpace: Int
     val uCamPos: Int
     val uTint: Int
     val uFlash: Int
-    val uFogColor: Int
+    val uMaterial: Int
+    val uSunDir: Int
+    val uEnvUp: Int
+    val uSunColor: Int
+    val uZenithColor: Int
+    val uHorizonColor: Int
+    val uGroundColor: Int
+    val uFogDensity: Int
+    val uShadowMap: Int
+    val uPointLightPos: Int
+    val uPointLightCol: Int
+    val uToneMapDirect: Int
 
     init {
         val vs = """
@@ -22,21 +198,24 @@ class LitShader {
 
             uniform mat4 uMvp;
             uniform mat4 uModel;
+            uniform mat4 uLightSpace;
 
             out vec3 vWorldPos;
             out vec3 vNormal;
             out vec3 vColor;
+            out vec4 vLightSpacePos;
             out vec3 vObjPos;
             flat out float vMat;
 
             void main() {
                 vec4 world = uModel * vec4(aPos, 1.0);
                 vWorldPos = world.xyz;
-                vNormal = normalize(mat3(uModel) * aNorm);
+                vNormal = normalize(transpose(inverse(mat3(uModel))) * aNorm);
                 // Material id is packed into the red channel as r + 2 * id.
                 vMat = floor(aCol.r * 0.5);
                 vColor = vec3(aCol.r - 2.0 * vMat, aCol.g, aCol.b);
                 vObjPos = aPos;
+                vLightSpacePos = uLightSpace * world;
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
         """.trimIndent()
@@ -48,15 +227,119 @@ class LitShader {
             in vec3 vWorldPos;
             in vec3 vNormal;
             in vec3 vColor;
+            in vec4 vLightSpacePos;
             in vec3 vObjPos;
             flat in float vMat;
 
             uniform vec3 uCamPos;
             uniform vec3 uTint;
             uniform float uFlash;
-            uniform vec3 uFogColor;
+            uniform vec4 uMaterial;
+
+            uniform vec3 uSunDir;
+            uniform vec3 uEnvUp;
+            uniform vec3 uSunColor;
+            uniform vec3 uZenithColor;
+            uniform vec3 uHorizonColor;
+            uniform vec3 uGroundColor;
+            uniform float uFogDensity;
+
+            uniform sampler2D uShadowMap;
+            uniform vec4 uPointLightPos[4];
+            uniform vec4 uPointLightCol[4];
+            uniform float uToneMapDirect;
 
             out vec4 fragColor;
+
+            const float PI = 3.14159265;
+
+            float hash31(vec3 p) {
+                p = fract(p * 0.1031);
+                p += dot(p, p.yzx + 33.33);
+                return fract((p.x + p.y) * p.z);
+            }
+
+            float valueNoise3(vec3 p) {
+                vec3 i = floor(p);
+                vec3 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+                float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+                float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+                float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+                float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+                float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+                float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+                float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+                float nx00 = mix(n000, n100, f.x);
+                float nx10 = mix(n010, n110, f.x);
+                float nx01 = mix(n001, n101, f.x);
+                float nx11 = mix(n011, n111, f.x);
+                float nxy0 = mix(nx00, nx10, f.y);
+                float nxy1 = mix(nx01, nx11, f.y);
+                return mix(nxy0, nxy1, f.z);
+            }
+
+            float distributionGGX(vec3 N, vec3 H, float rough) {
+                float a = rough * rough;
+                float a2 = a * a;
+                float nDotH = max(dot(N, H), 0.0);
+                float denom = (nDotH * nDotH * (a2 - 1.0) + 1.0);
+                return a2 / max(PI * denom * denom, 0.0001);
+            }
+
+            float geometrySchlickGGX(float nDotV, float rough) {
+                float r = rough + 1.0;
+                float k = (r * r) / 8.0;
+                return nDotV / max(nDotV * (1.0 - k) + k, 0.0001);
+            }
+
+            float geometrySmith(vec3 N, vec3 V, vec3 L, float rough) {
+                return geometrySchlickGGX(max(dot(N, V), 0.0), rough)
+                     * geometrySchlickGGX(max(dot(N, L), 0.0), rough);
+            }
+
+            vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+                return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+            }
+
+            vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float rough) {
+                return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+            }
+
+            vec3 evalEnvReflection(vec3 R, vec3 sunDir, vec3 envUp, float rough) {
+                float rUp = dot(R, envUp);
+                float up = clamp(rUp, 0.0, 1.0);
+                vec3 sky = mix(uHorizonColor, uZenithColor, pow(up, 0.65));
+                if (rUp < 0.0) {
+                    sky = mix(uHorizonColor * 0.72, uGroundColor, clamp(-rUp * 2.5, 0.0, 1.0));
+                }
+                float sunAlign = max(dot(R, sunDir), 0.0);
+                float specExp = mix(72.0, 4.0, rough * rough);
+                float sunGlint = pow(sunAlign, specExp) * mix(1.8, 0.25, rough);
+                return sky * 0.85 + uSunColor * sunGlint;
+            }
+
+            float computeShadow(vec4 lightPos, float nDotL) {
+                vec3 proj = lightPos.xyz / lightPos.w;
+                proj = proj * 0.5 + 0.5;
+                if (proj.z > 1.0 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) {
+                    return 1.0;
+                }
+                float bias = max(0.0030 * (1.0 - nDotL), 0.0009);
+                vec2 texelSize = vec2(1.0 / 1024.0);
+                float litSum = 0.0;
+                for (int x = -1; x <= 1; x++) {
+                    for (int y = -1; y <= 1; y++) {
+                        float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize).r;
+                        litSum += (proj.z - bias <= closest) ? 1.0 : 0.0;
+                    }
+                }
+                float shadow = litSum / 9.0;
+                float edge = max(abs(proj.x - 0.5), abs(proj.y - 0.5));
+                float edgeFade = smoothstep(0.43, 0.495, edge);
+                return mix(shadow, 1.0, edgeFade);
+            }
 
             vec3 acesToneMap(vec3 x) {
                 const float a = 2.51;
@@ -161,85 +444,138 @@ class LitShader {
             void main() {
                 vec3 N = normalize(vNormal);
                 vec3 V = normalize(uCamPos - vWorldPos);
-                vec3 sunDir = normalize(vec3(0.58, 0.74, 0.35));
-                vec3 fillDir = normalize(vec3(-0.65, 0.35, -0.55));
+                vec3 sunDir = normalize(uSunDir);
+                vec3 envUp = normalize(uEnvUp);
 
-                vec3 albedo = surface(vColor, vWorldPos, N) * uTint;
+                vec3 rawAlbedo = clamp(surface(vColor, vWorldPos, N) * uTint, 0.0, 1.0);
+                float metallic = uMaterial.x;
+                float roughness = uMaterial.y;
+                float mode = uMaterial.z;
+
+                if (vMat > 0.5) {
+                    // Procedural surfaces carry their own detail.
+                    if (vMat == 4.0 || vMat == 7.0) { metallic = 0.25; roughness = 0.55; }
+                } else if (mode < 0.5) {
+                    float g1 = valueNoise3(vWorldPos * 2.6);
+                    float g2 = valueNoise3(vWorldPos * 9.5);
+                    float grain = (g1 * 0.65 + g2 * 0.35) - 0.5;
+                    rawAlbedo = clamp(rawAlbedo * (1.0 + grain * 0.18), 0.02, 0.98);
+                    roughness = clamp(roughness + grain * 0.16, 0.30, 0.96);
+
+                    vec3 seam = abs(fract(vWorldPos * 0.25 + 0.5) - 0.5);
+                    float seamMask = smoothstep(0.475, 0.498, max(seam.x, seam.z));
+                    rawAlbedo *= mix(1.0, 0.86, seamMask * abs(N.y));
+                } else if (mode < 1.5) {
+                    float cMax = max(rawAlbedo.r, max(rawAlbedo.g, rawAlbedo.b));
+                    float cMin = min(rawAlbedo.r, min(rawAlbedo.g, rawAlbedo.b));
+                    float sat = (cMax > 0.001) ? ((cMax - cMin) / cMax) : 0.0;
+                    float isSteel = 1.0 - smoothstep(0.14, 0.34, sat);
+                    metallic = mix(0.06, 0.86, isSteel);
+                    roughness = mix(0.54, 0.26, isSteel);
+                    rawAlbedo = mix(rawAlbedo, max(rawAlbedo, vec3(0.11, 0.12, 0.135)), isSteel * 0.65);
+                }
+
+                vec3 albedo = pow(rawAlbedo, vec3(2.2));
+                vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
                 float nDotL = max(dot(N, sunDir), 0.0);
-                vec3 keyLight = vec3(1.18, 1.12, 1.02) * nDotL;
-
-                float hemi = N.y * 0.5 + 0.5;
-                vec3 skyFill = mix(vec3(0.18, 0.19, 0.20), vec3(0.42, 0.48, 0.56), hemi) * 0.65;
-                float backN = max(dot(N, fillDir), 0.0);
-                vec3 backLight = vec3(0.28, 0.34, 0.42) * backN * 0.45;
+                float nDotV = max(dot(N, V), 0.001);
+                float shadow = (uMaterial.w > 0.5) ? computeShadow(vLightSpacePos, nDotL) : 1.0;
 
                 vec3 H = normalize(sunDir + V);
-                float spec = pow(max(dot(N, H), 0.0), 28.0) * (vMat == 4.0 || vMat == 7.0 ? 0.20 : 0.07);
-                float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2) * 0.12;
+                float NDF = distributionGGX(N, H, roughness);
+                float G = geometrySmith(N, V, sunDir, roughness);
+                vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
 
-                float contactAo = smoothstep(-2.8, 0.6, vWorldPos.y) * 0.12 + 0.88;
+                vec3 specSun = (NDF * G * F) / max(4.0 * nDotV * nDotL, 0.001);
+                vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+                vec3 directLight = (kD * albedo / PI + specSun) * uSunColor * nDotL * shadow;
 
-                vec3 lit = albedo * (keyLight + skyFill + backLight) * contactAo
-                         + vec3(0.95, 0.90, 0.82) * spec
-                         + vec3(0.75, 0.80, 0.88) * rim;
+                vec3 pointAccum = vec3(0.0);
+                for (int i = 0; i < 4; i++) {
+                    float intensity = uPointLightCol[i].w;
+                    if (intensity <= 0.001) continue;
+                    vec3 toL = uPointLightPos[i].xyz - vWorldPos;
+                    float dist = length(toL);
+                    float rad = uPointLightPos[i].w;
+                    if (dist < rad) {
+                        vec3 L = toL / max(dist, 0.001);
+                        float att = clamp(1.0 - (dist / rad), 0.0, 1.0);
+                        att = att * att * intensity;
+                        float pNdL = max(dot(N, L), 0.0);
+                        vec3 pH = normalize(L + V);
+                        float pNDF = distributionGGX(N, pH, roughness);
+                        float pG = geometrySmith(N, V, L, roughness);
+                        vec3 pF = fresnelSchlick(max(dot(pH, V), 0.0), F0);
+                        vec3 pSpec = (pNDF * pG * pF) / max(4.0 * nDotV * pNdL, 0.001);
+                        vec3 pKd = (vec3(1.0) - pF) * (1.0 - metallic);
+                        pointAccum += (pKd * albedo / PI + pSpec) * uPointLightCol[i].rgb * pNdL * att;
+                    }
+                }
 
-                lit = mix(lit, vec3(1.35, 0.88, 0.52), clamp(uFlash, 0.0, 1.0));
+                float hemi = dot(N, envUp) * 0.5 + 0.5;
+                vec3 skyDiff = mix(uGroundColor * 1.15, mix(uHorizonColor * 0.65, uZenithColor * 1.25, 0.45), hemi);
+                float bounceSide = max(dot(N, -sunDir), 0.0) * 0.25 + 0.75;
+                vec3 kS_ibl = fresnelSchlickRoughness(nDotV, F0, roughness);
+                vec3 kD_ibl = (vec3(1.0) - kS_ibl) * (1.0 - metallic);
+                vec3 R = reflect(-V, N);
+                vec3 envSpec = evalEnvReflection(R, sunDir, envUp, roughness) * kS_ibl * mix(1.0, 0.42, roughness);
 
-                float dist = length(uCamPos - vWorldPos);
-                float fogFactor = clamp((dist - 24.0) / 76.0, 0.0, 0.82);
-                vec3 color = mix(lit, uFogColor, fogFactor);
+                float contactAo = (mode < 0.5)
+                    ? (smoothstep(-2.4, 0.8, vWorldPos.y) * 0.18 + 0.82)
+                    : (0.78 + 0.22 * hemi);
 
-                color = acesToneMap(color);
-                fragColor = vec4(color, 1.0);
+                vec3 ambient = (kD_ibl * albedo * skyDiff * bounceSide * 0.68 + envSpec * 0.58) * contactAo;
+
+                vec3 lit = directLight + pointAccum + ambient;
+
+                if (uFlash > 0.001) {
+                    lit = mix(lit, vec3(2.4, 1.35, 0.55), clamp(uFlash, 0.0, 1.0));
+                }
+
+                if (uFogDensity > 0.0001) {
+                    vec3 camToFrag = vWorldPos - uCamPos;
+                    float dist = length(camToFrag);
+                    vec3 viewDir = camToFrag / max(dist, 0.001);
+                    float heightAtten = exp(-max(vWorldPos.y + 1.0, 0.0) * 0.075);
+                    float fogAmt = 1.0 - exp(-dist * uFogDensity * (0.55 + 0.45 * heightAtten));
+                    fogAmt = clamp(fogAmt, 0.0, 0.78);
+                    float sunScatter = pow(max(dot(viewDir, sunDir), 0.0), 5.0);
+                    vec3 fogCol = mix(uHorizonColor * 0.78, uSunColor * 0.88, sunScatter * 0.55);
+                    lit = mix(lit, fogCol, fogAmt);
+                }
+
+                if (uToneMapDirect > 0.5) {
+                    lit = acesToneMap(lit * 1.12);
+                    float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+                    lit *= mix(vec3(0.95, 0.98, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.15, 0.85, luma));
+                    lit = clamp(mix(vec3(luma), lit, 1.12), 0.0, 1.0);
+                    lit = pow(lit, vec3(1.0 / 2.2));
+                }
+
+                fragColor = vec4(lit, 1.0);
             }
         """.trimIndent()
 
         programId = compileProgram(vs, fs)
         uMvp = GLES30.glGetUniformLocation(programId, "uMvp")
         uModel = GLES30.glGetUniformLocation(programId, "uModel")
+        uLightSpace = GLES30.glGetUniformLocation(programId, "uLightSpace")
         uCamPos = GLES30.glGetUniformLocation(programId, "uCamPos")
         uTint = GLES30.glGetUniformLocation(programId, "uTint")
         uFlash = GLES30.glGetUniformLocation(programId, "uFlash")
-        uFogColor = GLES30.glGetUniformLocation(programId, "uFogColor")
-    }
-}
-
-/** Full-screen sky gradient drawn behind the arena. */
-class SkyShader {
-    val programId: Int
-    val uHorizon: Int
-    val uPitch: Int
-
-    init {
-        val vs = """
-            #version 300 es
-            precision highp float;
-            out float vY;
-            void main() {
-                vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
-                vY = p.y;
-                gl_Position = vec4(p, 0.0, 1.0);
-            }
-        """.trimIndent()
-
-        val fs = """
-            #version 300 es
-            precision highp float;
-            in float vY;
-            uniform vec3 uHorizon;
-            uniform float uPitch;
-            out vec4 fragColor;
-            void main() {
-                float h = clamp(vY * 0.55 + uPitch * 0.9, 0.0, 1.0);
-                vec3 zenith = uHorizon * vec3(0.58, 0.68, 0.86);
-                fragColor = vec4(mix(uHorizon, zenith, h), 1.0);
-            }
-        """.trimIndent()
-
-        programId = compileProgram(vs, fs)
-        uHorizon = GLES30.glGetUniformLocation(programId, "uHorizon")
-        uPitch = GLES30.glGetUniformLocation(programId, "uPitch")
+        uMaterial = GLES30.glGetUniformLocation(programId, "uMaterial")
+        uSunDir = GLES30.glGetUniformLocation(programId, "uSunDir")
+        uEnvUp = GLES30.glGetUniformLocation(programId, "uEnvUp")
+        uSunColor = GLES30.glGetUniformLocation(programId, "uSunColor")
+        uZenithColor = GLES30.glGetUniformLocation(programId, "uZenithColor")
+        uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
+        uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
+        uFogDensity = GLES30.glGetUniformLocation(programId, "uFogDensity")
+        uShadowMap = GLES30.glGetUniformLocation(programId, "uShadowMap")
+        uPointLightPos = GLES30.glGetUniformLocation(programId, "uPointLightPos")
+        uPointLightCol = GLES30.glGetUniformLocation(programId, "uPointLightCol")
+        uToneMapDirect = GLES30.glGetUniformLocation(programId, "uToneMapDirect")
     }
 }
 
@@ -274,6 +610,136 @@ class FxShader {
         uColor = GLES30.glGetUniformLocation(programId, "uColor")
     }
 }
+
+class BloomExtractShader {
+    val programId: Int
+    val uSceneTex: Int
+
+    init {
+        val vs = FULLSCREEN_VS
+        val fs = """
+            #version 300 es
+            precision highp float;
+            in vec2 vUv;
+            uniform sampler2D uSceneTex;
+            out vec4 fragColor;
+            void main() {
+                vec3 c = texture(uSceneTex, vUv).rgb;
+                float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+                float threshold = 0.88;
+                float soft = clamp((lum - threshold + 0.35) / 0.70, 0.0, 1.0);
+                float contrib = max(lum - threshold, 0.0) + soft * soft * 0.22;
+                vec3 outCol = c * (contrib / max(lum, 0.001));
+                fragColor = vec4(min(outCol, vec3(4.0)), 1.0);
+            }
+        """.trimIndent()
+        programId = compileProgram(vs, fs)
+        uSceneTex = GLES30.glGetUniformLocation(programId, "uSceneTex")
+    }
+}
+
+class BlurShader {
+    val programId: Int
+    val uTex: Int
+    val uTexelDir: Int
+
+    init {
+        val vs = FULLSCREEN_VS
+        val fs = """
+            #version 300 es
+            precision highp float;
+            in vec2 vUv;
+            uniform sampler2D uTex;
+            uniform vec2 uTexelDir;
+            out vec4 fragColor;
+            void main() {
+                vec3 sum = texture(uTex, vUv).rgb * 0.227027;
+                sum += texture(uTex, vUv + uTexelDir * 1.384615).rgb * 0.316216;
+                sum += texture(uTex, vUv - uTexelDir * 1.384615).rgb * 0.316216;
+                sum += texture(uTex, vUv + uTexelDir * 3.230769).rgb * 0.070270;
+                sum += texture(uTex, vUv - uTexelDir * 3.230769).rgb * 0.070270;
+                fragColor = vec4(sum, 1.0);
+            }
+        """.trimIndent()
+        programId = compileProgram(vs, fs)
+        uTex = GLES30.glGetUniformLocation(programId, "uTex")
+        uTexelDir = GLES30.glGetUniformLocation(programId, "uTexelDir")
+    }
+}
+
+class CompositeShader {
+    val programId: Int
+    val uSceneTex: Int
+    val uBloomTex: Int
+    val uBloomStrength: Int
+    val uExposure: Int
+
+    init {
+        val vs = FULLSCREEN_VS
+        val fs = """
+            #version 300 es
+            precision highp float;
+            in vec2 vUv;
+            uniform sampler2D uSceneTex;
+            uniform sampler2D uBloomTex;
+            uniform float uBloomStrength;
+            uniform float uExposure;
+            out vec4 fragColor;
+
+            vec3 acesToneMap(vec3 x) {
+                const float a = 2.51;
+                const float b = 0.03;
+                const float c = 2.43;
+                const float d = 0.59;
+                const float e = 0.14;
+                return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+            }
+
+            void main() {
+                vec3 hdr = texture(uSceneTex, vUv).rgb;
+                vec3 bloom = texture(uBloomTex, vUv).rgb;
+                vec3 col = (hdr + bloom * uBloomStrength) * uExposure;
+
+                col = acesToneMap(col);
+
+                float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+                vec3 shadowTint = vec3(0.95, 0.98, 1.05);
+                vec3 highTint   = vec3(1.04, 1.01, 0.96);
+                col *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, luma));
+
+                col = clamp(mix(vec3(luma), col, 1.12), 0.0, 1.0);
+
+                vec2 vig = vUv * (1.0 - vUv.yx);
+                float vMask = pow(clamp(vig.x * vig.y * 16.0, 0.0, 1.0), 0.14);
+                col *= mix(0.84, 1.0, vMask);
+
+                col = pow(col, vec3(1.0 / 2.2));
+                fragColor = vec4(col, 1.0);
+            }
+        """.trimIndent()
+        programId = compileProgram(vs, fs)
+        uSceneTex = GLES30.glGetUniformLocation(programId, "uSceneTex")
+        uBloomTex = GLES30.glGetUniformLocation(programId, "uBloomTex")
+        uBloomStrength = GLES30.glGetUniformLocation(programId, "uBloomStrength")
+        uExposure = GLES30.glGetUniformLocation(programId, "uExposure")
+    }
+}
+
+private val FULLSCREEN_VS = """
+    #version 300 es
+    precision highp float;
+    const vec2 POS[3] = vec2[3](
+        vec2(-1.0, -1.0),
+        vec2( 3.0, -1.0),
+        vec2(-1.0,  3.0)
+    );
+    out vec2 vUv;
+    void main() {
+        vec2 p = POS[gl_VertexID];
+        vUv = p * 0.5 + 0.5;
+        gl_Position = vec4(p, 0.0, 1.0);
+    }
+""".trimIndent()
 
 fun compileProgram(vsSrc: String, fsSrc: String): Int {
     fun compile(type: Int, src: String): Int {

@@ -85,7 +85,7 @@ class LanMultiplayerTest {
     @Test fun clientGetsAssignedNameLoadoutAndReloadsOverTcp() {
         val hostWorld = world()
         val clientWorld = world()
-        clientWorld.playerLoadout = WeaponType.SNIPER
+        clientWorld.preferredPrimary = WeaponType.SNIPER
         val host = LanMultiplayer(hostWorld)
         val client = LanMultiplayer(clientWorld)
         fun tick() { hostWorld.update(0.016f); clientWorld.update(0.016f) }

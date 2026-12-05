@@ -48,14 +48,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.12.0
-          name: Dieforwin v1.12.0 — Operators, Maps and Scorestreaks
+          tag_name: v1.13.0
+          name: Dieforwin v1.13.0 — Operators, Maps and Scorestreaks
           body: |
-            - New soldier models with plate carrier, helmet and goggles, jointed running, crouch, reload and death animations, first-person arms
-            - New textured ground, walls, sandbags, shipping containers, debris, military crates and sky
-            - COD-style movement: auto sprint, slide, sprint-out delay, ADS time, recoil, spread bloom, damage falloff
+            - New soldier models with plate carrier, helmet and goggles; jointed running, crouch, reload and death animations; first-person arms
+            - New textured ground, walls, sandbags, shipping containers, debris and military crates
+            - COD-style movement and gunplay: auto sprint, slide, sprint-out delay, aim time, recoil, spread, damage falloff
             - Scorestreaks: UAV at 3 kills, airstrike at 5 (host and offline)
-            - Hit markers, kill medals, damage direction indicator, enemies on minimap only when firing or during UAV
-            - Includes the 1.11.2 fixes: LAN reload/pickup/results, loadout kept after respawn, Back button, HUD bugs
-            - LAN players all need this version
+            - Hit markers, kill medals, damage direction indicator; enemies show on the minimap only when firing or during UAV
+            - Keeps the v1.12.1 lighting, shadows, gun models and LAN lobby
+            - All LAN players need this version
           files: Dieforwin-release.apk

@@ -68,7 +68,7 @@ data class SoldierEntity(
     var aiLastZ: Float = 0f,
     var hitSeq: Int = 0,
     var killSeq: Int = 0,
-    var loadout: WeaponType = WeaponType.RIFLE,
+    var chosenPrimary: WeaponType = WeaponType.RIFLE,
     var sprinting: Boolean = false,
     var slideTimer: Float = 0f,
     var adsAmount: Float = 0f,
@@ -82,7 +82,6 @@ data class SoldierEntity(
     val hitboxHeight: Float get() = if (crouching) 1.25f else 1.80f
 }
 
-/** Reusable tracer slot. Pooled so firing never allocates or copies lists. */
 class BulletTracer {
     val start = Vec3()
     val end = Vec3()
@@ -91,7 +90,6 @@ class BulletTracer {
     var isPlayer = false
 }
 
-/** Fixed-size ring of tracers; a slot with life <= 0 is inactive. */
 class TracerPool(val capacity: Int = 96) {
     val items = Array(capacity) { BulletTracer() }
     private var cursor = 0
@@ -115,7 +113,6 @@ class TracerPool(val capacity: Int = 96) {
     }
 }
 
-/** Latest-wins state from a remote human, with one-shot event flags merged. */
 private class PendingRemote(
     val x: Float, val y: Float, val z: Float,
     val yaw: Float, val pitch: Float,
@@ -142,7 +139,6 @@ data class ExplosionFx(
 
 data class KillFeedEntry(val text: String, var timer: Float = 4.5f, val highlight: Boolean = false)
 
-/** Fixed-capacity synchronized kill-feed buffer (avoids CopyOnWriteArrayList array copies on every kill). */
 class KillFeedBuffer(private val maxSize: Int = 6) {
     private val entries = ArrayList<KillFeedEntry>(maxSize)
 
@@ -160,7 +156,7 @@ class KillFeedBuffer(private val maxSize: Int = 6) {
             val hi = playerName.isNotEmpty() && (
                 txt.startsWith("$playerName ") ||
                 txt.endsWith(" $playerName") ||
-                txt == "$playerName JOINED OUTPOST" ||
+                txt.startsWith("$playerName JOINED ") ||
                 txt == "$playerName LEFT"
             )
             entries.add(KillFeedEntry(txt, 4.0f, hi))
@@ -254,7 +250,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     val input = InputState()
     val soldiers = CopyOnWriteArrayList<SoldierEntity>()
     val tracers = TracerPool()
-    // Network threads never touch the world directly; they queue work that update() runs on the game thread.
     private val pendingOps = ConcurrentLinkedQueue<() -> Unit>()
     private val pendingRemote = HashMap<Int, PendingRemote>()
     private val pendingSnapshot = AtomicReference<(() -> Unit)?>(null)
@@ -273,7 +268,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var lanBannerText: String = ""
     @Volatile var nearbyWeaponPickup: PickupSpawn? = null
 
-    // Addictive combat momentum & callout state
     @Volatile var currentStreak: Int = 0
     @Volatile var bestStreak: Int = 0
     @Volatile var multiKillCount: Int = 0
@@ -290,7 +284,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var calloutTitle: String = ""
     @Volatile var calloutSub: String = ""
     @Volatile var calloutTimer: Float = 0f
-    @Volatile var calloutAccent: Int = 0 // 0=gold, 1=crimson, 2=cyan
+    @Volatile var calloutAccent: Int = 0
     @Volatile var hitPopupText: String = ""
     @Volatile var hitPopupTimer: Float = 0f
     @Volatile var hitPopupIsHeadshot: Boolean = false
@@ -299,13 +293,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private var announcedFinal30: Boolean = false
     private var lastCountdownSec: Int = -1
 
+    @Volatile var preferredPrimary: WeaponType = WeaponType.RIFLE
+    @Volatile var lanLobbyHumans: Int = 1
     @Volatile private var netFireFlag = false
     @Volatile private var netMeleeFlag = false
     @Volatile private var netGrenadeFlag = false
     @Volatile private var netReloadFlag = false
     @Volatile private var netPickupFlag = false
-    /** Primary weapon chosen on the Loadout screen; used on every (re)spawn of the local player. */
-    @Volatile var playerLoadout: WeaponType = WeaponType.RIFLE
     /** LAN client: adopt the host's spawn position and weapon on the next snapshot that includes us. */
     private var needsHostSync = false
     private var lastClientExplosionCount = 0
@@ -330,7 +324,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun buildBaseRoster(playerName: String, botCount: Int): ArrayList<SoldierEntity> {
         val next = ArrayList<SoldierEntity>(1 + botCount)
-        next.add(SoldierEntity(0, playerName, true, false, 0.44f, 0.46f, 0.34f))
+        next.add(SoldierEntity(0, playerName, true, false, 0.44f, 0.46f, 0.34f, chosenPrimary = preferredPrimary))
         val botSpecs = listOf(
             Triple("GHOST", 0.30f, 0.30f to 0.31f),  // black ops charcoal
             Triple("VIPER", 0.30f, 0.38f to 0.24f),  // woodland
@@ -356,7 +350,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     private fun swapRoster(next: List<SoldierEntity>) {
-        // Add new entries before removing old so soldiers is never empty while another thread reads it.
         val oldCount = soldiers.size
         soldiers.addAll(next)
         if (oldCount > 0) {
@@ -393,7 +386,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         phase = MatchPhase.PLAYING
     }
 
-    /** Restarts a LAN match on the host while preserving all connected remote human players. */
     fun restartLanHostMatch(hostName: String, botCount: Int, diff: Difficulty, durationSec: Int = 180) {
         isLanClientMode = false
         isLanHostMode = true
@@ -405,6 +397,27 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         next.addAll(existingHumans)
         swapRoster(next)
         phase = MatchPhase.PLAYING
+    }
+
+    fun startLanHostLobby(hostName: String, botCount: Int, diff: Difficulty, durationSec: Int = 180) {
+        isLanClientMode = false
+        isLanHostMode = true
+        difficulty = diff
+        matchDurationSec = durationSec.coerceAtLeast(60).toFloat()
+        input.clearAll()
+        setupRoster(hostName, botCount)
+        lanLobbyHumans = 1
+        phase = MatchPhase.MENU
+    }
+
+    fun startLanClientLobby(playerName: String) {
+        isLanClientMode = true
+        isLanHostMode = false
+        lastClientExplosionCount = 0
+        lanLobbyHumans = 1
+        input.clearAll()
+        setupRoster(playerName, 0)
+        phase = MatchPhase.MENU
     }
 
     fun startLanClientMatch(playerName: String) {
@@ -504,8 +517,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         pendingSnapshot.getAndSet(null)?.invoke()
     }
 
-    private fun doAddRemotePlayer(remoteId: Int, name: String, loadout: WeaponType) {
+    private fun doAddRemotePlayer(remoteId: Int, name: String, primary: WeaponType) {
         if (soldiers.any { it.id == remoteId }) return
+        val safePrimary = if (primary == WeaponType.PISTOL) WeaponType.RIFLE else primary
         val s = SoldierEntity(
             id = remoteId,
             name = name,
@@ -514,17 +528,19 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             tintR = 0.60f,
             tintG = 0.52f,
             tintB = 0.24f,
-            loadout = loadout
+            chosenPrimary = safePrimary
         )
         respawnSoldier(s)
         soldiers.add(s)
-        killFeed.push("$name JOINED OUTPOST", 4.0f, true)
+        lanLobbyHumans = soldiers.count { it.isPlayer || it.isRemoteHuman }
+        killFeed.push("$name JOINED ${map.arenaType.displayName}", 4.0f, true)
     }
 
     private fun doRemoveRemotePlayer(remoteId: Int) {
         remoteLastNs.remove(remoteId)
         val target = soldiers.firstOrNull { it.id == remoteId } ?: return
         soldiers.remove(target)
+        lanLobbyHumans = soldiers.count { it.isPlayer || it.isRemoteHuman }.coerceAtLeast(1)
         killFeed.push("${target.name} LEFT", 3.5f, false)
     }
 
@@ -548,10 +564,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val dt = ((now - (remoteLastNs[remoteId] ?: (now - 33_000_000L))) / 1_000_000_000f).coerceIn(0.016f, 0.25f)
         remoteLastNs[remoteId] = now
 
-        // Anti-teleport / speed-hack: a client may only move as fast as the game allows (plus slack for knockback).
-        var tx = x.coerceIn(-29.5f, 29.5f)
+        val lim = (map.halfSize - 0.5f).coerceAtLeast(10f)
+        var tx = x.coerceIn(-lim, lim)
         var ty = y.coerceIn(-3f, 10f)
-        var tz = z.coerceIn(-29.5f, 29.5f)
+        var tz = z.coerceIn(-lim, lim)
         var dx = tx - s.pos.x
         var dz = tz - s.pos.z
         val maxHoriz = 13f * dt + 0.6f
@@ -641,9 +657,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         matchTimeRemaining = timeRem
         winnerName = winner
+        if (remoteStates.isNotEmpty()) {
+            lanLobbyHumans = remoteStates.count { it.id == 0 || it.id >= 100 }.coerceAtLeast(1)
+        }
         if (phaseOrd == MatchPhase.MATCH_OVER.ordinal) {
             phase = MatchPhase.MATCH_OVER
-        } else if (phaseOrd == MatchPhase.PLAYING.ordinal && phase == MatchPhase.MATCH_OVER) {
+        } else if (phaseOrd == MatchPhase.PLAYING.ordinal && (phase == MatchPhase.MATCH_OVER || phase == MatchPhase.MENU)) {
             phase = MatchPhase.PLAYING
             input.clearAll()
         }
@@ -674,7 +693,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 p.deaths = rs.deaths
                 p.hitFlash = rs.hitFlash
                 p.grenades = rs.grenades
-                if (rs.ammoInMag >= 0 && rs.weaponId == p.activeWeapon.type.id) {
+                val hostWt = WeaponType.values().firstOrNull { it.id == rs.weaponId }
+                if (hostWt != null && p.activeWeapon.type != hostWt && rs.alive && wasAlive) {
+                    p.slots[p.activeSlot] = WeaponSlot(hostWt)
+                }
+                if (rs.ammoInMag >= 0) {
                     p.activeWeapon.ammoInMag = rs.ammoInMag
                     p.activeWeapon.ammoReserve = rs.ammoReserve
                 }
@@ -695,7 +718,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     input.aiming = false
                     input.crouching = false
                     input.clearOneShots()
-                    val wt = WeaponType.values().firstOrNull { it.id == rs.weaponId } ?: WeaponType.RIFLE
+                    val wt = WeaponType.values().firstOrNull { it.id == rs.weaponId } ?: p.chosenPrimary
                     p.activeSlot = 0
                     p.slots[0] = WeaponSlot(wt)
                     p.slots[1] = WeaponSlot(WeaponType.PISTOL)
@@ -820,8 +843,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.grenades = if (s.isPlayer || s.isRemoteHuman) 3 else 0
         s.activeSlot = 0
         s.slots[0] = WeaponSlot(
-            if (s.isPlayer) playerLoadout
-            else if (s.isRemoteHuman) s.loadout
+            if (s.isPlayer || s.isRemoteHuman) s.chosenPrimary
             else listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)]
         )
         s.slots[1] = WeaponSlot(WeaponType.PISTOL)
@@ -939,7 +961,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         updateCamera(dt)
     }
 
-    /** Client side: glide remote soldiers toward the last host snapshot every frame instead of stepping per packet. */
     private fun smoothRemoteSoldiers(dt: Float) {
         val k = (dt * 16f).coerceAtMost(1f)
         for (s in soldiers) {
@@ -1167,7 +1188,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 else -> 0f
             }
 
-            // Hurt bots break line of sight: pick a nearby waypoint the enemy cannot see and run to it.
             b.aiCoverTimer -= dt
             if (b.hp >= 55f) {
                 b.aiCoverWp = -1
@@ -1190,7 +1210,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             b.aiReactTimer += dt
             if (b.aiBurstPause > 0f) b.aiBurstPause -= dt
             if (b.aiReactTimer >= difficulty.botReaction && b.aiBurstPause <= 0f) {
-                // Bots use firearms only (melee and grenades disabled for bots).
                 val situational = bestDist * 0.0003f +
                     b.vel.horizLength() * 0.0015f +
                     bestEnemy.vel.horizLength() * 0.0020f
@@ -1241,7 +1260,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         stepSoldierPhysicsAndTimers(b, dt)
     }
 
-    /** Picks a waypoint mostly on the same vertical level as [b] so bots don't get stuck under roofs or towers. */
     private fun pickReachableWaypoint(b: SoldierEntity): Int {
         val count = map.waypoints.size
         if (count == 0) return 0
@@ -1255,7 +1273,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         return if (sameLevel.isNotEmpty()) sameLevel[rng.nextInt(sameLevel.size)] else rng.nextInt(count)
     }
 
-    /** Closest nearby waypoint with no line of sight to [enemy], or -1. */
     private fun findCoverWaypoint(b: SoldierEntity, enemy: SoldierEntity): Int {
         val target = Vec3(enemy.pos.x, enemy.pos.y + 1.15f, enemy.pos.z)
         var best = -1
@@ -1372,7 +1389,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val w = s.activeWeapon
         if (w.ammoInMag >= w.type.magSize || w.ammoReserve <= 0) return
         s.reloadTimer = w.type.reloadTime
-        if (s.isPlayer) sound.playReload()
+        if (s.isPlayer) sound.playReload(w.type.id)
     }
 
     private fun tryFireWeapon(s: SoldierEntity, extraSpread: Float = 0f, fireScale: Float = 1f) {
@@ -1443,7 +1460,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private var lastHitWasHead = false
 
-    /** Analytical ray vs finite vertical cylinder (XZ radius r, height [yMin, yMax]). */
     private fun rayCylinderHit(
         eye: Vec3, dir: Vec3,
         cx: Float, cz: Float, yMin: Float, yMax: Float, r: Float, maxDist: Float
@@ -1484,11 +1500,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         return best
     }
 
-    /**
-     * Analytical vertical cylinder body hitbox + tight head sphere hitbox.
-     * Eliminates sphere-gap misses on shotgun pellets and shoulder false-headshots.
-     * Returns the hit distance or -1; sets [lastHitWasHead].
-     */
     internal fun testRayHitSoldier(eye: Vec3, dir: Vec3, o: SoldierEntity, maxDist: Float): Pair<Float, Boolean> {
         val d = rayHitSoldier(eye, dir, o, maxDist)
         return Pair(d, lastHitWasHead)
@@ -1598,7 +1609,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             if (d < blastRadius) {
                 var falloff = 1f - (d / blastRadius) * 0.78f
                 if (d > 0.6f) {
-                    // Concrete stops most of a frag: heavily reduce damage when a wall is between blast and soldier.
                     val from = Vec3(g.pos.x, g.pos.y + 0.2f, g.pos.z)
                     val to = Vec3(s.pos.x, s.pos.y + 1.0f, s.pos.z)
                     val dist = from.dist(to)
@@ -1779,7 +1789,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
     }
 
-    /** Returns Pair(1-based rank, kill gap vs rival: positive if leading #2, negative if trailing #1). */
     fun playerRankAndGap(): Pair<Int, Int> {
         val p = playerOrNull ?: return Pair(1, 0)
         val sorted = soldiers.sortedByDescending { it.kills }
@@ -1792,6 +1801,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val topKills = soldiers.maxOfOrNull { it.kills } ?: 0
         val leaders = soldiers.filter { it.kills == topKills }
         winnerName = if (leaders.size == 1) leaders[0].name else "DRAW"
+        input.clearAll()
+        playerOrNull?.let { it.aiming = false; it.crouching = false }
         phase = MatchPhase.MATCH_OVER
     }
 

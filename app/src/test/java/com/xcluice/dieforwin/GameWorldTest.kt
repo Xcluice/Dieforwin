@@ -246,7 +246,7 @@ class GameWorldTest {
 
     @Test fun chosenLoadoutSurvivesRespawn() {
         val w = newWorld()
-        w.playerLoadout = WeaponType.SNIPER
+        w.preferredPrimary = WeaponType.SNIPER
         w.startLanHostMatch("HOST", 0, Difficulty.VETERAN, 180)
         w.player.alive = false
         w.player.respawnTimer = 0f

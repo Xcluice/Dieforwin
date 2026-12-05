@@ -20,8 +20,8 @@ enum class WeaponType(
 ) {
     RIFLE(
         id = 0,
-        displayName = "M4 BATTLE RIFLE",
-        shortName = "RIFLE",
+        displayName = "AK-47 ASSAULT RIFLE",
+        shortName = "AK-47",
         damage = 22f,
         fireInterval = 0.115f,
         magSize = 30,
@@ -38,8 +38,8 @@ enum class WeaponType(
     ),
     SHOTGUN(
         id = 1,
-        displayName = "PUMP SHOTGUN",
-        shortName = "SHOTGUN",
+        displayName = "M870 PUMP SHOTGUN",
+        shortName = "M870",
         damage = 16f,
         fireInterval = 0.72f,
         magSize = 6,
@@ -56,8 +56,8 @@ enum class WeaponType(
     ),
     SNIPER(
         id = 2,
-        displayName = "BOLT SNIPER",
-        shortName = "SNIPER",
+        displayName = "AWP .338 SNIPER",
+        shortName = "AWP",
         damage = 82f,
         fireInterval = 1.10f,
         magSize = 5,
@@ -74,8 +74,8 @@ enum class WeaponType(
     ),
     PISTOL(
         id = 3,
-        displayName = "TACTICAL PISTOL",
-        shortName = "PISTOL",
+        displayName = "USP-45 TACTICAL",
+        shortName = "USP-45",
         damage = 26f,
         fireInterval = 0.24f,
         magSize = 12,

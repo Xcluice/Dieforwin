@@ -82,8 +82,8 @@ class SoundEngine(context: Context? = null) {
 
     fun playTick() = play(sfxSwap, 0.45f, 1.55f)
 
-    fun playReload() {
-        val id = when (lastWeaponIndex) {
+    fun playReload(weaponIndex: Int = lastWeaponIndex) {
+        val id = when (weaponIndex) {
             1 -> sfxReloadShotgun
             2 -> sfxReloadSniper
             3 -> sfxReloadPistol

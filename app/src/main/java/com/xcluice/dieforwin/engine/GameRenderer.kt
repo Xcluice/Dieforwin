@@ -445,22 +445,15 @@ class GameRenderer(
             drawFxMesh(sphereMesh, 2.40f * fxScale, 1.15f * fxScale, 0.32f * fxScale, alpha * 0.72f)
         }
 
-        // Switch to alpha blending for realistic dark wet crimson blood (not additive glow)
+        // Soft translucent COD-style crimson impact mist puffs
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         for (bl in world.bloodFx) {
-            val a = if (bl.onFloor) (bl.life / 1.2f).coerceIn(0f, 0.86f) else (bl.life / bl.maxLife).coerceIn(0f, 1f) * 0.92f
+            val frac = (bl.life / bl.maxLife).coerceIn(0f, 1f)
+            val rad = bl.size * (0.8f + (1f - frac) * 1.15f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, bl.pos.x, bl.pos.y, bl.pos.z)
-            if (bl.onFloor) {
-                val poolR = bl.size * 2.8f
-                Matrix.scaleM(modelMatrix, 0, poolR, 0.012f, poolR)
-                drawFxMesh(sphereMesh, 0.26f, 0.015f, 0.015f, a)
-            } else {
-                val rad = bl.size * (0.85f + (1f - a) * 0.7f)
-                val stretch = 1f + bl.vel.horizLength() * 0.22f
-                Matrix.scaleM(modelMatrix, 0, rad, rad * 0.9f, rad * stretch)
-                drawFxMesh(sphereMesh, 0.42f, 0.02f, 0.02f, a)
-            }
+            Matrix.scaleM(modelMatrix, 0, rad, rad, rad)
+            drawFxMesh(sphereMesh, 0.46f, 0.03f, 0.04f, frac * 0.48f)
         }
 
         GLES30.glDepthMask(true)

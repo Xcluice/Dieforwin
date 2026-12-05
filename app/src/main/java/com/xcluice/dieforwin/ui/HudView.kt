@@ -29,10 +29,6 @@ class HudView(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val bloodVignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var bloodVignetteW = 0f
-    private var bloodVignetteH = 0f
-    private val bloodSplatPath = Path()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = offWhite
         typeface = GameFont.bold(context)
@@ -623,9 +619,7 @@ class HudView(
 
             if (world.damageDirTimer > 0f && p.alive) drawDamageDirection(canvas, w * 0.5f, h * 0.5f)
             if (world.killMedalAge < 0.9f) drawKillMedal(canvas, w * 0.5f, h * 0.68f)
-            val lowHpFrac = if (p.alive) ((p.maxHp * 0.50f - p.hp) / (p.maxHp * 0.50f)).coerceIn(0f, 1f) else 0f
-            val bloodIntensity = max(world.damageVignette, lowHpFrac)
-            if (bloodIntensity > 0.02f) drawCodBloodOverlay(canvas, w, h, bloodIntensity, lowHpFrac > 0.25f)
+            if (p.alive && p.hp < p.maxHp * 0.35f) drawLowHealthPulse(canvas, w, h)
             if (p.alive && (p.sprinting || p.slideTimer > 0f)) drawSpeedLines(canvas, w, h, p.slideTimer > 0f)
 
             if (world.hitMarkerTimer > 0f) {
@@ -633,6 +627,13 @@ class HudView(
             }
             if (world.hitPopupTimer > 0f && world.hitPopupText.isNotEmpty()) {
                 drawHitPopup(canvas, w * 0.5f, h * 0.5f)
+            }
+
+            if (world.damageVignette > 0.02f) {
+                val a = (world.damageVignette * 145f).toInt().coerceIn(0, 160)
+                strokePaint.color = Color.argb(a, 212, 46, 38)
+                strokePaint.strokeWidth = 20f * dp
+                canvas.drawRect(0f, 0f, w, h, strokePaint)
             }
         }
 
@@ -1088,80 +1089,11 @@ class HudView(
         c.drawCircle(cx, cy, 3.5f * dp * snap, fillPaint)
     }
 
-    /** Realistic Call of Duty radial blood vignette + irregular multi-lobe splatters & directional streaks. */
-    private fun drawCodBloodOverlay(c: Canvas, w: Float, h: Float, intensity: Float, pulseHeart: Boolean) {
-        val beat = if (pulseHeart) 0.74f + 0.26f * abs(sin((System.currentTimeMillis() % 820L) / 820f * PI.toFloat())) else 1f
-        val k = (intensity * beat).coerceIn(0f, 1f)
-
-        // Smooth radial peripheral blood vignette (clear center, deep arterial red at edges)
-        if (w != bloodVignetteW || h != bloodVignetteH) {
-            bloodVignetteW = w
-            bloodVignetteH = h
-            val rad = max(w, h) * 0.68f
-            bloodVignettePaint.shader = RadialGradient(
-                w * 0.5f, h * 0.5f, rad,
-                intArrayOf(
-                    Color.argb(0, 90, 4, 6),
-                    Color.argb(0, 90, 4, 6),
-                    Color.argb(115, 118, 6, 10),
-                    Color.argb(230, 68, 2, 5)
-                ),
-                floatArrayOf(0f, 0.48f, 0.78f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        bloodVignettePaint.alpha = (k * 235f).toInt().coerceIn(0, 240)
-        c.drawRect(0f, 0f, w, h, bloodVignettePaint)
-
-        // Organic irregular multi-lobe blood splatters + directional streaks around the viewport edges
-        val splats = arrayOf(
-            floatArrayOf(0.04f, 0.14f, 24f, 0.3f), floatArrayOf(0.11f, 0.06f, 15f, 1.1f),
-            floatArrayOf(0.95f, 0.15f, 26f, 2.4f), floatArrayOf(0.88f, 0.08f, 14f, 3.5f),
-            floatArrayOf(0.05f, 0.84f, 28f, 4.2f), floatArrayOf(0.14f, 0.92f, 16f, 5.1f),
-            floatArrayOf(0.94f, 0.83f, 27f, 0.9f), floatArrayOf(0.86f, 0.91f, 17f, 2.0f),
-            floatArrayOf(0.26f, 0.03f, 18f, 1.6f), floatArrayOf(0.74f, 0.04f, 19f, 3.1f),
-            floatArrayOf(0.30f, 0.97f, 17f, 4.7f), floatArrayOf(0.70f, 0.96f, 19f, 5.6f)
-        )
-        for (i in splats.indices) {
-            val sp = splats[i]
-            val sx = sp[0] * w
-            val sy = sp[1] * h
-            val baseR = sp[2] * dp * (0.78f + 0.34f * k)
-            val seed = sp[3]
-            val a = (k * (195f - (i % 3) * 26f)).toInt().coerceIn(0, 215)
-
-            // Irregular jagged star-blob path
-            bloodSplatPath.reset()
-            val lobes = 11
-            for (j in 0 until lobes) {
-                val ang = seed + j * (2f * PI.toFloat() / lobes)
-                val jitter = 0.58f + 0.55f * abs(sin(seed * 3.1f + j * 1.9f))
-                val rr = baseR * jitter
-                val px = sx + cos(ang) * rr
-                val py = sy + sin(ang) * rr
-                if (j == 0) bloodSplatPath.moveTo(px, py) else bloodSplatPath.lineTo(px, py)
-            }
-            bloodSplatPath.close()
-            fillPaint.color = Color.argb(a, 112, 5, 9)
-            c.drawPath(bloodSplatPath, fillPaint)
-
-            // Darker coagulated core
-            fillPaint.color = Color.argb((a * 0.85f).toInt(), 64, 2, 4)
-            c.drawCircle(sx, sy, baseR * 0.42f, fillPaint)
-
-            // Directional blood streaks & fine micro-droplets radiating outward
-            for (d in 0 until 3) {
-                val da = seed + d * 2.1f + 0.5f
-                val dist = baseR * (1.05f + d * 0.35f)
-                val dx = sx + cos(da) * dist
-                val dy = sy + sin(da) * dist
-                strokePaint.color = Color.argb((a * 0.78f).toInt(), 126, 7, 11)
-                strokePaint.strokeWidth = (2.6f - d * 0.6f) * dp
-                c.drawLine(sx + cos(da) * baseR * 0.55f, sy + sin(da) * baseR * 0.55f, dx, dy, strokePaint)
-                fillPaint.color = Color.argb((a * 0.82f).toInt(), 98, 4, 7)
-                c.drawCircle(dx + cos(da) * 4f * dp, dy + sin(da) * 4f * dp, (3.2f - d * 0.7f) * dp, fillPaint)
-            }
-        }
+    private fun drawLowHealthPulse(c: Canvas, w: Float, h: Float) {
+        val beat = abs(sin((System.currentTimeMillis() % 900L) / 900f * PI.toFloat()))
+        strokePaint.color = Color.argb((40 + beat * 90).toInt(), 160, 24, 20)
+        strokePaint.strokeWidth = 46f * dp
+        c.drawRect(0f, 0f, w, h, strokePaint)
     }
 
     /** Streaks rushing past the screen edges while sprinting or sliding. */

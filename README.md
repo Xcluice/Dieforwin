@@ -9,6 +9,7 @@ Native Android 3D tactical shooter built in **Kotlin + OpenGL ES 3.0** (`minSdk 
 - **Sprint Lock**: Push the stick fully forward and slide up onto the lock to keep sprinting; firing, aiming, crouching or touching the stick releases it
 - **Rank-Matched Bots**: Bot skill follows your career rank, or can be fixed to Recruit, Veteran or Commando in Settings
 - **Animated Menus**: Visual Settings screen and end-of-match screen with MVP, XP and scoreboard
+- **Team Deathmatch**: First to 30 kills, team-side spawns and teammate name tags; airstrikes work for every LAN player
 - **Jointed Operators & Textured Maps**: Procedurally built soldiers with two-bone IK animation, shader-textured ground, concrete, sandbags, containers and crates
 - **Analytical Hitboxes & Real Firearm Audio**: Vertical cylinder body + tight head hitbox (1.75× headshot multiplier) and 13 recorded combat `.ogg` SFX via `SoundPool`
 - **Smart Bot AI**: Recruit / Veteran / Commando bots with cover-seeking, burst fire, strafing, flanking, grenades, and melee

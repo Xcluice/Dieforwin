@@ -51,6 +51,9 @@ enum class GameMode(val label: String, val shortLabel: String) {
     FFA("FREE FOR ALL", "FFA")
 }
 
+/** Team Deathmatch ends as soon as one team reaches this many kills (or when the clock runs out). */
+const val TDM_SCORE_LIMIT = 30
+
 data class SoldierEntity(
     val id: Int,
     var name: String,
@@ -107,7 +110,10 @@ data class SoldierEntity(
     var recoilDebt: Float = 0f,
     /** While above zero the soldier shows on enemy minimaps (they fired recently). */
     var revealTimer: Float = 0f,
-    var team: Int = 0
+    var team: Int = 0,
+    /** Kills since the last death, tracked by the host for joined players' airstrikes. */
+    var lifeStreak: Int = 0,
+    var strikeReady: Boolean = false
 ) {
     val activeWeapon: WeaponSlot get() = slots[activeSlot]
     val eyeHeight: Float get() = if (crouching) 1.12f else 1.56f
@@ -151,7 +157,8 @@ private class PendingRemote(
     val crouching: Boolean, val aiming: Boolean,
     val weaponId: Int,
     val firing: Boolean, val melee: Boolean, val grenade: Boolean,
-    val reload: Boolean, val pickup: Boolean, val slot: Int
+    val reload: Boolean, val pickup: Boolean, val slot: Int,
+    val strike: Boolean
 )
 
 data class LiveGrenade(
@@ -348,9 +355,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile private var netGrenadeFlag = false
     @Volatile private var netReloadFlag = false
     @Volatile private var netPickupFlag = false
+    @Volatile private var netStrikeFlag = false
+    /** Client: ignore the host's "strike ready" briefly after asking for one. */
+    private var strikeRequestHoldoff = 0f
     /** LAN client: adopt the host's spawn position and weapon on the next snapshot that includes us. */
     private var needsHostSync = false
     private var lastClientExplosionCount = 0
+
+    /** The renderer's latest view-projection matrix (column major), or null before the first frame. */
+    @Volatile var hudViewProjection: FloatArray? = null
 
     val camPos = Vec3(0f, 12f, 24f)
     val camLookAt = Vec3(0f, 2f, 0f)
@@ -538,6 +551,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         netGrenadeFlag = false
         netReloadFlag = false
         netPickupFlag = false
+        netStrikeFlag = false
     }
 
     fun addRemotePlayer(remoteId: Int, name: String, loadout: WeaponType = WeaponType.RIFLE) {
@@ -555,7 +569,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
         firing: Boolean, melee: Boolean, grenade: Boolean,
-        reload: Boolean = false, pickup: Boolean = false, slot: Int = -1
+        reload: Boolean = false, pickup: Boolean = false, slot: Int = -1,
+        strike: Boolean = false
     ) {
         synchronized(pendingRemote) {
             val prev = pendingRemote[remoteId]
@@ -566,7 +581,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 grenade || (prev?.grenade == true),
                 reload || (prev?.reload == true),
                 pickup || (prev?.pickup == true),
-                slot
+                slot,
+                strike || (prev?.strike == true)
             )
         }
     }
@@ -614,7 +630,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 allowCombat && st.grenade,
                 allowCombat && st.reload,
                 allowCombat && st.pickup,
-                st.slot
+                st.slot,
+                allowCombat && st.strike
             )
         }
         pendingSnapshot.getAndSet(null)?.invoke()
@@ -662,7 +679,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
         firing: Boolean, melee: Boolean, grenade: Boolean,
-        reload: Boolean, pickup: Boolean, slot: Int
+        reload: Boolean, pickup: Boolean, slot: Int, strike: Boolean
     ) {
         val s = soldiers.firstOrNull { it.id == remoteId } ?: return
         if (!s.alive) {
@@ -717,6 +734,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (firing) tryFireWeapon(s)
         if (melee) performMelee(s)
         if (grenade) throwGrenade(s)
+        if (strike && s.strikeReady) {
+            s.strikeReady = false
+            callAirstrike(s)
+            killFeed.push("${s.name} CALLED AN AIRSTRIKE", 3.5f, false)
+        }
     }
 
     fun consumeNetFireFlag(): Boolean {
@@ -737,6 +759,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     fun consumeNetPickupFlag(): Boolean {
         val v = netPickupFlag; netPickupFlag = false; return v
+    }
+
+    fun consumeNetStrikeFlag(): Boolean {
+        val v = netStrikeFlag; netStrikeFlag = false; return v
     }
 
     fun snapshotSoldiers(): List<SoldierEntity> = ArrayList(soldiers)
@@ -816,6 +842,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 p.hitSeq = rs.hitSeq
                 p.killSeq = rs.killSeq
                 p.team = rs.team
+                if (rs.strikeReady && !airstrikeReady && strikeRequestHoldoff <= 0f) {
+                    airstrikeReady = true
+                    val hint = "AIRSTRIKE READY · TAP TO CALL"
+                    if (calloutTimer > 0.4f) calloutSub = hint else triggerCallout("SCORESTREAK", hint, 2.2f, 0)
+                    sound.playStreak()
+                } else if (!rs.strikeReady) {
+                    airstrikeReady = false
+                }
                 p.hp = rs.hp
                 p.alive = rs.alive
                 p.kills = rs.kills
@@ -949,10 +983,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         camShake = 0f
         resetMomentum()
         for (p in map.pickups) p.cooldown = 0f
+        // Nobody counts as an obstacle until they have been placed.
+        for (s in soldiers) s.alive = false
         for ((i, s) in soldiers.withIndex()) {
             s.kills = 0
             s.deaths = 0
-            respawnSoldier(s, i % map.spawnPoints.size)
+            s.lifeStreak = 0
+            s.strikeReady = false
+            respawnSoldier(s, if (gameMode == GameMode.TDM) -1 else i % map.spawnPoints.size)
         }
     }
 
@@ -963,6 +1001,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         multiKillWindow = 0f
         uavReady = false
         airstrikeReady = false
+        strikeRequestHoldoff = 0f
         uavTimer = 0f
         damageDirTimer = 0f
         killMedalAge = 10f
@@ -978,9 +1017,37 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         lastCountdownSec = -1
     }
 
+    /** How far a point lies towards a team's home end of the arena (negative = enemy half). */
+    fun teamSide(point: Vec3, team: Int): Float {
+        // Catacombs is laid out west to east, the other arenas north to south.
+        val towardsBravo = if (map.arenaType == ArenaType.CATACOMBS) point.x else -point.z
+        return if (team == 0) -towardsBravo else towardsBravo
+    }
+
+    /**
+     * Home end first; the rest of your own half if that is full or under attack; and only then
+     * wherever is furthest from the enemy.
+     */
+    private fun teamSpawnPoint(s: SoldierEntity): Vec3 {
+        val others = soldiers.filter { it.id != s.id && it.alive }
+        val enemies = others.filter { it.team != s.team }
+        val mates = others.filter { it.team == s.team }
+        fun danger(p: Vec3) = min(40f, enemies.minOfOrNull { it.pos.dist(p) } ?: 40f)
+        fun free(p: Vec3) = mates.none { it.pos.dist(p) < 2.5f }
+        fun safe(p: Vec3) = danger(p) > 10f && free(p)
+        val points = map.spawnPoints
+        val choices = points.filter { teamSide(it, s.team) >= 5f && safe(it) }
+            .ifEmpty { points.filter { teamSide(it, s.team) >= 0f && safe(it) } }
+            .ifEmpty { points.filter { free(it) } }
+            .ifEmpty { points }
+        return choices.map { it to danger(it) + rng.nextFloat() * 3f }.maxByOrNull { it.second }!!.first
+    }
+
     private fun respawnSoldier(s: SoldierEntity, forcedIndex: Int = -1) {
         val sp = if (forcedIndex >= 0) {
             map.spawnPoints[forcedIndex % map.spawnPoints.size]
+        } else if (gameMode == GameMode.TDM) {
+            teamSpawnPoint(s)
         } else {
             map.spawnPoints.maxByOrNull { pt ->
                 soldiers.filter { it.id != s.id && it.alive }.minOfOrNull { it.pos.distSq(pt) } ?: 999f
@@ -1101,7 +1168,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
         if (!isLanClientMode) {
             matchTimeRemaining = max(0f, matchTimeRemaining - dt)
-            if (matchTimeRemaining <= 0f) {
+            val limitReached = gameMode == GameMode.TDM &&
+                (teamAlphaScore >= TDM_SCORE_LIMIT || teamBravoScore >= TDM_SCORE_LIMIT)
+            if (matchTimeRemaining <= 0f || limitReached) {
                 finishMatch()
                 return
             }
@@ -1115,6 +1184,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             if (multiKillWindow <= 0f) multiKillCount = 0
         }
         if (calloutTimer > 0f) calloutTimer = max(0f, calloutTimer - dt)
+        if (strikeRequestHoldoff > 0f) strikeRequestHoldoff -= dt
         if (hitPopupTimer > 0f) hitPopupTimer = max(0f, hitPopupTimer - dt)
         if (uavTimer > 0f) uavTimer = max(0f, uavTimer - dt)
         if (damageDirTimer > 0f) damageDirTimer = max(0f, damageDirTimer - dt)
@@ -1889,11 +1959,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             victim.alive = false
             victim.respawnTimer = 2.1f
             victim.deaths++
+            victim.lifeStreak = 0
             if (attacker.id != victim.id) {
                 attacker.kills++
                 attacker.killSeq++
+                if (via != "AIRSTRIKE") {
+                    attacker.lifeStreak++
+                    if (attacker.isRemoteHuman && attacker.lifeStreak == 5) attacker.strikeReady = true
+                }
                 if (gameMode == GameMode.TDM) {
-                    if (attacker.team == 0) teamAlphaScore++ else teamBravoScore++
+                    if (attacker.team == 0) teamAlphaScore = min(TDM_SCORE_LIMIT, teamAlphaScore + 1)
+                    else teamBravoScore = min(TDM_SCORE_LIMIT, teamBravoScore + 1)
                 }
                 if (!firstBloodClaimed) {
                     firstBloodClaimed = true
@@ -1950,7 +2026,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 uavReady = true
                 earned = "UAV READY · TAP TO CALL"
             }
-            // Joined LAN players have no airstrike: only the host can apply damage.
+            // Joined LAN players learn about their airstrike from the host instead.
             if (currentStreak == 5 && canStrike) {
                 airstrikeReady = true
                 earned = "AIRSTRIKE READY · TAP TO CALL"
@@ -1999,21 +2075,32 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
     }
 
+    private fun callAirstrike(caller: SoldierEntity) {
+        val targets = soldiers.filter { it.id != caller.id && it.alive && !isTeammate(caller, it) }
+            .sortedBy { it.pos.distSq(caller.pos) }.take(4)
+        targets.forEachIndexed { i, t ->
+            grenades.add(
+                LiveGrenade(
+                    ownerId = caller.id,
+                    pos = Vec3(t.pos.x, t.pos.y + 0.3f, t.pos.z),
+                    vel = Vec3(),
+                    fuse = 1.1f + i * 0.28f,
+                    isAirstrike = true
+                )
+            )
+        }
+    }
+
     /** Calls in the best streak that is ready. */
     private fun useScorestreak(p: SoldierEntity) {
         if (airstrikeReady) {
             airstrikeReady = false
-            val targets = soldiers.filter { it.id != p.id && it.alive && !isTeammate(p, it) }.sortedBy { it.pos.distSq(p.pos) }.take(4)
-            targets.forEachIndexed { i, t ->
-                grenades.add(
-                    LiveGrenade(
-                        ownerId = p.id,
-                        pos = Vec3(t.pos.x, t.pos.y + 0.3f, t.pos.z),
-                        vel = Vec3(),
-                        fuse = 1.1f + i * 0.28f,
-                        isAirstrike = true
-                    )
-                )
+            if (isLanClientMode) {
+                // Only the host can apply damage, so ask it to drop the bombs.
+                netStrikeFlag = true
+                strikeRequestHoldoff = 1.5f
+            } else {
+                callAirstrike(p)
             }
             triggerCallout("AIRSTRIKE INBOUND", "TAKE COVER", 2.0f, 1)
             sound.playStreak()

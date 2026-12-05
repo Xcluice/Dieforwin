@@ -335,6 +335,11 @@ class LanMultiplayer(
         }, "dfw-snap-loop-$gen").also { it.isDaemon = true; it.start() }
     }
 
+    /** The host can still edit their name in the lobby; apply it before the match starts. */
+    fun setHostName(name: String) {
+        localPlayerName = sanitizeName(name, "HOST")
+    }
+
     fun restartHostMatch(botCount: Int, difficulty: Difficulty, durationSec: Int = 180) {
         if (role != NetRole.HOST || !running.get()) {
             startHost(localPlayerName, botCount, difficulty, durationSec)
@@ -418,9 +423,10 @@ class LanMultiplayer(
                         val reload = (flags and 32) != 0
                         val pickup = (flags and 64) != 0
                         val slot = if (d.available() >= 1) d.readUnsignedByte() else -1
+                        val strike = (flags and 128) != 0
                         world.applyRemoteClientState(
                             c.soldierId, x, y, z, yaw, pitch,
-                            crouching, aiming, weaponId, firing, melee, grenade, reload, pickup, slot
+                            crouching, aiming, weaponId, firing, melee, grenade, reload, pickup, slot, strike
                         )
                     }
                     PKT_LEAVE -> {
@@ -564,6 +570,7 @@ class LanMultiplayer(
         if (world.consumeNetGrenadeFlag()) flags = flags or 16
         if (world.consumeNetReloadFlag()) flags = flags or 32
         if (world.consumeNetPickupFlag()) flags = flags or 64
+        if (world.consumeNetStrikeFlag()) flags = flags or 128
         dos.writeByte(flags)
         dos.writeByte(p.activeWeapon.type.id)
         dos.writeByte(p.activeSlot)
@@ -646,6 +653,9 @@ class LanMultiplayer(
             dos.writeFloat(t.ey)
             dos.writeFloat(t.ez)
         }
+        // Airstrike readiness, one byte per soldier in the same order as above.
+        dos.writeByte(soldiersOut.size)
+        for (s in soldiersOut) dos.writeByte(if (s.strikeReady) 1 else 0)
     }
 
     private fun handleClientIncoming(data: ByteArray, length: Int) {
@@ -755,6 +765,13 @@ class LanMultiplayer(
                     remoteTracers.add(NetTracerEvent(seq, shooterId, wid, sx, sy, sz, ex, ey, ez))
                 }
             }
+            if (dis.available() >= 1) {
+                val strikeCount = dis.readUnsignedByte()
+                for (i in 0 until strikeCount) {
+                    val ready = dis.readUnsignedByte() != 0
+                    if (i < remoteStates.size) remoteStates[i] = remoteStates[i].copy(strikeReady = ready)
+                }
+            }
         }
         world.applyHostSnapshot(
             localAssignedId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedList, gList, exList,
@@ -782,7 +799,8 @@ data class RemoteSoldierSnapshot(
     val grenades: Int = 3,
     val hitSeq: Int = 0,
     val killSeq: Int = 0,
-    val team: Int = 0
+    val team: Int = 0,
+    val strikeReady: Boolean = false
 )
 
 data class NetTracerEvent(

@@ -324,6 +324,7 @@ class GameRenderer(
         val upTiltX = if (isFpsActive && world.camShake > 0.02f) sin(animTime * 52f) * world.camShake * 0.055f else 0f
         Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, upTiltX, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+        world.hudViewProjection = vpMatrix.copyOf() // lets the HUD pin name tags to soldiers
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0)
 
         drawSkyDome(arena, usePost)

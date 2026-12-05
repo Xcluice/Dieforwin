@@ -48,13 +48,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.15.0
-          name: Dieforwin v1.15.0 — Sprint Lock, Rank-Matched Bots & New Screens
+          tag_name: v1.16.0
+          name: Dieforwin v1.16.0 — First to 30, Team Spawns & Teammate Tags
           body: |
-            - CODM-style sprint lock: push the stick fully forward, slide up onto the lock and release to keep sprinting
-            - Bots now match your career rank; Settings can lock them to Recruit, Veteran or Commando
-            - New animated Settings screen: aim gauge, bot skill tiles with threat meter, view and sound tiles, control layout preview
-            - New animated end-of-match screen: emblem and banner, team scores, MVP card, XP bar with promotions, scoreboard with medals
-            - Match length is now chosen separately from bot skill
-            - All LAN players should use this version
+            - Team Deathmatch is now first to 30 kills (or most kills when time runs out)
+            - Teams spawn at their own end of the map and move away if it is under attack
+            - Blue marker and name above every teammate
+            - Joined LAN players now get the airstrike at a 5 kill streak
+            - Your player name is saved, and can be set on the Join screen
+            - All LAN players need this version
           files: Dieforwin-release.apk

@@ -6,6 +6,8 @@ import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.BotSkill
 import com.xcluice.dieforwin.game.Difficulty
+import com.xcluice.dieforwin.game.GameMode
+import com.xcluice.dieforwin.game.TDM_SCORE_LIMIT
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.KillFeedBuffer
 import com.xcluice.dieforwin.game.MatchPhase
@@ -355,5 +357,36 @@ class GameWorldTest {
         assertEquals(BotSkill.forRank(10), w.botSkill)
         w.startNewMatch(Difficulty.COMMANDO, 120)
         assertEquals(Difficulty.COMMANDO.botAccuracy, w.botSkill.accuracy, 0f)
+    }
+
+    @Test fun teamDeathmatchEndsAtTheKillTarget() {
+        val w = newWorld()
+        w.gameMode = GameMode.TDM
+        w.startNewMatch(Difficulty.RECRUIT, 180)
+        step(w, 0.1f)
+        w.teamBravoScore = TDM_SCORE_LIMIT - 1
+        step(w, 0.05f)
+        assertEquals(MatchPhase.PLAYING, w.phase)
+        w.teamBravoScore = TDM_SCORE_LIMIT
+        step(w, 0.05f)
+        assertEquals(MatchPhase.MATCH_OVER, w.phase)
+        assertEquals("BRAVO", w.winnerName)
+    }
+
+    @Test fun teamsStartAtOppositeEndsOnEveryMap() {
+        for (arena in ArenaType.values()) {
+            val w = newWorld()
+            w.gameMode = GameMode.TDM
+            w.map.loadArena(arena)
+            repeat(20) {
+                w.startNewMatch(Difficulty.RECRUIT, 180)
+                for (s in w.soldiers) {
+                    assertTrue("$arena ${s.name} spawns on its own side", w.teamSide(s.pos, s.team) >= 5f)
+                }
+                for (a in w.soldiers) for (b in w.soldiers) {
+                    if (a.id < b.id) assertTrue("$arena: nobody spawns inside another", a.pos.dist(b.pos) > 2.4f)
+                }
+            }
+        }
     }
 }

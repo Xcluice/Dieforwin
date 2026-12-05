@@ -10,6 +10,7 @@ import com.xcluice.dieforwin.R
 import com.xcluice.dieforwin.game.GameMode
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
+import com.xcluice.dieforwin.game.TDM_SCORE_LIMIT
 import java.util.Locale
 import kotlin.math.*
 
@@ -589,6 +590,7 @@ class HudView(
         if (editMode) {
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
+            drawAllyTags(canvas, w, h)
             if (p.alive && p.aiming && p.activeWeapon.type.isSniperScope) {
                 drawSniperScope(canvas, w, h)
             } else if (p.alive) {
@@ -639,6 +641,47 @@ class HudView(
             textPaint.color = codGold
             val sub = if (world.isLanClientMode) "WAITING FOR RESPAWN..." else "RESPAWNING IN ${String.format("%.1f", p.respawnTimer)}s"
             canvas.drawText(sub, w * 0.5f, h * 0.535f, textPaint)
+        }
+    }
+
+    /** Blue chevron and name over every living teammate, visible through walls as in COD. */
+    private fun drawAllyTags(c: Canvas, w: Float, h: Float) {
+        if (world.gameMode != GameMode.TDM || world.matchIntroTimer > 0f) return
+        val m = world.hudViewProjection ?: return
+        val me = world.playerOrNull ?: return
+        for (s in world.soldiers) {
+            if (s.isPlayer || !s.alive || s.team != me.team) continue
+            val x = s.pos.x
+            val y = s.pos.y + s.hitboxHeight + 0.30f
+            val z = s.pos.z
+            val clipW = m[3] * x + m[7] * y + m[11] * z + m[15]
+            if (clipW <= 0.2f) continue // behind the camera
+            val sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / clipW + 1f) * 0.5f * w
+            val sy = (1f - (m[1] * x + m[5] * y + m[9] * z + m[13]) / clipW) * 0.5f * h
+            if (sx < 0f || sx > w || sy < 0f || sy > h) continue
+            val dist = me.pos.dist(s.pos)
+            val fade = (1.15f - dist / 60f).coerceIn(0.55f, 1f)
+            val bob = sin((System.currentTimeMillis() % 1400L) / 1400f * 2f * PI.toFloat()) * 1.5f * dp
+            val tip = sy + bob
+            val size = (if (s.isRemoteHuman) 7f else 6f) * dp
+            val marker = Path().apply {
+                moveTo(sx - size, tip - size)
+                lineTo(sx + size, tip - size)
+                lineTo(sx, tip)
+                close()
+            }
+            fillPaint.color = Color.argb((fade * 255).toInt(), 72, 140, 214)
+            c.drawPath(marker, fillPaint)
+            strokePaint.color = Color.argb((fade * 230).toInt(), 244, 246, 248)
+            strokePaint.strokeWidth = 1.2f * dp
+            c.drawPath(marker, strokePaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 10f * dp
+            textPaint.color = Color.argb((fade * 220).toInt(), 6, 10, 16)
+            c.drawText(s.name, sx + dp, tip - size - 4f * dp + dp, textPaint)
+            textPaint.color = Color.argb((fade * 255).toInt(), 150, 196, 244)
+            c.drawText(s.name, sx, tip - size - 4f * dp, textPaint)
         }
     }
 
@@ -753,7 +796,7 @@ class HudView(
             // COD-like split Team Deathmatch score bar
             val aScore = world.teamAlphaScore
             val bScore = world.teamBravoScore
-            val maxRef = max(20, max(aScore, bScore)).toFloat()
+            val maxRef = TDM_SCORE_LIMIT.toFloat()
             val wingW = 104f * dp
             val wingH = 5f * dp
             val centerGap = 32f * dp
@@ -769,7 +812,7 @@ class HudView(
             c.drawText(timeStr, cx, scoreY, textPaint)
             textPaint.textSize = 8f * dp
             textPaint.color = mutedSlate
-            c.drawText("TDM", cx, barY + 5f * dp, textPaint)
+            c.drawText("FIRST TO $TDM_SCORE_LIMIT", cx, barY + 5f * dp, textPaint)
 
             // Left wing: ALPHA (player team)
             textPaint.textAlign = Paint.Align.RIGHT
@@ -887,7 +930,7 @@ class HudView(
 
         textPaint.textSize = 11f * dp
         textPaint.color = codGold
-        val squadTag = if (world.gameMode == GameMode.TDM) "ALPHA SQUAD · ELIMINATE BRAVO" else "MOST KILLS WINS"
+        val squadTag = if (world.gameMode == GameMode.TDM) "ALPHA SQUAD · FIRST TO $TDM_SCORE_LIMIT KILLS" else "MOST KILLS WINS"
         c.drawText("${world.map.arenaType.displayName}  ·  $squadTag", cx, cy + 16f * dp, textPaint)
 
         // Countdown pulse (3 · 2 · 1 · DEPLOY!)

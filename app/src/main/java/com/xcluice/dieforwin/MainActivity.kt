@@ -120,6 +120,8 @@ class MainActivity : Activity() {
     private lateinit var lanWaitArenaText: TextView
     private lateinit var lanWaitDotsText: TextView
     private lateinit var callsignInput: EditText
+    private lateinit var joinCallsignInput: EditText
+    private var playerName = ""
     private lateinit var manualIpInput: EditText
 
     private var selectedGameMode = GameMode.TDM
@@ -169,6 +171,7 @@ class MainActivity : Activity() {
         sound = SoundEngine(this)
         selectedDifficulty = Difficulty.values().firstOrNull { it.name == prefs.getString("bot_skill", null) } ?: Difficulty.AUTO
         selectedDurationSec = prefs.getInt("match_sec", 180)
+        playerName = prefs.getString("callsign", "") ?: ""
         val map = OutpostMap()
         world = GameWorld(map, sound)
         lan = LanMultiplayer(world, this).apply {
@@ -354,6 +357,19 @@ class MainActivity : Activity() {
         refreshDynamicLabels()
     }
 
+    /** Name entry that remembers what was typed across app restarts. */
+    private fun callsignField(): EditText = underlinedInput("SOLDIER", playerName).apply {
+        filters = arrayOf(android.text.InputFilter.LengthFilter(10))
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                playerName = s?.toString()?.trim() ?: ""
+                prefs.edit().putString("callsign", playerName).apply()
+            }
+        })
+    }
+
     private fun cycleArena() {
         val maps = ArenaType.values()
         selectedArena = maps[(maps.indexOf(selectedArena) + 1) % maps.size]
@@ -452,7 +468,8 @@ class MainActivity : Activity() {
         lanMenuOpen = true
         val mode = selectedGameMode
         val arena = selectedArena
-        val callsign = if (::callsignInput.isInitialized) callsignInput.text.toString() else "HOST"
+        if (::callsignInput.isInitialized) callsignInput.setText(playerName)
+        val callsign = playerName.ifBlank { "HOST" }
         val bots = lanBotCount
         val diff = selectedDifficulty
         val dur = selectedDurationSec
@@ -472,6 +489,7 @@ class MainActivity : Activity() {
     private fun openJoinLanScreen() {
         lanSubScreen = LanSubScreen.JOIN
         lanMenuOpen = true
+        if (::joinCallsignInput.isInitialized) joinCallsignInput.setText(playerName)
         lan.startDiscoveryListener()
         refreshLanScreensUi()
         syncOverlays()
@@ -962,7 +980,7 @@ class MainActivity : Activity() {
         }
         diffRow.addView(lanHostBotBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
 
-        callsignInput = underlinedInput("CALLSIGN", "SOLDIER")
+        callsignInput = callsignField()
         diffRow.addView(callsignInput, LinearLayout.LayoutParams(dp(110), -2))
         lanHostPanel.addView(diffRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
@@ -979,10 +997,12 @@ class MainActivity : Activity() {
             val diff = selectedDifficulty
             val dur = selectedDurationSec
             val primary = selectedPrimary
+            val hostName = playerName
             pendingTargetPhase = MatchPhase.PLAYING
             glView.queueEvent {
                 world.gameMode = mode
                 world.preferredPrimary = primary
+                lan.setHostName(hostName)
                 lan.restartHostMatch(bots, diff, dur)
                 world.player.chosenPrimary = primary
                 world.player.slots[0] = WeaponSlot(primary)
@@ -1011,6 +1031,12 @@ class MainActivity : Activity() {
         joinHeader.addView(ghostButton("BACK", 12f, colMuted, null) { closeLanScreens() }, LinearLayout.LayoutParams(-2, -2))
         lanJoinPanel.addView(joinHeader)
         lanJoinPanel.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(6); bottomMargin = dp(10) })
+
+        val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        nameRow.addView(cleanText("YOUR NAME", 11f, colGold, true), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        joinCallsignInput = callsignField()
+        nameRow.addView(joinCallsignInput, LinearLayout.LayoutParams(dp(160), -2))
+        lanJoinPanel.addView(nameRow, LinearLayout.LayoutParams(-1, -2))
 
         lanJoinEmptyBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1069,7 +1095,7 @@ class MainActivity : Activity() {
         hudView.clearAllInputs()
         matchStatsRecorded = false
         lastMatchExpResult = null
-        val callsign = if (::callsignInput.isInitialized) callsignInput.text.toString() else "SOLDIER"
+        val callsign = playerName.ifBlank { "SOLDIER" }
         val primary = selectedPrimary
         lanSubScreen = LanSubScreen.WAIT
         lanMenuOpen = true

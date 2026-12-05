@@ -48,10 +48,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.17.1
-          name: Dieforwin v1.17.1 — Realistic COD Blood & Operator on Rank Screen
+          tag_name: v1.17.2
+          name: Dieforwin v1.17.2 — Soft COD Impact Blood & Clean Screen
           body: |
-            - Moved Operator customization (Callsign & Character Skins) onto the Military Ranks / Profile screen for a cleaner main lobby
-            - Realistic COD-style blood: alpha-blended dark wet crimson 3D impact sprays, velocity-stretched droplets, persistent floor blood pools, and a radial bloody screen vignette with jagged organic edge splatters & streaks
-            - Includes all v1.17.0 features: CODM 1-Tap ADS+Fire, sticky aim assist, low recoil, Coin Economy with post-match claiming, and 6 buyable Tactical Abilities
+            - Soft, subtle COD-style impact blood mist puffs on enemy hits (removed floor blood pools and screen blood splatters)
+            - Kept clean original damage edge vignette on player HUD
+            - Operator customization lives on the Military Ranks screen, with CODM 1-Tap ADS+Fire, sticky aim assist, low recoil, Coin Economy, and 6 Tactical Abilities
           files: Dieforwin-release.apk

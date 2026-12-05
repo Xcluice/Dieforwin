@@ -179,10 +179,9 @@ data class ExplosionFx(
 data class BloodFx(
     val pos: Vec3,
     val vel: Vec3,
-    var life: Float = 0.48f,
-    val maxLife: Float = 0.48f,
-    val size: Float = 0.11f,
-    var onFloor: Boolean = false
+    var life: Float = 0.28f,
+    val maxLife: Float = 0.28f,
+    val size: Float = 0.14f
 )
 
 data class KillFeedEntry(val text: String, var timer: Float = 4.5f, val highlight: Boolean = false)
@@ -1309,18 +1308,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         explosions.removeIf { it.life -= dt; it.life <= 0f }
         bloodFx.removeIf { b ->
             b.life -= dt
-            if (!b.onFloor) {
-                b.vel.y -= 13.5f * dt
-                b.pos.x += b.vel.x * dt
-                b.pos.y += b.vel.y * dt
-                b.pos.z += b.vel.z * dt
-                if (b.pos.y <= 0.03f) {
-                    b.pos.y = 0.03f
-                    b.vel.set(0f, 0f, 0f)
-                    b.onFloor = true
-                    b.life = min(b.life + 3.2f, 4.2f)
-                }
-            }
+            b.vel.x *= (1f - dt * 5f).coerceAtLeast(0f)
+            b.vel.y -= 2.2f * dt
+            b.vel.z *= (1f - dt * 5f).coerceAtLeast(0f)
+            b.pos.x += b.vel.x * dt
+            b.pos.y += b.vel.y * dt
+            b.pos.z += b.vel.z * dt
             b.life <= 0f
         }
         if (!isLanClientMode) {
@@ -1837,7 +1830,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             }
 
             if (hitTarget != null) {
-                spawnBloodBurst(hitPoint, dir, if (isHeadshot) 9 else 6)
+                spawnBloodBurst(hitPoint, dir, if (isHeadshot) 5 else 3)
                 val dmg = w.damage * (if (isHeadshot) 1.75f else 1.0f) * rangeDamageScale(w, bestDist)
                 applyDamage(hitTarget, s, dmg, if (isHeadshot) "${w.shortName} HS" else w.shortName)
             }
@@ -1958,16 +1951,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun spawnBloodBurst(hitPos: Vec3, shotDir: Vec3, count: Int) {
         for (i in 0 until count) {
-            val spray = if (i % 3 == 0) 3.4f else 1.8f
-            val sx = (rng.nextFloat() * 2f - 1f) * spray
-            val sy = rng.nextFloat() * 2.6f + 0.35f
-            val sz = (rng.nextFloat() * 2f - 1f) * spray
-            val vel = Vec3(shotDir.x * 2.4f + sx, sy, shotDir.z * 2.4f + sz)
-            val life = 0.36f + rng.nextFloat() * 0.26f
-            val size = 0.055f + rng.nextFloat() * 0.075f
-            bloodFx.add(BloodFx(hitPos.copyVec(), vel, life, life, size, false))
+            val sx = (rng.nextFloat() * 2f - 1f) * 0.9f
+            val sy = (rng.nextFloat() - 0.25f) * 0.8f
+            val sz = (rng.nextFloat() * 2f - 1f) * 0.9f
+            val vel = Vec3(shotDir.x * 0.9f + sx, sy, shotDir.z * 0.9f + sz)
+            val life = 0.20f + rng.nextFloat() * 0.12f
+            val size = 0.11f + rng.nextFloat() * 0.08f
+            bloodFx.add(BloodFx(hitPos.copyVec(), vel, life, life, size))
         }
-        while (bloodFx.size > 96) bloodFx.removeAt(0)
+        while (bloodFx.size > 40) bloodFx.removeAt(0)
     }
 
     private fun pRecoil(s: SoldierEntity, amount: Float) {
@@ -2002,7 +1994,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 if (toTarget.dot(fwd) > 0.25f) {
                     other.vel.x += fwd.x * 7f
                     other.vel.z += fwd.z * 7f
-                    spawnBloodBurst(Vec3(other.pos.x, other.pos.y + 1.15f, other.pos.z), fwd, 8)
+                    spawnBloodBurst(Vec3(other.pos.x, other.pos.y + 1.15f, other.pos.z), fwd, 4)
                     applyDamage(other, s, 65f, "MELEE")
                 }
             }

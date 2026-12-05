@@ -85,7 +85,6 @@ class MainActivity : Activity() {
     private lateinit var menuModeValue: TextView
     private lateinit var menuMapValue: TextView
     private lateinit var menuLoadoutValue: TextView
-    private lateinit var menuOperatorValue: TextView
     private lateinit var menuAbilitiesValue: TextView
     private lateinit var menuCoinsBadge: TextView
     private lateinit var menuRulesValue: TextView
@@ -110,6 +109,7 @@ class MainActivity : Activity() {
     private lateinit var ranksSummaryTitle: TextView
     private lateinit var ranksSummaryStats: TextView
     private lateinit var ranksSummaryExpFill: View
+    private lateinit var ranksOperatorTag: TextView
     private lateinit var ranksListContainer: LinearLayout
 
     private enum class LanSubScreen { NONE, HOST, JOIN, WAIT }
@@ -624,8 +624,8 @@ class MainActivity : Activity() {
         if (::menuLoadoutValue.isInitialized) {
             menuLoadoutValue.text = "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}"
         }
-        if (::menuOperatorValue.isInitialized) {
-            menuOperatorValue.text = "${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}"
+        if (::ranksOperatorTag.isInitialized) {
+            ranksOperatorTag.text = "OPERATOR: ${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}"
         }
         if (::menuAbilitiesValue.isInitialized) {
             menuAbilitiesValue.text = "${selectedAbility.displayName} · ${selectedAbility.chargeSec.toInt()}S"
@@ -787,10 +787,6 @@ class MainActivity : Activity() {
             loadoutMenuOpen = true
             syncOverlays()
         }
-        val (operatorItem, operatorVal) = leftMenuItem("OPERATOR", "${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}") {
-            operatorMenuOpen = true
-            syncOverlays()
-        }
         val (abilitiesItem, abilitiesVal) = leftMenuItem("ABILITIES", "${selectedAbility.displayName}") {
             abilitiesMenuOpen = true
             syncOverlays()
@@ -799,7 +795,6 @@ class MainActivity : Activity() {
         menuModeValue = modeVal
         menuMapValue = mapVal
         menuLoadoutValue = loadoutVal
-        menuOperatorValue = operatorVal
         menuAbilitiesValue = abilitiesVal
         menuRulesValue = rulesVal
 
@@ -808,8 +803,6 @@ class MainActivity : Activity() {
         menuLeftCol.addView(mapItem, LinearLayout.LayoutParams(-2, -2))
         menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
         menuLeftCol.addView(loadoutItem, LinearLayout.LayoutParams(-2, -2))
-        menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
-        menuLeftCol.addView(operatorItem, LinearLayout.LayoutParams(-2, -2))
         menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
         menuLeftCol.addView(abilitiesItem, LinearLayout.LayoutParams(-2, -2))
         menuLeftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(128), dp(1)))
@@ -912,6 +905,8 @@ class MainActivity : Activity() {
             }
             override fun onDone() {
                 operatorMenuOpen = false
+                ranksMenuOpen = true
+                populateRanksScreen()
                 refreshDynamicLabels()
                 syncOverlays()
             }
@@ -1444,6 +1439,14 @@ class MainActivity : Activity() {
         sumTrack.addView(ranksSummaryExpFill, FrameLayout.LayoutParams(dp(12), dp(4)))
         leftCol.addView(sumTrack, LinearLayout.LayoutParams(dp(170), dp(4)).apply { bottomMargin = dp(10) })
         leftCol.addView(cleanText("DA2 EXP: +1 KILL · +10 MATCH · +5 WIN", 8.5f, colMuted, false), LinearLayout.LayoutParams(-2, -2))
+        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(170), dp(1)).apply { topMargin = dp(10); bottomMargin = dp(8) })
+        ranksOperatorTag = cleanText("OPERATOR: ${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}", 9.5f, colText, true)
+        leftCol.addView(ranksOperatorTag, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(4) })
+        leftCol.addView(ghostButton("CUSTOMIZE OPERATOR ▸", 11.5f, colGold, colGold) {
+            ranksMenuOpen = false
+            operatorMenuOpen = true
+            syncOverlays()
+        }, LinearLayout.LayoutParams(-2, -2))
 
         val scroll = ScrollView(this)
         ranksListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1468,6 +1471,9 @@ class MainActivity : Activity() {
 
         ranksSummaryBadge.insignia = cur.insignia
         ranksSummaryTitle.text = "LVL ${cur.level} · ${cur.title}"
+        if (::ranksOperatorTag.isInitialized) {
+            ranksOperatorTag.text = "OPERATOR: ${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}"
+        }
         val nextText = if (nxt != null) "$exp / ${nxt.minExp} EXP" else "$exp EXP · MAX RANK"
         ranksSummaryStats.text = "$nextText · $kills KILLS · $wins WINS · ${best}x STREAK"
         val lp = ranksSummaryExpFill.layoutParams
@@ -1808,6 +1814,8 @@ class MainActivity : Activity() {
             }
             operatorMenuOpen -> {
                 operatorMenuOpen = false
+                ranksMenuOpen = true
+                populateRanksScreen()
                 refreshDynamicLabels()
                 syncOverlays()
             }

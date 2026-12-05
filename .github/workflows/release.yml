@@ -48,13 +48,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.17.0
-          name: Dieforwin v1.17.0 — Operator Customization, Coin Economy & Tactical Abilities
+          tag_name: v1.17.1
+          name: Dieforwin v1.17.1 — Realistic COD Blood & Operator on Rank Screen
           body: |
-            - New dedicated OPERATOR screen: customize your callsign and unlock 6 character skins with live 3D rotating preview (removed duplicated name boxes from LAN screens)
-            - Coin Economy & Post-Match Claiming: earn coins from kills (+10), headshots (+5), match completion (+25), wins (+50), and MVP (+30) — claim your coins on the match result screen
-            - New Tactical Abilities Armory: buy and equip 6 active abilities (UAV Recon, Overdrive Stim, Thermal Pulse wall-sense, Aegis Shield, Blink Dash, Orbital Strike) that charge over time AND boost on every kill
-            - HUD ability ring with live charge progress, Thermal Pulse 3D enemy markers, and Overdrive/Aegis screen effects
-            - Pure CODM-style 1-Tap ADS + Fire, smooth sticky aim assist, and 60% lower recoil for effortless gunplay
-            - COD-style 3D impact blood bursts on hits & kills plus organic bloody screen-edge splatter when damaged
+            - Moved Operator customization (Callsign & Character Skins) onto the Military Ranks / Profile screen for a cleaner main lobby
+            - Realistic COD-style blood: alpha-blended dark wet crimson 3D impact sprays, velocity-stretched droplets, persistent floor blood pools, and a radial bloody screen vignette with jagged organic edge splatters & streaks
+            - Includes all v1.17.0 features: CODM 1-Tap ADS+Fire, sticky aim assist, low recoil, Coin Economy with post-match claiming, and 6 buyable Tactical Abilities
           files: Dieforwin-release.apk

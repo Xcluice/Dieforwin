@@ -7,7 +7,7 @@ import com.xcluice.dieforwin.R
 import kotlin.random.Random
 
 /**
- * Hardware-mixed low-latency SoundPool engine playing real recorded firearm & combat audio (OGG).
+ * Hardware-mixed low-latency SoundPool engine playing layered firearm & combat audio (OGG).
  * Accepts null Context for headless JVM unit tests.
  */
 class SoundEngine(context: Context? = null) {
@@ -16,7 +16,7 @@ class SoundEngine(context: Context? = null) {
 
     private val pool: SoundPool? = if (context != null) {
         SoundPool.Builder()
-            .setMaxStreams(16)
+            .setMaxStreams(24)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
@@ -45,42 +45,83 @@ class SoundEngine(context: Context? = null) {
 
     @Volatile private var lastWeaponIndex = 0
 
-    fun playWeaponShot(weaponIndex: Int) {
-        lastWeaponIndex = weaponIndex
-        val id = when (weaponIndex) {
-            0 -> sfxRifle
-            1 -> sfxShotgun
-            2 -> sfxSniper
-            else -> sfxPistol
-        }
-        val pitch = when (weaponIndex) {
-            0 -> 0.95f + rng.nextFloat() * 0.10f
-            1 -> 0.96f + rng.nextFloat() * 0.06f
-            2 -> 0.94f + rng.nextFloat() * 0.06f
-            else -> 0.96f + rng.nextFloat() * 0.09f
-        }
-        play(id, 1.0f, pitch)
+    private fun weaponSoundId(weaponIndex: Int): Int = when (weaponIndex) {
+        0 -> sfxRifle
+        1 -> sfxShotgun
+        2 -> sfxSniper
+        else -> sfxPistol
     }
 
-    fun playExplosion() = play(sfxExplosion, 1.0f, 0.95f + rng.nextFloat() * 0.10f)
-    fun playMelee() = play(sfxKnife, 0.95f, 0.96f + rng.nextFloat() * 0.08f)
-    fun playHit() = play(sfxHit, 0.85f, 1.08f + rng.nextFloat() * 0.08f)
+    /** Full-power local player gunshot with layered low-end punch. */
+    fun playWeaponShot(weaponIndex: Int) {
+        lastWeaponIndex = weaponIndex
+        val id = weaponSoundId(weaponIndex)
+        when (weaponIndex) {
+            0 -> { // AK-47: sharp crack + heavy mid-low thump
+                val p = 0.94f + rng.nextFloat() * 0.09f
+                play(id, 1.0f, p)
+                play(id, 0.72f, p * 0.76f)
+            }
+            1 -> { // M870: booming scatter blast + deep sub-kick
+                val p = 0.93f + rng.nextFloat() * 0.06f
+                play(id, 1.0f, p)
+                play(id, 0.88f, p * 0.70f)
+                play(sfxExplosion, 0.30f, 1.38f)
+            }
+            2 -> { // AWP: thunderous supersonic crack + deep cannon tail
+                val p = 0.92f + rng.nextFloat() * 0.05f
+                play(id, 1.0f, p)
+                play(id, 0.92f, p * 0.68f)
+                play(sfxExplosion, 0.34f, 1.45f)
+            }
+            else -> { // USP-45: crisp tactical snap + body layer
+                val p = 0.96f + rng.nextFloat() * 0.08f
+                play(id, 1.0f, p)
+                play(id, 0.55f, p * 0.80f)
+            }
+        }
+    }
+
+    /** Spatial distance-attenuated gunshot for remote LAN players and bots. */
+    fun playWeaponShotAtDistance(weaponIndex: Int, dist: Float) {
+        if (dist > 52f) return
+        val norm = (1f - (dist / 52f)).coerceIn(0f, 1f)
+        val vol = (0.16f + norm * norm * 0.82f).coerceIn(0.16f, 0.98f)
+        val id = weaponSoundId(weaponIndex)
+        val distPitchDrop = 1f - (dist / 52f) * 0.14f
+        val pitch = (0.93f + rng.nextFloat() * 0.08f) * distPitchDrop
+        play(id, vol, pitch)
+        if (dist < 22f && (weaponIndex == 1 || weaponIndex == 2)) {
+            play(id, vol * 0.58f, pitch * 0.72f)
+        }
+    }
+
+    fun playExplosion() {
+        val p = 0.94f + rng.nextFloat() * 0.08f
+        play(sfxExplosion, 1.0f, p)
+        play(sfxExplosion, 0.80f, p * 0.66f)
+    }
+
+    fun playMelee() = play(sfxKnife, 1.0f, 0.95f + rng.nextFloat() * 0.08f)
+    fun playHit() = play(sfxHit, 0.95f, 1.10f + rng.nextFloat() * 0.08f)
+
     fun playKill() {
-        play(sfxHit, 0.95f, 1.25f)
-        play(sfxPickup, 0.75f, 1.15f)
+        play(sfxHit, 1.0f, 1.28f)
+        play(sfxPickup, 0.88f, 1.18f)
     }
 
     fun playHeadshot() {
-        play(sfxHit, 1.0f, 1.48f)
-        play(sfxPickup, 0.92f, 1.38f)
+        play(sfxHit, 1.0f, 1.52f)
+        play(sfxPickup, 0.98f, 1.40f)
+        play(sfxSwap, 0.55f, 1.72f)
     }
 
     fun playStreak() {
-        play(sfxPickup, 0.95f, 1.28f)
-        play(sfxSwap, 0.75f, 1.46f)
+        play(sfxPickup, 1.0f, 1.30f)
+        play(sfxSwap, 0.85f, 1.48f)
     }
 
-    fun playTick() = play(sfxSwap, 0.45f, 1.55f)
+    fun playTick() = play(sfxSwap, 0.58f, 1.58f)
 
     fun playReload(weaponIndex: Int = lastWeaponIndex) {
         val id = when (weaponIndex) {
@@ -89,11 +130,11 @@ class SoundEngine(context: Context? = null) {
             3 -> sfxReloadPistol
             else -> sfxReloadRifle
         }
-        play(id, 0.90f, 1.0f)
+        play(id, 0.96f, 1.0f)
     }
 
-    fun playSwap() = play(sfxSwap, 0.85f, 1.0f)
-    fun playPickup() = play(sfxPickup, 0.85f, 1.0f)
+    fun playSwap() = play(sfxSwap, 0.90f, 1.0f)
+    fun playPickup() = play(sfxPickup, 0.92f, 1.0f)
 
     private fun play(soundId: Int, volume: Float, rate: Float) {
         val p = pool ?: return

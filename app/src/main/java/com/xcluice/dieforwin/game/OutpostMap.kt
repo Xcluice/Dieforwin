@@ -30,7 +30,7 @@ enum class ArenaType(
         0.09f, 0.22f, 0.50f,
         0.96f, 0.62f, 0.40f,
         0.24f, 0.19f, 0.16f,
-        0.0105f
+        0.0034f
     ),
     SHIPMENT(
         "SHIPMENT", "CQC CONTAINER CHAOS",
@@ -40,7 +40,7 @@ enum class ArenaType(
         0.12f, 0.16f, 0.36f,
         0.98f, 0.48f, 0.30f,
         0.22f, 0.16f, 0.14f,
-        0.0125f
+        0.0040f
     ),
     CATACOMBS(
         "CATACOMBS", "MULTI-LEVEL PIT & CATWALKS",
@@ -50,7 +50,7 @@ enum class ArenaType(
         0.05f, 0.09f, 0.18f,
         0.28f, 0.40f, 0.54f,
         0.13f, 0.15f, 0.19f,
-        0.0145f
+        0.0052f
     )
 }
 

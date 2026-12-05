@@ -537,9 +537,10 @@ class LitShader {
                     vec3 camToFrag = vWorldPos - uCamPos;
                     float dist = length(camToFrag);
                     vec3 viewDir = camToFrag / max(dist, 0.001);
-                    float heightAtten = exp(-max(vWorldPos.y + 1.0, 0.0) * 0.075);
-                    float fogAmt = 1.0 - exp(-dist * uFogDensity * (0.55 + 0.45 * heightAtten));
-                    fogAmt = clamp(fogAmt, 0.0, 0.78);
+                    float heightAtten = exp(-max(vWorldPos.y + 1.0, 0.0) * 0.09);
+                    float fogDist = max(dist - 14.0, 0.0);
+                    float fogAmt = 1.0 - exp(-fogDist * uFogDensity * (0.55 + 0.45 * heightAtten));
+                    fogAmt = clamp(fogAmt, 0.0, 0.38);
                     float sunScatter = pow(max(dot(viewDir, sunDir), 0.0), 5.0);
                     vec3 fogCol = mix(uHorizonColor * 0.78, uSunColor * 0.88, sunScatter * 0.55);
                     lit = mix(lit, fogCol, fogAmt);

@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
 import com.xcluice.dieforwin.R
+import com.xcluice.dieforwin.game.GameMode
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
 import java.util.Locale
@@ -479,6 +480,11 @@ class HudView(
         val w = width.toFloat()
         val h = height.toFloat()
 
+        if (!editMode && world.matchIntroTimer > 0f) {
+            drawMatchIntro(canvas, w, h)
+            return
+        }
+
         if (editMode) {
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
@@ -609,13 +615,16 @@ class HudView(
                 c.drawArc(left, top, left + size, top + size, sweep - i * 9f, 10f, true, fillPaint)
             }
         }
+        val lp = world.playerOrNull
         for (b in world.soldiers) {
-            // Like COD: enemies show only while firing, or while your UAV is up.
-            if (b.isPlayer || !b.alive || (world.uavTimer <= 0f && b.revealTimer <= 0f)) continue
+            if (b.isPlayer || !b.alive) continue
+            val ally = lp != null && world.isTeammate(lp, b)
+            // Like COD: teammates always show in blue; enemies show while firing or when UAV is active.
+            if (!ally && world.uavTimer <= 0f && b.revealTimer <= 0f) continue
             val dx = (b.pos.x * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
             val dy = (b.pos.z * scale).coerceIn(-rad + 5f * dp, rad - 5f * dp)
-            fillPaint.color = Color.rgb(214, 72, 58)
-            c.drawCircle(cx + dx, cy + dy, if (b.isRemoteHuman) 3.2f * dp else 2.4f * dp, fillPaint)
+            fillPaint.color = if (ally) Color.rgb(56, 189, 248) else Color.rgb(224, 68, 56)
+            c.drawCircle(cx + dx, cy + dy, if (b.isRemoteHuman || ally) 3.1f * dp else 2.5f * dp, fillPaint)
         }
 
         val p = world.playerOrNull ?: return
@@ -634,29 +643,89 @@ class HudView(
         val secs = (world.matchTimeRemaining % 60f).toInt()
         val timeStr = String.format("%d:%02d", mins, secs)
         val finalStretch = world.matchTimeRemaining <= 30f && world.matchTimeRemaining > 0f
-
-        val (rank, gap) = world.playerRankAndGap()
-        val gapStr = when {
-            gap > 0 -> " (+$gap)"
-            gap < 0 -> " ($gap)"
-            else -> ""
-        }
         val streakStr = if (world.currentStreak >= 2) " · ${world.currentStreak}x" else ""
+        val cx = w * 0.5f
 
-        textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.textSize = 12.5f * dp
-        textPaint.color = if (rank == 1) codGold else offWhite
-        c.drawText("#$rank · ${p.kills} KILLS$gapStr$streakStr", w * 0.5f - 10f * dp, 24f * dp, textPaint)
+        val barTop: Float
+        if (world.gameMode == GameMode.TDM) {
+            // COD-like split Team Deathmatch score bar
+            val aScore = world.teamAlphaScore
+            val bScore = world.teamBravoScore
+            val maxRef = max(20, max(aScore, bScore)).toFloat()
+            val wingW = 104f * dp
+            val wingH = 5f * dp
+            val centerGap = 32f * dp
+            val scoreY = 23f * dp
+            val barY = 28f * dp
+            val alphaBlue = Color.rgb(56, 189, 248)
+            val bravoRed = Color.rgb(232, 68, 56)
 
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSize = if (finalStretch) 13.5f * dp else 12f * dp
-        textPaint.color = if (finalStretch) Color.rgb(240, 82, 72) else offWhite
-        c.drawText("${world.map.arenaType.displayName}  $timeStr", w * 0.5f + 10f * dp, 24f * dp, textPaint)
+            // Center clock
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = if (finalStretch) 14f * dp else 12.5f * dp
+            textPaint.color = if (finalStretch) bravoRed else offWhite
+            c.drawText(timeStr, cx, scoreY, textPaint)
+            textPaint.textSize = 8f * dp
+            textPaint.color = mutedSlate
+            c.drawText("TDM", cx, barY + 5f * dp, textPaint)
+
+            // Left wing: ALPHA (player team)
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.textSize = 15.5f * dp
+            textPaint.color = alphaBlue
+            c.drawText("$aScore", cx - centerGap, scoreY, textPaint)
+            textPaint.textSize = 9.5f * dp
+            textPaint.color = offWhite
+            c.drawText("ALPHA", cx - centerGap - 26f * dp, scoreY - 1f * dp, textPaint)
+
+            val leftTrackR = cx - centerGap
+            val leftTrackL = leftTrackR - wingW
+            fillPaint.color = Color.argb(120, 6, 10, 16)
+            c.drawRect(leftTrackL, barY, leftTrackR, barY + wingH, fillPaint)
+            val aFrac = (aScore / maxRef).coerceIn(0.04f, 1f)
+            fillPaint.color = alphaBlue
+            c.drawRect(leftTrackR - wingW * aFrac, barY, leftTrackR, barY + wingH, fillPaint)
+
+            // Right wing: BRAVO (enemy team)
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = 15.5f * dp
+            textPaint.color = bravoRed
+            c.drawText("$bScore", cx + centerGap, scoreY, textPaint)
+            textPaint.textSize = 9.5f * dp
+            textPaint.color = offWhite
+            c.drawText("BRAVO", cx + centerGap + 26f * dp, scoreY - 1f * dp, textPaint)
+
+            val rightTrackL = cx + centerGap
+            val rightTrackR = rightTrackL + wingW
+            fillPaint.color = Color.argb(120, 6, 10, 16)
+            c.drawRect(rightTrackL, barY, rightTrackR, barY + wingH, fillPaint)
+            val bFrac = (bScore / maxRef).coerceIn(0.04f, 1f)
+            fillPaint.color = bravoRed
+            c.drawRect(rightTrackL, barY, rightTrackL + wingW * bFrac, barY + wingH, fillPaint)
+
+            barTop = 41f * dp
+        } else {
+            val (rank, gap) = world.playerRankAndGap()
+            val gapStr = when {
+                gap > 0 -> " (+$gap)"
+                gap < 0 -> " ($gap)"
+                else -> ""
+            }
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.textSize = 12.5f * dp
+            textPaint.color = if (rank == 1) codGold else offWhite
+            c.drawText("#$rank · ${p.kills} KILLS$gapStr$streakStr", cx - 10f * dp, 24f * dp, textPaint)
+
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = if (finalStretch) 13.5f * dp else 12f * dp
+            textPaint.color = if (finalStretch) Color.rgb(240, 82, 72) else offWhite
+            c.drawText("${world.map.arenaType.displayName}  $timeStr", cx + 10f * dp, 24f * dp, textPaint)
+            barTop = 34f * dp
+        }
 
         val barW = 190f * dp
         val barH = 5f * dp
         val barLeft = (w - barW) * 0.5f
-        val barTop = 34f * dp
         val hpFrac = (p.hp / p.maxHp).coerceIn(0f, 1f)
 
         fillPaint.color = Color.argb(115, 0, 0, 0)
@@ -674,7 +743,8 @@ class HudView(
             else -> mutedSlate
         }
         val uav = if (world.uavTimer > 0f) " · UAV ${world.uavTimer.toInt() + 1}s" else ""
-        val hpLabel = "HP ${p.hp.toInt().coerceAtLeast(0)}$uav"
+        val personal = if (world.gameMode == GameMode.TDM) " · ${p.kills}K$streakStr" else ""
+        val hpLabel = "HP ${p.hp.toInt().coerceAtLeast(0)}$personal$uav"
         c.drawText(hpLabel, barLeft + barW + 6f * dp, barTop + 5.5f * dp, textPaint)
 
         val banner = world.lanBannerText
@@ -682,29 +752,91 @@ class HudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 9.5f * dp
             textPaint.color = mutedSlate
-            c.drawText(banner, w * 0.5f, 54f * dp, textPaint)
+            c.drawText(banner, cx, barTop + 20f * dp, textPaint)
         }
+    }
+
+    private fun drawMatchIntro(c: Canvas, w: Float, h: Float) {
+        val rem = world.matchIntroTimer
+        val prog = (1f - (rem / 2.6f).coerceIn(0f, 1f))
+        val barH = 26f * dp * (1f - (prog * prog * prog))
+        fillPaint.color = Color.argb(215, 5, 8, 12)
+        c.drawRect(0f, 0f, w, barH, fillPaint)
+        c.drawRect(0f, h - barH, w, h, fillPaint)
+
+        val cx = w * 0.5f
+        val cy = h * 0.44f
+        val sweep = (prog / 0.28f).coerceIn(0f, 1f)
+        val ease = 1f - (1f - sweep) * (1f - sweep)
+        val lineHalf = 148f * dp * ease
+
+        // Expanding tactical accent rule
+        val accentCol = if (world.gameMode == GameMode.TDM) Color.rgb(56, 189, 248) else codGold
+        fillPaint.color = accentCol
+        c.drawRect(cx - lineHalf, cy - 22f * dp, cx + lineHalf, cy - 20f * dp, fillPaint)
+        c.drawRect(cx - lineHalf * 0.65f, cy + 28f * dp, cx + lineHalf * 0.65f, cy + 29.5f * dp, fillPaint)
+
+        // Mode + Arena slam-in title
+        val titleScale = 1f + (1f - ease) * 0.35f
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 22f * dp * titleScale
+        textPaint.color = offWhite
+        c.drawText(world.gameMode.label, cx, cy - 30f * dp, textPaint)
+
+        textPaint.textSize = 11f * dp
+        textPaint.color = codGold
+        val squadTag = if (world.gameMode == GameMode.TDM) "ALPHA SQUAD · ELIMINATE BRAVO" else "MOST KILLS WINS"
+        c.drawText("${world.map.arenaType.displayName}  ·  $squadTag", cx, cy + 16f * dp, textPaint)
+
+        // Countdown pulse (3 · 2 · 1 · DEPLOY!)
+        val sec = ceil(rem.toDouble()).toInt().coerceIn(0, 3)
+        val frac = rem - floor(rem)
+        val pulse = 1f + frac * 0.36f
+        val countStr = if (rem <= 0.35f) "DEPLOY!" else "$sec"
+        val ringR = (26f + (1f - frac) * 34f) * dp
+        strokePaint.color = Color.argb((frac * 180f).toInt().coerceIn(0, 180), 245, 200, 54)
+        strokePaint.strokeWidth = 2.0f * dp
+        c.drawCircle(cx, cy + 68f * dp, ringR, strokePaint)
+
+        textPaint.textSize = (if (rem <= 0.35f) 24f else 32f) * dp * pulse
+        textPaint.color = if (rem <= 0.35f) codGold else offWhite
+        c.drawText(countStr, cx, cy + 78f * dp, textPaint)
     }
 
     private fun drawCalloutBanner(c: Canvas, w: Float) {
         val alpha = ((world.calloutTimer / 0.35f).coerceIn(0f, 1f) * 255f).toInt()
-        val accent = when (world.calloutAccent) {
-            1 -> Color.argb(alpha, 240, 82, 72)
-            else -> Color.argb(alpha, 245, 200, 54)
-        }
-        val y = 76f * dp
+        val isRed = world.calloutAccent == 1
+        val accentR = if (isRed) 240 else 245
+        val accentG = if (isRed) 82 else 200
+        val accentB = if (isRed) 72 else 54
+        val accent = Color.argb(alpha, accentR, accentG, accentB)
+
+        val cx = w * 0.5f
+        val y = 84f * dp
+        val age = (System.currentTimeMillis() - calloutShownAt(world.calloutTitle)) / 240f
+        val anim = age.coerceIn(0f, 1f)
+        val ease = 1f - (1f - anim) * (1f - anim) * (1f - anim)
+        val grow = 1f + (1f - ease) * 0.50f
+
+        // Animated tactical backdrop ribbon + expanding wing bars
+        val ribbonHalf = 132f * dp * ease
+        fillPaint.color = Color.argb((alpha * 0.48f).toInt(), 7, 10, 16)
+        c.drawRect(cx - ribbonHalf, y - 20f * dp, cx + ribbonHalf, y + 19f * dp, fillPaint)
+        fillPaint.color = accent
+        c.drawRect(cx - ribbonHalf, y - 20f * dp, cx - ribbonHalf + 4f * dp, y + 19f * dp, fillPaint)
+        c.drawRect(cx + ribbonHalf - 4f * dp, y - 20f * dp, cx + ribbonHalf, y + 19f * dp, fillPaint)
+        val decayFrac = (world.calloutTimer / 2.2f).coerceIn(0f, 1f)
+        c.drawRect(cx - ribbonHalf * decayFrac, y + 17.5f * dp, cx + ribbonHalf * decayFrac, y + 19.5f * dp, fillPaint)
+
         textPaint.textAlign = Paint.Align.CENTER
-        // Slams in oversized and eases down to its resting size.
-        val age = (System.currentTimeMillis() - calloutShownAt(world.calloutTitle)) / 220f
-        val grow = 1f + (1f - age.coerceIn(0f, 1f)) * 0.55f
-        textPaint.textSize = 16.5f * dp * grow
+        textPaint.textSize = 17f * dp * grow
         textPaint.color = accent
-        c.drawText(world.calloutTitle, w * 0.5f, y, textPaint)
+        c.drawText(world.calloutTitle, cx, y, textPaint)
 
         if (world.calloutSub.isNotEmpty()) {
             textPaint.textSize = 10f * dp
             textPaint.color = Color.argb(alpha, 236, 240, 246)
-            c.drawText(world.calloutSub, w * 0.5f, y + 14f * dp, textPaint)
+            c.drawText(world.calloutSub, cx, y + 13.5f * dp, textPaint)
         }
     }
 

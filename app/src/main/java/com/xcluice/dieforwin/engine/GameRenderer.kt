@@ -277,7 +277,7 @@ class GameRenderer(
         onFrameTick()
 
         val p = world.playerOrNull ?: return
-        val isFpsActive = firstPerson && world.phase == MatchPhase.PLAYING && p.alive
+        val isFpsActive = firstPerson && world.phase == MatchPhase.PLAYING && world.matchIntroTimer <= 0.01f && p.alive
         val targetAds = if (p.aiming) 1f else 0f
         adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
 
@@ -309,19 +309,20 @@ class GameRenderer(
         if (isFpsActive) {
             val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
             val bobY = sin(p.walkCycle * 2f) * 0.032f * speed01 * (1f - adsBlend * 0.65f)
-            val shakeAmt = world.camShake * 0.06f
-            val sx = sin(animTime * 55f) * shakeAmt
-            val sy = cos(animTime * 47f) * shakeAmt
+            val shakeAmt = world.camShake * 0.115f
+            val sx = sin(animTime * 68f) * shakeAmt
+            val sy = cos(animTime * 59f) * shakeAmt * 0.85f
             camX = p.pos.x + sx
             camY = p.pos.y + p.eyeHeight + bobY + sy
             camZ = p.pos.z
             val fwd = MathUtil.forwardFromYawPitch(p.yaw, p.pitch)
-            lookX = camX + fwd.x * 20f
-            lookY = camY + fwd.y * 20f
+            lookX = camX + fwd.x * 20f + sin(animTime * 74f) * world.camShake * 0.24f
+            lookY = camY + fwd.y * 20f + cos(animTime * 63f) * world.camShake * 0.28f
             lookZ = camZ + fwd.z * 20f
         }
 
-        Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f)
+        val upTiltX = if (isFpsActive && world.camShake > 0.02f) sin(animTime * 52f) * world.camShake * 0.055f else 0f
+        Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, upTiltX, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0)
 
@@ -625,7 +626,9 @@ class GameRenderer(
         val swayX = cos(p.walkCycle) * 0.020f * speed01 * (1f - adsBlend * 0.75f)
         val swayY = absSin(p.walkCycle) * 0.016f * speed01 * (1f - adsBlend * 0.75f)
         val recoilKick = p.muzzleFlash.coerceIn(0f, 1f)
-        val reloadTilt = if (p.reloadTimer > 0f) 1f else 0f
+        val isReloading = p.reloadTimer > 0f
+        val relProg = if (isReloading) (1f - (p.reloadTimer / wType.reloadTime)).coerceIn(0f, 1f) else 0f
+        val relEnv = sin(relProg * Math.PI.toFloat())
         val meleeThrust = sin(p.meleeAnim * Math.PI.toFloat())
 
         val hipX = when (wType) {
@@ -652,15 +655,66 @@ class GameRenderer(
         }
         val adsZ = hipZ + 0.08f
 
-        val gx = hipX + (adsX - hipX) * adsBlend + swayX
-        val gy = hipY + (adsY - hipY) * adsBlend - swayY - reloadTilt * 0.14f + recoilKick * 0.016f
-        val gz = hipZ + (adsZ - hipZ) * adsBlend + recoilKick * 0.072f - meleeThrust * 0.22f
+        // Distinct per-gun reload choreography (position + pitch/yaw/roll)
+        var relDx = 0f; var relDy = 0f; var relDz = 0f
+        var relPitch = 0f; var relYaw = 0f; var relRoll = 0f
+        if (isReloading) {
+            when (wType) {
+                WeaponType.RIFLE -> {
+                    // AK-47: tactical cant left, mag pull dip, firm mag-slap jolt, then charging-handle rack
+                    val magSlap = if (relProg in 0.56f..0.72f) sin(((relProg - 0.56f) / 0.16f) * Math.PI.toFloat()) else 0f
+                    val boltRack = if (relProg in 0.78f..0.95f) sin(((relProg - 0.78f) / 0.17f) * Math.PI.toFloat()) else 0f
+                    relDx = -0.055f * relEnv
+                    relDy = -0.085f * relEnv + 0.032f * magSlap - 0.012f * boltRack
+                    relDz = 0.04f * relEnv + 0.045f * boltRack
+                    relPitch = -16f * relEnv + 9f * magSlap - 6f * boltRack
+                    relYaw = 14f * relEnv
+                    relRoll = 36f * relEnv - 14f * boltRack
+                }
+                WeaponType.SHOTGUN -> {
+                    // M870: barrel-up loading tilt, 4 rhythmic shell insertions, then crisp pump-forend rack
+                    val shellPulse = if (relProg in 0.12f..0.76f) absSin(((relProg - 0.12f) / 0.64f) * 4f * Math.PI.toFloat()) else 0f
+                    val pumpRack = if (relProg in 0.80f..0.96f) sin(((relProg - 0.80f) / 0.16f) * Math.PI.toFloat()) else 0f
+                    relDx = -0.04f * relEnv
+                    relDy = -0.06f * relEnv + 0.024f * shellPulse - 0.018f * pumpRack
+                    relDz = 0.055f * pumpRack
+                    relPitch = 24f * relEnv + 5f * shellPulse - 12f * pumpRack
+                    relYaw = 12f * relEnv
+                    relRoll = 28f * relEnv - 10f * pumpRack
+                }
+                WeaponType.SNIPER -> {
+                    // AWP: heavy cant, box mag swap dip, then dramatic bolt-handle lift/pull/push cycle
+                    val boltCycle = if (relProg in 0.70f..0.94f) sin(((relProg - 0.70f) / 0.24f) * Math.PI.toFloat()) else 0f
+                    relDx = -0.05f * relEnv + 0.025f * boltCycle
+                    relDy = -0.105f * relEnv + 0.025f * boltCycle
+                    relDz = 0.065f * boltCycle
+                    relPitch = -22f * relEnv + 12f * boltCycle
+                    relYaw = 16f * relEnv - 8f * boltCycle
+                    relRoll = 32f * relEnv - 18f * boltCycle
+                }
+                WeaponType.PISTOL -> {
+                    // USP-45: snappy wrist cant, quick mag insert slap, and crisp slide-release snap
+                    val magSeat = if (relProg in 0.45f..0.68f) sin(((relProg - 0.45f) / 0.23f) * Math.PI.toFloat()) else 0f
+                    val slideSnap = if (relProg in 0.78f..0.95f) sin(((relProg - 0.78f) / 0.17f) * Math.PI.toFloat()) else 0f
+                    relDx = -0.045f * relEnv
+                    relDy = -0.07f * relEnv + 0.036f * magSeat
+                    relDz = 0.035f * slideSnap
+                    relPitch = 18f * relEnv + 10f * magSeat - 8f * slideSnap
+                    relYaw = 18f * relEnv
+                    relRoll = 42f * relEnv - 15f * slideSnap
+                }
+            }
+        }
+
+        val gx = hipX + (adsX - hipX) * adsBlend + swayX + relDx
+        val gy = hipY + (adsY - hipY) * adsBlend - swayY + relDy + recoilKick * 0.022f
+        val gz = hipZ + (adsZ - hipZ) * adsBlend + relDz + recoilKick * 0.088f - meleeThrust * 0.22f
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, gx, gy, gz)
-        Matrix.rotateM(modelMatrix, 0, -2.5f * (1f - adsBlend) + meleeThrust * 28f, 0f, 1f, 0f)
-        Matrix.rotateM(modelMatrix, 0, recoilKick * 8.5f - reloadTilt * 32f, 1f, 0f, 0f)
-        Matrix.rotateM(modelMatrix, 0, reloadTilt * 24f - meleeThrust * 18f, 0f, 0f, 1f)
+        Matrix.rotateM(modelMatrix, 0, -2.5f * (1f - adsBlend) + relYaw + meleeThrust * 28f, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, recoilKick * 10.5f + relPitch, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, relRoll - meleeThrust * 18f, 0f, 0f, 1f)
 
         val vmScale = when (wType) {
             WeaponType.PISTOL -> 0.92f
@@ -832,9 +886,26 @@ class GameRenderer(
         val gripR = SoldierRig.point(modelMatrix, 0.01f, -0.085f, if (pistol) 0.10f else 0.17f)
         var gripL = SoldierRig.point(modelMatrix, -0.025f, -0.085f, if (pistol) 0.09f else -0.17f)
         if (p.reloadTimer > 0f) {
-            val progress = 1f - (p.reloadTimer / wType.reloadTime).coerceIn(0f, 1f)
-            val k = sin(progress * Math.PI.toFloat())
-            gripL = Vec3(gripL.x - 0.06f * k, gripL.y - 0.26f * k, gripL.z + 0.08f * k)
+            val prog = (1f - (p.reloadTimer / wType.reloadTime)).coerceIn(0f, 1f)
+            val k = sin(prog * Math.PI.toFloat())
+            gripL = when (wType) {
+                WeaponType.SHOTGUN -> {
+                    val pump = if (prog in 0.80f..0.96f) sin(((prog - 0.80f) / 0.16f) * Math.PI.toFloat()) else 0f
+                    val feed = if (prog in 0.12f..0.76f) absSin(((prog - 0.12f) / 0.64f) * 4f * Math.PI.toFloat()) else 0f
+                    Vec3(gripL.x - 0.03f * k, gripL.y - 0.18f * (1f - feed) * k, gripL.z + 0.12f * k + 0.10f * pump)
+                }
+                WeaponType.SNIPER -> {
+                    val bolt = if (prog in 0.70f..0.94f) sin(((prog - 0.70f) / 0.24f) * Math.PI.toFloat()) else 0f
+                    Vec3(gripL.x - 0.05f * k + 0.08f * bolt, gripL.y - 0.24f * k + 0.20f * bolt, gripL.z + 0.10f * k + 0.12f * bolt)
+                }
+                WeaponType.PISTOL -> {
+                    Vec3(gripL.x - 0.04f * k, gripL.y - 0.22f * k, gripL.z + 0.06f * k)
+                }
+                WeaponType.RIFLE -> {
+                    val rack = if (prog in 0.78f..0.95f) sin(((prog - 0.78f) / 0.17f) * Math.PI.toFloat()) else 0f
+                    Vec3(gripL.x - 0.05f * k + 0.04f * rack, gripL.y - 0.26f * k + 0.22f * rack, gripL.z + 0.09f * k + 0.06f * rack)
+                }
+            }
         }
         val elbows = listOf(Vec3(0.40f, -0.52f, -0.08f) to gripR, Vec3(-0.30f, -0.50f, -0.16f) to gripL)
         for ((elbow, hand) in elbows) {

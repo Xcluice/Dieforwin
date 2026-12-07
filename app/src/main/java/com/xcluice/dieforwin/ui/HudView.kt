@@ -52,6 +52,15 @@ class HudView(
         resources.getDrawable(resId, context.theme)?.mutate()
 
     @Volatile var cameraSensitivity: Float = 1.0f
+    @Volatile var sprintLockEnabled: Boolean = false
+        set(value) {
+            field = value
+            if (!value) {
+                world.input.sprintLock = false
+                sprintLockOffered = false
+                sprintLockHover = false
+            }
+        }
     var editMode: Boolean = false
         set(value) {
             field = value
@@ -292,7 +301,7 @@ class HudView(
                 val jdx = px - joyCenterX
                 val jdy = py - joyCenterY
                 val joyHitR = joyRadius * 1.48f
-                if (world.input.sprintLock && isOnSprintLock(px, py)) {
+                if (sprintLockEnabled && world.input.sprintLock && isOnSprintLock(px, py)) {
                     // Tapping the lit lock releases it.
                     world.input.sprintLock = false
                 } else if (movePointerId == -1 && (jdx * jdx + jdy * jdy <= joyHitR * joyHitR)) {
@@ -369,7 +378,7 @@ class HudView(
                 }
                 if (pid == movePointerId) {
                     // Letting go on top of the lock keeps the soldier sprinting.
-                    if (sprintLockHover) {
+                    if (sprintLockEnabled && sprintLockHover) {
                         world.input.sprintLock = true
                         world.input.crouching = false
                         world.input.aiming = false
@@ -413,11 +422,16 @@ class HudView(
         world.input.moveX = (nx * (clamped / maxJoy)).coerceIn(-1f, 1f)
         world.input.moveY = (-ny * (clamped / maxJoy)).coerceIn(-1f, 1f)
 
-        // Pushed (nearly) all the way forward: offer the sprint lock above the stick.
-        val offered = world.input.moveY > SPRINT_OFFER || (sprintLockOffered && dy < -maxJoy)
-        if (offered && !sprintLockOffered) sprintLockOfferedAt = System.currentTimeMillis()
-        sprintLockOffered = offered
-        sprintLockHover = offered && isOnSprintLock(x, y)
+        // Pushed (nearly) all the way forward: offer the sprint lock above the stick when enabled.
+        if (!sprintLockEnabled) {
+            sprintLockOffered = false
+            sprintLockHover = false
+        } else {
+            val offered = world.input.moveY > SPRINT_OFFER || (sprintLockOffered && dy < -maxJoy)
+            if (offered && !sprintLockOffered) sprintLockOfferedAt = System.currentTimeMillis()
+            sprintLockOffered = offered
+            sprintLockHover = offered && isOnSprintLock(x, y)
+        }
     }
 
     private val SPRINT_OFFER = 0.86f
@@ -434,6 +448,7 @@ class HudView(
             y <= sprintLockY + sprintLockRadius * 1.35f && y >= sprintLockY - sprintLockRadius * 4f
 
     private fun drawSprintLock(c: Canvas) {
+        if (!sprintLockEnabled) return
         val locked = world.input.sprintLock
         if (!locked && !sprintLockOffered) return
         val now = System.currentTimeMillis()

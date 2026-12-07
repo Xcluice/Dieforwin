@@ -5,6 +5,8 @@ import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.engine.Vec3
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.BotSkill
+import com.xcluice.dieforwin.game.DailyChallenges
+import com.xcluice.dieforwin.game.WeaponUnlocks
 import com.xcluice.dieforwin.game.CoinEconomy
 import com.xcluice.dieforwin.game.OperatorSkin
 import com.xcluice.dieforwin.game.TacticalAbility
@@ -34,6 +36,39 @@ class GameWorldTest {
     private fun step(w: GameWorld, seconds: Float, dt: Float = 0.016f) {
         var t = 0f
         while (t < seconds) { w.update(dt); t += dt }
+    }
+
+    @Test fun lanFriendLeavingIsReplacedByBotAndRestartKeepsTeamsEven() {
+        val w = newWorld()
+        w.gameMode = GameMode.TDM
+        w.startLanHostMatch("HOST", 5, Difficulty.AUTO)
+        w.addRemotePlayer(100, "FRIEND")
+        step(w, 0.1f)
+        assertEquals(3, w.snapshotSoldiers().count { it.team == 0 })
+        w.removeRemotePlayer(100)
+        step(w, 0.1f)
+        val alpha = w.snapshotSoldiers().filter { it.team == 0 }
+        assertEquals("a bot must take the empty seat", 3, alpha.size)
+        assertEquals(alpha.size, alpha.map { it.id }.toSet().size)
+        w.addRemotePlayer(100, "FRIEND")
+        step(w, 0.1f)
+        w.restartLanHostMatch("HOST", 5, Difficulty.AUTO)
+        assertEquals(3, w.snapshotSoldiers().count { it.team == 0 })
+        assertEquals(3, w.snapshotSoldiers().count { it.team == 1 })
+    }
+
+    @Test fun dailyChallengesAreStableDistinctAndAdvance() {
+        val day = DailyChallenges.forDay(20_000)
+        assertEquals(day, DailyChallenges.forDay(20_000))
+        assertEquals(3, day.size)
+        assertEquals(3, day.map { it.kind }.toSet().size)
+        for (c in day) {
+            assertEquals(c.target, DailyChallenges.advance(c, c.target - 1, 999, 999, true, 99))
+            assertEquals(c.target, DailyChallenges.advance(c, c.target, 0, 0, false, 0))
+        }
+        assertTrue(WeaponUnlocks.isUnlocked(WeaponType.RIFLE, 1))
+        assertFalse(WeaponUnlocks.isUnlocked(WeaponType.SNIPER, 2))
+        assertTrue(WeaponUnlocks.isUnlocked(WeaponType.SNIPER, 3))
     }
 
     @Test fun weaponStatsAreSane() {

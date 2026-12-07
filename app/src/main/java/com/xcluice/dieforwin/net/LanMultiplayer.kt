@@ -656,6 +656,10 @@ class LanMultiplayer(
         // Airstrike readiness, one byte per soldier in the same order as above.
         dos.writeByte(soldiersOut.size)
         for (s in soldiersOut) dos.writeByte(if (s.strikeReady) 1 else 0)
+        // Which weapon pickups are on cooldown, in map order.
+        val pickups = world.map.pickups
+        dos.writeByte(pickups.size.coerceAtMost(16))
+        for (pk in pickups.take(16)) dos.writeByte(if (pk.cooldown > 0f) 1 else 0)
     }
 
     private fun handleClientIncoming(data: ByteArray, length: Int) {
@@ -736,6 +740,7 @@ class LanMultiplayer(
         var alphaScore = world.teamAlphaScore
         var bravoScore = world.teamBravoScore
         val remoteTracers = ArrayList<NetTracerEvent>()
+        val pickupsOnCooldown = ArrayList<Boolean>()
         if (dis.available() >= 5) {
             modeOrd = dis.readUnsignedByte()
             alphaScore = dis.readShort().toInt()
@@ -772,10 +777,17 @@ class LanMultiplayer(
                     if (i < remoteStates.size) remoteStates[i] = remoteStates[i].copy(strikeReady = ready)
                 }
             }
+            if (dis.available() >= 1) {
+                val n = dis.readUnsignedByte()
+                for (i in 0 until n) {
+                    if (dis.available() < 1) break
+                    pickupsOnCooldown.add(dis.readUnsignedByte() != 0)
+                }
+            }
         }
         world.applyHostSnapshot(
             localAssignedId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedList, gList, exList,
-            modeOrd, alphaScore, bravoScore, remoteTracers
+            modeOrd, alphaScore, bravoScore, remoteTracers, pickupsOnCooldown
         )
     }
 }

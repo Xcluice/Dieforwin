@@ -1,5 +1,7 @@
 package com.xcluice.dieforwin
 
+import com.xcluice.dieforwin.game.WeaponUnlocks
+import com.xcluice.dieforwin.game.DailyChallenges
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -110,6 +112,8 @@ class MainActivity : Activity() {
     private lateinit var ranksSummaryStats: TextView
     private lateinit var ranksSummaryExpFill: View
     private lateinit var ranksOperatorTag: TextView
+    private lateinit var ranksChallengesText: TextView
+    private var loadoutRefresh: (() -> Unit)? = null
     private lateinit var ranksListContainer: LinearLayout
 
     private enum class LanSubScreen { NONE, HOST, JOIN, WAIT }
@@ -478,6 +482,57 @@ class MainActivity : Activity() {
         return String.format("%d:%02d", s / 60, s % 60)
     }
 
+    private fun currentRankLevel(): Int = RankSystem.rankForExp(prefs.getInt("career_exp", 0)).level
+
+    private fun todayIndex(): Long {
+        val now = System.currentTimeMillis()
+        return (now + java.util.TimeZone.getDefault().getOffset(now)) / 86_400_000L
+    }
+
+    /** Progress for today's challenges; resets on a new day. Returns how many are done as a list of flags. */
+    private fun challengeProgress(): IntArray {
+        val today = todayIndex()
+        if (prefs.getLong("daily_day", -1L) != today) {
+            prefs.edit().putLong("daily_day", today).putString("daily_prog", "0,0,0").putString("daily_done", "0,0,0").apply()
+        }
+        return (prefs.getString("daily_prog", "0,0,0") ?: "0,0,0").split(",").map { it.toIntOrNull() ?: 0 }.let { l ->
+            IntArray(3) { l.getOrElse(it) { 0 } }
+        }
+    }
+
+    private fun updateDailyChallenges(kills: Int, headshots: Int, won: Boolean, bestStreak: Int) {
+        val list = DailyChallenges.forDay(todayIndex())
+        val prog = challengeProgress()
+        val done = (prefs.getString("daily_done", "0,0,0") ?: "0,0,0").split(",").map { it == "1" }.let { l -> BooleanArray(3) { l.getOrElse(it) { false } } }
+        var earned = 0
+        for ((i, c) in list.withIndex()) {
+            if (done[i]) continue
+            prog[i] = DailyChallenges.advance(c, prog[i], kills, headshots, won, bestStreak)
+            if (prog[i] >= c.target) { done[i] = true; earned += c.reward }
+        }
+        prefs.edit()
+            .putString("daily_prog", prog.joinToString(","))
+            .putString("daily_done", done.joinToString(",") { if (it) "1" else "0" })
+            .apply()
+        if (earned > 0) {
+            playerCoins += earned
+            saveProgression()
+            runOnUiThread {
+                android.widget.Toast.makeText(this, "DAILY CHALLENGE COMPLETE  +$earned COINS", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun challengeText(): String {
+        val list = DailyChallenges.forDay(todayIndex())
+        val prog = challengeProgress()
+        val done = (prefs.getString("daily_done", "0,0,0") ?: "0,0,0").split(",")
+        return list.withIndex().joinToString("\n") { (i, c) ->
+            val mark = if (done.getOrNull(i) == "1") "✓" else "${prog[i]}/${c.target}"
+            "${c.title}  ·  $mark  ·  +${c.reward} C"
+        }
+    }
+
     private fun recordMatchCareerStats(won: Boolean): MatchExpResult {
         val existing = lastMatchExpResult
         if (matchStatsRecorded && existing != null) return existing
@@ -490,6 +545,7 @@ class MainActivity : Activity() {
         val prevBest = prefs.getInt("career_best_streak", 0)
         val res = RankSystem.calculateMatchExp(prevExp, kills, won)
         lastMatchExpResult = res
+        updateDailyChallenges(kills, world.playerHeadshots, won, world.bestStreak)
         prefs.edit()
             .putInt("career_exp", res.totalExpAfter)
             .putInt("career_kills", prevKills + kills)
@@ -785,6 +841,7 @@ class MainActivity : Activity() {
         val (mapItem, mapVal) = leftMenuItem("MAP", "${selectedArena.displayName} · ${selectedArena.subtitle}") { cycleArena() }
         val (loadoutItem, loadoutVal) = leftMenuItem("LOADOUT", "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}") {
             loadoutMenuOpen = true
+            loadoutRefresh?.invoke()
             syncOverlays()
         }
         val (abilitiesItem, abilitiesVal) = leftMenuItem("ABILITIES", "${selectedAbility.displayName}") {
@@ -1064,8 +1121,10 @@ class MainActivity : Activity() {
                 val active = wt == selectedPrimary
                 topBars[idx].setBackgroundColor(if (active) colGold else colHairline)
                 titleViews[idx].setTextColor(if (active) colGold else colText)
-                eqLabels[idx].text = if (active) "EQUIPPED" else "EQUIP"
+                val open = WeaponUnlocks.isUnlocked(wt, currentRankLevel())
+                eqLabels[idx].text = if (!open) "LOCKED · RANK LVL ${WeaponUnlocks.requiredLevel(wt)}" else if (active) "EQUIPPED" else "EQUIP"
                 eqLabels[idx].setTextColor(if (active) colGold else colMuted)
+                titleViews[idx].alpha = if (open) 1f else 0.45f
             }
         }
 
@@ -1075,6 +1134,10 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(8), dp(4), dp(8), dp(4))
                 setOnClickListener {
+                    if (!WeaponUnlocks.isUnlocked(wt, currentRankLevel())) {
+                        android.widget.Toast.makeText(this@MainActivity, "${wt.shortName} UNLOCKS AT RANK LVL ${WeaponUnlocks.requiredLevel(wt)}", android.widget.Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     selectedPrimary = wt
                     refreshSelection()
                     refreshDynamicLabels()
@@ -1117,6 +1180,7 @@ class MainActivity : Activity() {
 
             cols.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) })
         }
+        loadoutRefresh = { refreshSelection() }
         refreshSelection()
         root.addView(cols, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -1439,7 +1503,10 @@ class MainActivity : Activity() {
         sumTrack.addView(ranksSummaryExpFill, FrameLayout.LayoutParams(dp(12), dp(4)))
         leftCol.addView(sumTrack, LinearLayout.LayoutParams(dp(170), dp(4)).apply { bottomMargin = dp(10) })
         leftCol.addView(cleanText("DA2 EXP: +1 KILL · +10 MATCH · +5 WIN", 8.5f, colMuted, false), LinearLayout.LayoutParams(-2, -2))
-        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(170), dp(1)).apply { topMargin = dp(10); bottomMargin = dp(8) })
+        leftCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(170), dp(1)).apply { topMargin = dp(8); bottomMargin = dp(6) })
+        leftCol.addView(cleanText("DAILY CHALLENGES", 9.5f, colGold, true).apply { letterSpacing = 0.08f })
+        ranksChallengesText = cleanText(challengeText(), 8.5f, colText, false).apply { setLineSpacing(0f, 1.15f); setPadding(0, dp(2), 0, dp(6)) }
+        leftCol.addView(ranksChallengesText, LinearLayout.LayoutParams(-2, -2))
         ranksOperatorTag = cleanText("OPERATOR: ${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}", 9.5f, colText, true)
         leftCol.addView(ranksOperatorTag, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(4) })
         leftCol.addView(ghostButton("CUSTOMIZE OPERATOR ▸", 11.5f, colGold, colGold) {
@@ -1474,6 +1541,7 @@ class MainActivity : Activity() {
         if (::ranksOperatorTag.isInitialized) {
             ranksOperatorTag.text = "OPERATOR: ${playerName.ifBlank { "YOU" }} · ${selectedSkin.displayName}"
         }
+        if (::ranksChallengesText.isInitialized) ranksChallengesText.text = challengeText()
         val nextText = if (nxt != null) "$exp / ${nxt.minExp} EXP" else "$exp EXP · MAX RANK"
         ranksSummaryStats.text = "$nextText · $kills KILLS · $wins WINS · ${best}x STREAK"
         val lp = ranksSummaryExpFill.layoutParams

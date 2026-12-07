@@ -289,6 +289,8 @@ class InputState {
     }
 }
 
+const val ALPHA_SEATS = 3
+
 class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private companion object {
         const val SLIDE_SEC = 0.65f
@@ -536,6 +538,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val existingHumans = soldiers.filter { it.isRemoteHuman }
         val next = buildBaseRoster(hostName, botCount)
         next.addAll(existingHumans)
+        if (gameMode == GameMode.TDM) {
+            // Humans already fill Alpha seats, so friendly bots give them up (Alpha holds three).
+            while (next.count { it.team == 0 } > ALPHA_SEATS) {
+                val extra = next.lastOrNull { !it.isPlayer && !it.isRemoteHuman && it.team == 0 } ?: break
+                next.remove(extra)
+            }
+        }
         swapRoster(next)
         phase = MatchPhase.PLAYING
     }
@@ -632,12 +641,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         gameModeOrd: Int = gameMode.ordinal,
         alphaScore: Int = teamAlphaScore,
         bravoScore: Int = teamBravoScore,
-        remoteTracers: List<NetTracerEvent> = emptyList()
+        remoteTracers: List<NetTracerEvent> = emptyList(),
+        pickupCooldowns: List<Boolean> = emptyList()
     ) {
         pendingSnapshot.set {
             doApplyHostSnapshot(
                 localId, arenaOrd, timeRem, phaseOrd, winner, remoteStates, feedTexts,
-                remoteGrenades, remoteExplosions, gameModeOrd, alphaScore, bravoScore, remoteTracers
+                remoteGrenades, remoteExplosions, gameModeOrd, alphaScore, bravoScore, remoteTracers, pickupCooldowns
             )
         }
     }
@@ -700,6 +710,19 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         remoteLastNs.remove(remoteId)
         val target = soldiers.firstOrNull { it.id == remoteId } ?: return
         soldiers.remove(target)
+        if (gameMode == GameMode.TDM && target.team == 0 && soldiers.count { it.team == 0 } < ALPHA_SEATS) {
+            // A friend leaving hands the seat back to a bot so the teams stay even.
+            val usedIds = soldiers.map { it.id }.toSet()
+            val usedNames = soldiers.map { it.name }.toSet()
+            val id = (1..5).firstOrNull { it !in usedIds }
+            val name = listOf("GHOST", "VIPER", "ROOK", "KILO", "NOMAD").firstOrNull { it !in usedNames }
+            if (id != null && name != null) {
+                val (r, g, b) = teamTint(0, id)
+                val bot = SoldierEntity(id = id, name = name, isPlayer = false, isRemoteHuman = false, tintR = r, tintG = g, tintB = b, team = 0)
+                respawnSoldier(bot)
+                soldiers.add(bot)
+            }
+        }
         lanLobbyHumans = soldiers.count { it.isPlayer || it.isRemoteHuman }.coerceAtLeast(1)
         killFeed.push("${target.name} LEFT", 3.5f, false)
     }
@@ -813,7 +836,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         gameModeOrd: Int,
         alphaScore: Int,
         bravoScore: Int,
-        remoteTracers: List<NetTracerEvent>
+        remoteTracers: List<NetTracerEvent>,
+        pickupCooldowns: List<Boolean> = emptyList()
     ) {
         // A snapshot that arrives after the player left must not revive the match.
         // Leaving clears isLanClientMode = false, while MENU is still valid for the LAN waiting room.
@@ -828,6 +852,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         teamAlphaScore = alphaScore
         teamBravoScore = bravoScore
+        // Taken pickups stay hidden (and cannot be grabbed) until the host says they are back.
+        for ((i, pk) in map.pickups.withIndex()) {
+            if (i >= pickupCooldowns.size) break
+            if (pickupCooldowns[i]) { if (pk.cooldown <= 0f) pk.cooldown = 1.5f } else pk.cooldown = 0f
+        }
         // The clock only jumps upwards when the host started a new round.
         val newRound = phaseOrd == MatchPhase.PLAYING.ordinal &&
             (phase == MatchPhase.MATCH_OVER || timeRem > matchTimeRemaining + 5f)

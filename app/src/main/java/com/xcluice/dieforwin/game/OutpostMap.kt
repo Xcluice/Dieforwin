@@ -42,6 +42,16 @@ enum class ArenaType(
         0.22f, 0.16f, 0.14f,
         0.0040f
     ),
+    NUKETOWN(
+        "NUKETOWN", "SUBURBAN HOUSES • BUS • YARD",
+        0.70f, 0.76f, 0.84f,
+        0.55f, 0.62f, 0.50f,
+        1.70f, 1.45f, 1.05f,
+        0.12f, 0.30f, 0.62f,
+        0.74f, 0.80f, 0.86f,
+        0.30f, 0.27f, 0.21f,
+        0.0026f
+    ),
     CATACOMBS(
         "CATACOMBS", "MULTI-LEVEL PIT & CATWALKS",
         0.28f, 0.36f, 0.46f,
@@ -94,6 +104,7 @@ class OutpostMap {
             ArenaType.OUTPOST -> buildOutpostArena()
             ArenaType.SHIPMENT -> buildShipmentArena()
             ArenaType.CATACOMBS -> buildCatacombsArena()
+            ArenaType.NUKETOWN -> buildNuketownArena()
         }
         scatterDebris(type)
         mapVersion++
@@ -127,8 +138,9 @@ class OutpostMap {
                     ArenaType.OUTPOST -> Surface.DIRT
                     ArenaType.SHIPMENT -> Surface.CONCRETE_SLAB
                     ArenaType.CATACOMBS -> Surface.STONE
+                    ArenaType.NUKETOWN -> Surface.DIRT
                 }
-                if (arenaType == ArenaType.OUTPOST) batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.22f, g * 1.10f, b * 0.92f)
+                if (arenaType == ArenaType.OUTPOST || arenaType == ArenaType.NUKETOWN) batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.22f, g * 1.10f, b * 0.92f)
                 else batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.15f, g * 1.15f, b * 1.15f)
             }
             tag == "container" -> drawContainer(x0, y0, z0, x1, y1, z1, r, g, b)
@@ -401,6 +413,105 @@ class OutpostMap {
             PickupSpawn(10f, 3.35f, 2.5f, WeaponType.RIFLE),
             PickupSpawn(-18.5f, 0.65f, -8f, null),
             PickupSpawn(18.5f, 0.65f, 8f, null)
+        ))
+    }
+
+    /** Compact suburban yard: a house at each end, a bus and cars between them, fences along the sides. */
+    private fun buildNuketownArena() {
+        halfSize = 24f
+        addSolidBox(-24f, -1f, -24f, 24f, 0f, 24f, 0.33f, 0.31f, 0.24f, "floor")
+        // Street down the middle and paved driveways.
+        batch.surface = Surface.CONCRETE_SLAB
+        batch.addBox(-24f, -0.01f, -3.2f, 24f, 0.02f, 3.2f, 0.19f, 0.195f, 0.20f)
+        batch.addBox(-5f, -0.01f, -9f, 5f, 0.02f, -3.2f, 0.22f, 0.22f, 0.22f)
+        batch.addBox(-5f, -0.01f, 3.2f, 5f, 0.02f, 9f, 0.22f, 0.22f, 0.22f)
+        for (i in -11..11) batch.addBox(i * 2f - 0.5f, 0f, -0.07f, i * 2f + 0.5f, 0.03f, 0.07f, 0.70f, 0.60f, 0.20f)
+        batch.surface = Surface.PLAIN
+
+        val wr = 0.40f; val wg = 0.38f; val wb = 0.34f
+        addSolidBox(-25.2f, -1f, -25.2f, 25.2f, 4.5f, -24f, wr, wg, wb)
+        addSolidBox(-25.2f, -1f, 24f, 25.2f, 4.5f, 25.2f, wr, wg, wb)
+        addSolidBox(-25.2f, -1f, -24f, -24f, 4.5f, 24f, wr, wg, wb)
+        addSolidBox(24f, -1f, -24f, 25.2f, 4.5f, 24f, wr, wg, wb)
+
+        // A wall along X at [z] with openings: (from, to, sill height, top of opening).
+        fun wallX(x0: Float, x1: Float, z: Float, h: Float, r: Float, g: Float, b: Float, vararg gaps: FloatArray) {
+            var cur = x0
+            for (gap in gaps.sortedBy { it[0] }) {
+                if (gap[0] > cur) addSolidBox(cur, 0f, z - 0.15f, gap[0], h, z + 0.15f, r, g, b)
+                if (gap[2] > 0f) addSolidBox(gap[0], 0f, z - 0.15f, gap[1], gap[2], z + 0.15f, r, g, b)
+                addSolidBox(gap[0], gap[3], z - 0.15f, gap[1], h, z + 0.15f, r, g, b)
+                cur = gap[1]
+            }
+            if (cur < x1) addSolidBox(cur, 0f, z - 0.15f, x1, h, z + 0.15f, r, g, b)
+        }
+        fun wallZ(z0: Float, z1: Float, x: Float, h: Float, r: Float, g: Float, b: Float, vararg gaps: FloatArray) {
+            var cur = z0
+            for (gap in gaps.sortedBy { it[0] }) {
+                if (gap[0] > cur) addSolidBox(x - 0.15f, 0f, cur, x + 0.15f, h, gap[0], r, g, b)
+                if (gap[2] > 0f) addSolidBox(x - 0.15f, 0f, gap[0], x + 0.15f, gap[2], gap[1], r, g, b)
+                addSolidBox(x - 0.15f, gap[3], gap[0], x + 0.15f, h, gap[1], r, g, b)
+                cur = gap[1]
+            }
+            if (cur < z1) addSolidBox(x - 0.15f, 0f, cur, x + 0.15f, h, z1, r, g, b)
+        }
+        fun door(a: Float, b: Float) = floatArrayOf(a, b, 0f, 2.4f)
+        fun window(a: Float, b: Float) = floatArrayOf(a, b, 1.0f, 2.2f)
+
+        // [front] is the wall facing the street (+1 = house in the north, front wall at larger z).
+        fun house(frontZ: Float, backZ: Float, r: Float, g: Float, b: Float) {
+            val h = 3.2f
+            val mid = (frontZ + backZ) * 0.5f
+            wallX(-7f, 7f, frontZ, h, r, g, b, door(-4.2f, -3.0f), window(-1.8f, -0.4f), door(2.2f, 3.4f), window(4.6f, 6.0f))
+            wallX(-7f, 7f, backZ, h, r, g, b, door(-0.6f, 0.6f), window(-5.5f, -4.1f), window(4.1f, 5.5f))
+            val z0 = minOf(frontZ, backZ); val z1 = maxOf(frontZ, backZ)
+            wallZ(z0, z1, -7f, h, r, g, b, floatArrayOf(mid - 0.7f, mid + 0.7f, 1.0f, 2.2f))
+            wallZ(z0, z1, 7f, h, r, g, b, floatArrayOf(mid - 0.7f, mid + 0.7f, 1.0f, 2.2f))
+            // Interior partition with a doorway splits the house into two rooms.
+            wallX(-7f, 7f, mid, h, r * 0.95f, g * 0.95f, b * 0.95f, door(-1.0f, 0.2f), door(4.0f, 5.2f))
+            addSolidBox(-7.4f, h, minOf(frontZ, backZ) - 0.4f, 7.4f, h + 0.3f, maxOf(frontZ, backZ) + 0.4f, r * 0.55f, g * 0.45f, b * 0.40f, "wall")
+        }
+        house(-6.5f, -13.5f, 0.52f, 0.60f, 0.44f)   // north house, green
+        house(6.5f, 13.5f, 0.62f, 0.50f, 0.34f)     // south house, tan
+
+        // Bus parked across the street and cars either side.
+        addSolidBox(-3.4f, 0f, -1.1f, 3.4f, 2.6f, 1.1f, 0.62f, 0.52f, 0.20f, "container")
+        addSolidBox(-9.5f, 0f, -2.2f, -6.0f, 1.3f, -0.3f, 0.30f, 0.34f, 0.42f, "container")
+        addSolidBox(7.0f, 0f, 0.4f, 10.5f, 1.3f, 2.3f, 0.48f, 0.26f, 0.22f, "container")
+
+        // Low fences and sandbag cover on the lawns.
+        addSolidBox(-22f, 0f, -9f, -11f, 1.2f, -8.5f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(11f, 0f, 8.5f, 22f, 1.2f, 9f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(-22f, 0f, 8.5f, -11f, 1.2f, 9f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(11f, 0f, -9f, 22f, 1.2f, -8.5f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(-15f, 0f, -0.3f, -12f, 1.2f, 0.3f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(12f, 0f, -0.3f, 15f, 1.2f, 0.3f, 0.50f, 0.44f, 0.30f)
+
+        addCrate(-14f, 0f, -17f, 15f, 1.2f)
+        addCrate(14f, 0f, 17f, -25f, 1.2f)
+        addCrate(-18f, 0f, 4.5f, 40f, 1.2f)
+        addCrate(18f, 0f, -4.5f, -10f, 1.2f)
+        addCrate(0f, 0f, -20.5f, 0f, 1.2f)
+        addCrate(0f, 0f, 20.5f, 20f, 1.2f)
+
+        spawnPoints.addAll(listOf(
+            Vec3(-4f, 0.1f, -21f), Vec3(4f, 0.1f, -21f), Vec3(-17f, 0.1f, -18f), Vec3(17f, 0.1f, -18f),
+            Vec3(-4f, 0.1f, 21f), Vec3(4f, 0.1f, 21f), Vec3(-17f, 0.1f, 18f), Vec3(17f, 0.1f, 18f),
+            Vec3(-20f, 0.1f, -5f), Vec3(20f, 0.1f, 5f)
+        ))
+        waypoints.addAll(listOf(
+            Vec3(0f, 0.1f, 0f), Vec3(-12f, 0.1f, -2f), Vec3(12f, 0.1f, 2f), Vec3(-12f, 0.1f, 5f), Vec3(12f, 0.1f, -5f),
+            Vec3(-3.6f, 0.1f, -5f), Vec3(2.8f, 0.1f, -5f), Vec3(-3.6f, 0.1f, 5f), Vec3(2.8f, 0.1f, 5f),
+            Vec3(0f, 0.1f, -10f), Vec3(0f, 0.1f, 10f), Vec3(-5f, 0.1f, -10f), Vec3(5f, 0.1f, 10f),
+            Vec3(-16f, 0.1f, -14f), Vec3(16f, 0.1f, 14f), Vec3(-16f, 0.1f, 14f), Vec3(16f, 0.1f, -14f),
+            Vec3(0f, 0.1f, -18f), Vec3(0f, 0.1f, 18f)
+        ))
+        pickups.addAll(listOf(
+            PickupSpawn(0f, 2.9f, 0f, WeaponType.SNIPER),
+            PickupSpawn(0f, 0.65f, -9.5f, WeaponType.SHOTGUN),
+            PickupSpawn(0f, 0.65f, 9.5f, WeaponType.RIFLE),
+            PickupSpawn(-19f, 0.65f, 0f, null),
+            PickupSpawn(19f, 0.65f, 0f, null)
         ))
     }
 

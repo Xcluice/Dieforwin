@@ -1087,8 +1087,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     /** How far a point lies towards a team's home end of the arena (negative = enemy half). */
     fun teamSide(point: Vec3, team: Int): Float {
-        // Catacombs is laid out west to east, the other arenas north to south.
-        val towardsBravo = if (map.arenaType == ArenaType.CATACOMBS) point.x else -point.z
+        // All arenas are laid out north to south.
+        val towardsBravo = -point.z
         return if (team == 0) -towardsBravo else towardsBravo
     }
 

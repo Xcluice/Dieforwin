@@ -438,6 +438,61 @@ class LitShader {
                     float weave = noise(uv * 38.0) * 0.22 + noise(uv * 3.0) * 0.24;
                     return base * (0.78 + weave);
                 }
+                if (m == 10) {         // manicured 1950s suburban lawn with mowing stripes
+                    float stripe = smoothstep(-0.2, 0.2, sin(p.x * 1.65)) * 0.09 - 0.045;
+                    float patchN = noise(uv * 0.42) * 0.16 - 0.08;
+                    float blades = noise(uv * 18.0) * 0.16 + noise(uv * 42.0) * 0.08;
+                    vec3 lush = mix(base * vec3(0.92, 1.02, 0.84), base * vec3(1.08, 1.04, 0.78), smoothstep(0.35, 0.75, noise(uv * 0.7)));
+                    return lush * (0.88 + stripe + patchN + blades);
+                }
+                if (m == 11) {         // weathered Nevada cul-de-sac asphalt
+                    float agg = noise(uv * 28.0) * 0.14 + noise(uv * 7.5) * 0.10;
+                    float wear = noise(uv * 0.55) * 0.14;
+                    float crack = smoothstep(0.94, 0.99, noise(vec2(uv.x * 1.8 + noise(uv * 2.5), uv.y * 1.8)));
+                    return base * (0.86 + agg + wear) * (1.0 - crack * 0.35);
+                }
+                if (m == 12) {         // 1950s horizontal clapboard house siding
+                    float boardH = 0.22;
+                    float f = fract(p.y / boardH);
+                    float lapShade = smoothstep(0.0, 0.14, f) * 0.28 + 0.72;
+                    float bevel = mix(0.92, 1.05, f);
+                    float paintGrain = noise(vec2(uv.x * 4.0, p.y * 22.0)) * 0.06;
+                    float boardVar = (hash(vec2(floor(p.y / boardH), 7.0)) - 0.5) * 0.05;
+                    return base * (lapShade * bevel + paintGrain + boardVar);
+                }
+                if (m == 13) {         // running-bond masonry brick
+                    vec2 bSize = vec2(0.28, 0.11);
+                    vec2 q = uv;
+                    q.x += mod(floor(q.y / bSize.y), 2.0) * bSize.x * 0.5;
+                    float bTone = 0.80 + 0.36 * hash(floor(q / bSize));
+                    float mortar = seam(q, bSize, 0.012);
+                    vec3 brickCol = base * (bTone + noise(uv * 16.0) * 0.10 - 0.05);
+                    return mix(brickCol, vec3(0.66, 0.63, 0.58), mortar * 0.85);
+                }
+                if (m == 14) {         // overlapping asphalt roof shingles
+                    vec2 sSize = vec2(0.42, 0.22);
+                    vec2 q = p.xz;
+                    q.x += mod(floor(q.y / sSize.y), 2.0) * sSize.x * 0.5;
+                    float tone = 0.84 + 0.26 * hash(floor(q / sSize));
+                    float gran = noise(p.xz * 24.0) * 0.12;
+                    float line = seam(q, sSize, 0.018);
+                    return base * (tone + gran - 0.06) * (1.0 - 0.38 * line);
+                }
+                if (m == 15) {         // glossy 1950s automotive enamel paint
+                    float subtle = noise(uv * 2.0) * 0.04;
+                    return base * (0.98 + subtle);
+                }
+                if (m == 16) {         // tinted reflective vehicle/house glass
+                    float streak = noise(uv * 3.5) * 0.08;
+                    return base * (0.92 + streak);
+                }
+                if (m == 17) {         // 1950s checkered kitchen linoleum tile
+                    vec2 c = floor(p.xz / 0.45);
+                    float chk = mod(c.x + c.y, 2.0);
+                    vec3 light = base * 1.18;
+                    vec3 dark = base * 0.28;
+                    return mix(dark, light, chk) * (0.96 + noise(p.xz * 12.0) * 0.06);
+                }
                 return base;
             }
 
@@ -455,6 +510,13 @@ class LitShader {
                 if (vMat > 0.5) {
                     // Procedural surfaces carry their own detail.
                     if (vMat == 4.0 || vMat == 7.0) { metallic = 0.25; roughness = 0.55; }
+                    else if (vMat == 10.0) { metallic = 0.0; roughness = 0.93; }
+                    else if (vMat == 11.0) { metallic = 0.02; roughness = 0.86; }
+                    else if (vMat == 12.0) { metallic = 0.04; roughness = 0.60; }
+                    else if (vMat == 13.0 || vMat == 14.0) { metallic = 0.02; roughness = 0.86; }
+                    else if (vMat == 15.0) { metallic = 0.34; roughness = 0.24; }
+                    else if (vMat == 16.0) { metallic = 0.18; roughness = 0.08; }
+                    else if (vMat == 17.0) { metallic = 0.08; roughness = 0.34; }
                 } else if (mode < 0.5) {
                     float g1 = valueNoise3(vWorldPos * 2.6);
                     float g2 = valueNoise3(vWorldPos * 9.5);

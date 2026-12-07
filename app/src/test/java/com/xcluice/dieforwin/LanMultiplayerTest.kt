@@ -30,7 +30,7 @@ class LanMultiplayerTest {
 
     @Test fun joinsSyncArenaAvoidBotNamesAndSurviveHostRestart() {
         val hostWorld = world()
-        hostWorld.map.loadArena(ArenaType.SHIPMENT)
+        hostWorld.map.loadArena(ArenaType.NUKETOWN)
         val host = LanMultiplayer(hostWorld)
         val clients = ArrayList<LanMultiplayer>()
         val clientWorlds = ArrayList<GameWorld>()
@@ -56,10 +56,10 @@ class LanMultiplayerTest {
             assertTrue("all clients accepted", waitUntil { clients.all { it.localAssignedId >= 100 } })
             assertEquals("ids must be unique", clients.size, clients.map { it.localAssignedId }.toSet().size)
 
-            // Verify client switched to host's SHIPMENT arena
-            assertTrue("client synced arena to SHIPMENT", waitUntil {
+            // Verify client switched to host's NUKETOWN arena
+            assertTrue("client synced arena to NUKETOWN", waitUntil {
                 clientWorlds[0].update(0.016f)
-                clientWorlds[0].map.arenaType == ArenaType.SHIPMENT
+                clientWorlds[0].map.arenaType == ArenaType.NUKETOWN
             })
 
             val sixth = LanMultiplayer(world())

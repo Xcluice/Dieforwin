@@ -146,6 +146,14 @@ object Surface {
     const val STONE = 6
     const val STEEL_DECK = 7
     const val SANDBAG = 9
+    const val GRASS = 10
+    const val ASPHALT = 11
+    const val SIDING = 12
+    const val BRICK = 13
+    const val ROOF_SHINGLE = 14
+    const val VEHICLE_PAINT = 15
+    const val GLASS = 16
+    const val CHECKER_TILE = 17
 }
 
 class StaticBatchBuilder {
@@ -188,7 +196,7 @@ class StaticBatchBuilder {
         vData[vFloatCount++] = nx
         vData[vFloatCount++] = ny
         vData[vFloatCount++] = nz
-        vData[vFloatCount++] = r.coerceIn(0f, 1f) + 2f * surface
+        vData[vFloatCount++] = r.coerceIn(0f, 0.998f) + 2f * surface
         vData[vFloatCount++] = g
         vData[vFloatCount++] = b
         return idx
@@ -281,6 +289,58 @@ class StaticBatchBuilder {
             } else {
                 addQuad(Vec3(ramp.maxX, baseY, ramp.minZ), Vec3(ramp.minX, baseY, ramp.minZ), p0, p3, r * 0.78f, g * 0.78f, b * 0.78f)
             }
+        }
+    }
+
+    /** Pitched gabled roof with sloped shingle planes and triangular gable ends. */
+    fun addGableRoof(
+        minX: Float, minZ: Float, maxX: Float, maxZ: Float,
+        eaveY: Float, ridgeY: Float,
+        r: Float, g: Float, b: Float,
+        gableR: Float = r * 1.15f, gableG: Float = g * 1.15f, gableB: Float = b * 1.15f
+    ) {
+        val midZ = (minZ + maxZ) * 0.5f
+        val tr = (r * 1.05f).coerceAtMost(0.99f)
+        val tg = (g * 1.05f).coerceAtMost(0.99f)
+        val tb = (b * 1.05f).coerceAtMost(0.99f)
+        // North slope (-Z)
+        addQuad(Vec3(maxX, eaveY, minZ), Vec3(minX, eaveY, minZ), Vec3(minX, ridgeY, midZ), Vec3(maxX, ridgeY, midZ), r * 0.92f, g * 0.92f, b * 0.92f)
+        // South slope (+Z)
+        addQuad(Vec3(minX, eaveY, maxZ), Vec3(maxX, eaveY, maxZ), Vec3(maxX, ridgeY, midZ), Vec3(minX, ridgeY, midZ), tr, tg, tb)
+        // Underside soffit
+        addQuad(Vec3(minX, eaveY, minZ), Vec3(maxX, eaveY, minZ), Vec3(maxX, eaveY, maxZ), Vec3(minX, eaveY, maxZ), r * 0.55f, g * 0.55f, b * 0.55f)
+        // West triangular gable (-X)
+        val gr = gableR.coerceIn(0f, 0.99f); val gg = gableG.coerceIn(0f, 0.99f); val gb = gableB.coerceIn(0f, 0.99f)
+        addQuad(Vec3(minX, eaveY, minZ), Vec3(minX, eaveY, maxZ), Vec3(minX, ridgeY, midZ), Vec3(minX, ridgeY, midZ), gr * 0.90f, gg * 0.90f, gb * 0.90f)
+        // East triangular gable (+X)
+        addQuad(Vec3(maxX, eaveY, maxZ), Vec3(maxX, eaveY, minZ), Vec3(maxX, ridgeY, midZ), Vec3(maxX, ridgeY, midZ), gr * 0.96f, gg * 0.96f, gb * 0.96f)
+    }
+
+    /** Vertical cylinder (trees, pillars, mannequin limbs, bushes). */
+    fun addCylinderY(cx: Float, y0: Float, y1: Float, cz: Float, radius: Float, r: Float, g: Float, b: Float, segs: Int = 10) {
+        val step = 2f * Math.PI.toFloat() / segs
+        for (i in 0 until segs) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val x0 = cx + cos(a0) * radius; val z0 = cz + sin(a0) * radius
+            val x1 = cx + cos(a1) * radius; val z1 = cz + sin(a1) * radius
+            addQuad(Vec3(x0, y0, z0), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x0, y1, z0), r * 0.94f, g * 0.94f, b * 0.94f)
+            addQuad(Vec3(cx, y1, cz), Vec3(x1, y1, z1), Vec3(x0, y1, z0), Vec3(x0, y1, z0), (r * 1.06f).coerceAtMost(0.99f), (g * 1.06f).coerceAtMost(0.99f), (b * 1.06f).coerceAtMost(0.99f))
+        }
+    }
+
+    /** Wheel cylinder aligned along the Z axis (for vehicles parked along X). */
+    fun addWheelZ(cx: Float, cy: Float, cz: Float, radius: Float, halfW: Float, r: Float = 0.08f, g: Float = 0.08f, b: Float = 0.09f, segs: Int = 10) {
+        val step = 2f * Math.PI.toFloat() / segs
+        val z0 = cz - halfW; val z1 = cz + halfW
+        for (i in 0 until segs) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val x0 = cx + cos(a0) * radius; val y0 = cy + sin(a0) * radius
+            val x1 = cx + cos(a1) * radius; val y1 = cy + sin(a1) * radius
+            addQuad(Vec3(x0, y0, z1), Vec3(x1, y1, z1), Vec3(x1, y1, z0), Vec3(x0, y0, z0), r, g, b)
+            addQuad(Vec3(cx, cy, z1), Vec3(x0, y0, z1), Vec3(x1, y1, z1), Vec3(x1, y1, z1), r * 1.2f, g * 1.2f, b * 1.2f)
+            addQuad(Vec3(cx, cy, z0), Vec3(x1, y1, z0), Vec3(x0, y0, z0), Vec3(x0, y0, z0), r * 1.2f, g * 1.2f, b * 1.2f)
         }
     }
 

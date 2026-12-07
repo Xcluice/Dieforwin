@@ -48,11 +48,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.18.0
-          name: Dieforwin v1.18.0 — Nuketown, Daily Challenges & LAN fixes
+          tag_name: v1.18.1
+          name: Dieforwin v1.18.1 — 1:1 COD Nuketown & Outpost Only
           body: |
-            - New map: NUKETOWN, a compact suburban yard with a house at each end, a bus and cars between them
-            - Daily challenges (three a day, coin rewards) shown on the Military Ranks screen
-            - Shotgun unlocks at rank LVL 2 and sniper at LVL 3
-            - LAN: a friend who leaves is replaced by a bot, host restarts keep teams even, and taken weapon pickups now stay hidden for joiners
+            - Map roster streamlined to OUTPOST and NUKETOWN only
+            - Full 1:1 COD Nuketown rebuild with dedicated 1950s suburban materials (mowed grass, asphalt cul-de-sac, clapboard siding, brick, roof shingles, glossy vehicle paint, reflective glass, checkered kitchen tile)
+            - Authentic 2-story Mint Green & Mustard Yellow houses with garages, indoor staircases, 2nd-floor sniper windows, and rear balconies
+            - Walkable Yellow School Bus, walkable Red/White Moving Truck, Military Jeep, Classic Sedan, Welcome to Nuketown sign, backyard Fallout Shelter, Tool Shed, Swing Set, 1950s mannequins, and outside-the-fence Pink House + Nevada desert mesas
           files: Dieforwin-release.apk

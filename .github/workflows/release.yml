@@ -48,11 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.18.1
-          name: Dieforwin v1.18.1 — 1:1 COD Nuketown & Outpost Only
+          tag_name: v1.18.2
+          name: Dieforwin v1.18.2 — Lock Sprint Setting Toggle
           body: |
-            - Map roster streamlined to OUTPOST and NUKETOWN only
-            - Full 1:1 COD Nuketown rebuild with dedicated 1950s suburban materials (mowed grass, asphalt cul-de-sac, clapboard siding, brick, roof shingles, glossy vehicle paint, reflective glass, checkered kitchen tile)
-            - Authentic 2-story Mint Green & Mustard Yellow houses with garages, indoor staircases, 2nd-floor sniper windows, and rear balconies
-            - Walkable Yellow School Bus, walkable Red/White Moving Truck, Military Jeep, Classic Sedan, Welcome to Nuketown sign, backyard Fallout Shelter, Tool Shed, Swing Set, 1950s mannequins, and outside-the-fence Pink House + Nevada desert mesas
+            - Added LOCK SPRINT: ON / OFF toggle inside Settings > Controls (saved automatically; disabled by default so players can enable or disable it anytime)
+            - Includes 1:1 COD Nuketown and Outpost-only map roster
           files: Dieforwin-release.apk

@@ -22,6 +22,7 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         val rank: MilitaryRank
         var firstPerson: Boolean
         var muted: Boolean
+        var sprintLockEnabled: Boolean
         val customHud: Boolean
         /** Control positions as (x, y, radius) fractions of the screen; radius is relative to width. */
         fun hudLayout(): List<FloatArray>
@@ -300,9 +301,9 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
 
         // Miniature phone showing where every control sits right now.
         val pw = r - l - 20f
-        val ph = minOf(pw * 0.50f, b - t - 130f)
+        val ph = minOf(pw * 0.44f, (b - t - 166f).coerceAtLeast(48f))
         val px = l + 10f
-        val py = t + 34f
+        val py = t + 32f
         c.drawRoundRect(px, py, px + pw, py + ph, 10f, 10f, fill(INK))
         c.drawRoundRect(px, py, px + pw, py + ph, 10f, 10f, line(alpha(Color.WHITE, 0.45f), 1.6f))
         host.hudLayout().forEachIndexed { i, p ->
@@ -317,9 +318,13 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
             }
         }
         paint.style = Paint.Style.FILL
-        text(c, "Push the stick up and slide onto", (l + r) * 0.5f, py + ph + 18f, 9f, MUTED, CENTER, pw)
-        text(c, "the lock to keep sprinting", (l + r) * 0.5f, py + ph + 30f, 9f, MUTED, CENTER, pw)
+        val lockNote = if (host.sprintLockEnabled) "Slide stick up to lock sprint" else "Sprint lock disabled"
+        text(c, lockNote, (l + r) * 0.5f, py + ph + 16f, 9f, MUTED, CENTER, pw)
 
+        val lockLabel = if (host.sprintLockEnabled) "LOCK SPRINT: ON" else "LOCK SPRINT: OFF"
+        button(c, l + 12f, b - 114f, r - 12f, b - 82f, lockLabel, host.sprintLockEnabled, "sprintlock") {
+            host.sprintLockEnabled = !host.sprintLockEnabled
+        }
         button(c, l + 12f, b - 76f, r - 12f, b - 44f, "EDIT LAYOUT", true, "edit") { host.editHud() }
         button(c, l + 12f, b - 38f, r - 12f, b - 10f, "RESET LAYOUT", false, "resethud") { host.resetHud() }
     }

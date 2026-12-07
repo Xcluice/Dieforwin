@@ -286,6 +286,7 @@ class MainActivity : Activity() {
             isMuted = { sound.muted }
         ).apply {
             cameraSensitivity = prefs.getFloat("cam_sensitivity", 1.0f).coerceIn(0.30f, 2.50f)
+            sprintLockEnabled = prefs.getBoolean("sprint_lock_enabled", false)
             importLayoutString(prefs.getString("hud_layout_v1", "") ?: "")
         }
 
@@ -1032,6 +1033,13 @@ class MainActivity : Activity() {
             override var muted: Boolean
                 get() = sound.muted
                 set(value) { sound.muted = value; refreshDynamicLabels() }
+            override var sprintLockEnabled: Boolean
+                get() = hudView.sprintLockEnabled
+                set(value) {
+                    hudView.sprintLockEnabled = value
+                    if (!value) world.input.sprintLock = false
+                    prefs.edit().putBoolean("sprint_lock_enabled", value).apply()
+                }
             override val customHud: Boolean get() = hudView.hasCustomLayout()
             override fun hudLayout(): List<FloatArray> = hudView.layoutPreview()
             override fun editHud() {

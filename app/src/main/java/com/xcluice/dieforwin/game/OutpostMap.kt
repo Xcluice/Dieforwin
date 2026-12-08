@@ -33,7 +33,7 @@ enum class ArenaType(
         0.0034f
     ),
     NUKETOWN(
-        "NUKETOWN", "1950s NEVADA TEST SITE",
+        "NUKETOWN", "SUBURBAN HOUSES • BUS • YARD",
         0.48f, 0.74f, 0.94f,
         0.48f, 0.72f, 0.50f,
         1.92f, 1.80f, 1.50f,
@@ -340,549 +340,314 @@ class OutpostMap {
         ))
     }
 
-    /**
-     * 1:1 Call of Duty Black Ops / CODM Nuketown:
-     * - 1950s Nevada nuclear test site cul-de-sac with mowed green lawns, asphalt road, curbs & sidewalks
-     * - North 2-story Mint/Turquoise Green House (West garage, kitchen/living room, indoor stairs, 2nd floor sniper bedroom & rear balcony)
-     * - South 2-story Mustard-Yellow House (East garage, kitchen/living room, indoor stairs, 2nd floor sniper bedroom & rear balcony)
-     * - Walkable Yellow School Bus & Walkable 1950s Red/White Moving Truck in mid-street, Military Jeep & Classic Sedan on the West cul-de-sac
-     * - "WELCOME TO NUKETOWN" sign with Population Counter & Doomsday Clock, East roadblock, Fallout Shelter (North), Tool Shed & Swing Set (South)
-     * - 1950s Nuclear Test Mannequins + Outside-the-fence Pink House & Nevada desert mesas
-     */
+    /** One box of the suburb. Visual-only boxes (collide = false) add detail without touching gameplay. */
+    private fun nk(
+        x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+        surf: Int, r: Float, g: Float, b: Float, collide: Boolean = true, tag: String = "wall"
+    ) {
+        if (collide) colliders.add(AABB(x0, y0, z0, x1, y1, z1, tag))
+        batch.surface = surf
+        batch.addBox(x0, y0, z0, x1, y1, z1, r, g, b)
+        batch.surface = Surface.PLAIN
+    }
+
+    private fun trimBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) =
+        nk(x0, y0, z0, x1, y1, z1, Surface.PLAIN, 0.84f, 0.83f, 0.80f, false)
+
+    /** A car that can be walked around and shot over: dark glass, wheels, lights, a painted body. */
+    private fun nkCar(cx: Float, cz: Float, alongX: Boolean, r: Float, g: Float, b: Float) {
+        fun box(u0: Float, u1: Float, y0: Float, y1: Float, v0: Float, v1: Float, cr: Float, cg: Float, cb: Float) {
+            if (alongX) nk(cx + u0, y0, cz + v0, cx + u1, y1, cz + v1, Surface.PLAIN, cr, cg, cb, false)
+            else nk(cx + v0, y0, cz + u0, cx + v1, y1, cz + u1, Surface.PLAIN, cr, cg, cb, false)
+        }
+        if (alongX) colliders.add(AABB(cx - 2.2f, 0f, cz - 0.95f, cx + 2.2f, 1.5f, cz + 0.95f, "wall"))
+        else colliders.add(AABB(cx - 0.95f, 0f, cz - 2.2f, cx + 0.95f, 1.5f, cz + 2.2f, "wall"))
+        box(-2.15f, 2.15f, 0.30f, 0.95f, -0.92f, 0.92f, r, g, b)           // body
+        box(1.1f, 2.15f, 0.93f, 1.02f, -0.88f, 0.88f, r * 1.05f, g * 1.05f, b * 1.05f) // bonnet crown
+        box(-1.25f, 0.95f, 0.95f, 1.42f, -0.84f, 0.84f, 0.06f, 0.08f, 0.11f)   // glass
+        box(-1.15f, 0.85f, 1.40f, 1.50f, -0.86f, 0.86f, r * 0.95f, g * 0.95f, b * 0.95f) // roof
+        for (u in floatArrayOf(-1.25f, 0.95f)) for (v in floatArrayOf(-0.86f, 0.74f))
+            box(u, u + 0.10f, 0.95f, 1.42f, v, v + 0.12f, r * 0.9f, g * 0.9f, b * 0.9f)  // pillars
+        for (u in floatArrayOf(-1.4f, 1.35f)) for (side in floatArrayOf(-1f, 1f)) {
+            val v0 = if (side < 0) -0.99f else 0.74f
+            box(u - 0.38f, u + 0.38f, 0f, 0.74f, v0, v0 + 0.25f, 0.03f, 0.03f, 0.035f)      // tyre
+            box(u - 0.17f, u + 0.17f, 0.2f, 0.54f, if (side < 0) -1.0f else 0.99f, if (side < 0) -0.97f else 1.02f, 0.55f, 0.56f, 0.58f)
+        }
+        box(2.13f, 2.27f, 0.34f, 0.62f, -0.9f, 0.9f, 0.05f, 0.05f, 0.05f)        // front bumper
+        box(-2.27f, -2.13f, 0.34f, 0.62f, -0.9f, 0.9f, 0.05f, 0.05f, 0.05f)      // rear bumper
+        for (v in floatArrayOf(-0.78f, 0.52f)) {
+            box(2.14f, 2.18f, 0.66f, 0.80f, v, v + 0.26f, 0.95f, 0.92f, 0.78f)   // headlights
+            box(-2.18f, -2.14f, 0.66f, 0.80f, v, v + 0.26f, 0.62f, 0.04f, 0.04f) // tail lights
+        }
+    }
+
+    private fun nkBus(cx: Float, cz: Float) {
+        colliders.add(AABB(cx - 4.9f, 0f, cz - 1.3f, cx + 4.9f, 2.7f, cz + 1.3f, "wall"))
+        val y = 0.97f; val yr = 0.72f; val yg = 0.10f
+        nk(cx - 4.8f, 0.38f, cz - 1.25f, cx + 4.8f, 2.55f, cz + 1.25f, Surface.PLAIN, y, yr, yg, false)
+        nk(cx - 4.8f, 2.55f, cz - 1.15f, cx + 4.8f, 2.65f, cz + 1.15f, Surface.PLAIN, y * 0.97f, yr * 0.97f, yg, false)
+        nk(cx - 4.83f, 0.95f, cz - 1.27f, cx + 4.83f, 1.07f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
+        nk(cx - 4.83f, 0.40f, cz - 1.27f, cx + 4.83f, 0.50f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
+        for (side in floatArrayOf(-1f, 1f)) {
+            val zA = cz + side * 1.255f; val zB = cz + side * 1.30f
+            nk(cx - 4.2f, 1.55f, minOf(zA, zB), cx + 4.1f, 2.25f, maxOf(zA, zB), Surface.PLAIN, 0.07f, 0.09f, 0.11f, false)
+            var x = cx - 4.2f
+            while (x <= cx + 4.0f) { nk(x, 1.55f, minOf(zA, zB), x + 0.09f, 2.25f, maxOf(zA, zB), Surface.PLAIN, y, yr, yg, false); x += 0.85f }
+            for (wx in floatArrayOf(cx - 2.9f, cx + 3.1f)) {
+                val z0 = if (side < 0) cz - 1.33f else cz + 1.1f
+                nk(wx - 0.5f, 0f, z0, wx + 0.5f, 0.95f, z0 + 0.23f, Surface.PLAIN, 0.03f, 0.03f, 0.035f, false)
+                nk(wx - 0.2f, 0.28f, if (side < 0) cz - 1.36f else cz + 1.33f, wx + 0.2f, 0.66f, if (side < 0) cz - 1.33f else cz + 1.36f, Surface.PLAIN, 0.55f, 0.56f, 0.58f, false)
+            }
+        }
+        nk(cx + 4.78f, 1.4f, cz - 1.0f, cx + 4.84f, 2.3f, cz + 1.0f, Surface.PLAIN, 0.06f, 0.08f, 0.10f, false)
+        for (v in floatArrayOf(-0.95f, 0.65f)) nk(cx + 4.78f, 0.7f, cz + v, cx + 4.86f, 0.9f, cz + v + 0.3f, Surface.PLAIN, 0.95f, 0.92f, 0.78f, false)
+        for (v in floatArrayOf(-1.0f, 0.8f)) nk(cx - 4.86f, 0.7f, cz + v, cx - 4.78f, 1.5f, cz + v + 0.2f, Surface.PLAIN, 0.65f, 0.05f, 0.05f, false)
+        nk(cx - 0.5f, 2.65f, cz - 0.4f, cx + 0.5f, 2.78f, cz + 0.4f, Surface.PLAIN, 0.7f, 0.7f, 0.68f, false)
+    }
+
+    private fun nkTree(x: Float, z: Float) {
+        nk(x - 0.22f, 0f, z - 0.22f, x + 0.22f, 3.0f, z + 0.22f, Surface.WOOD, 0.30f, 0.22f, 0.15f)
+        nk(x - 1.7f, 2.9f, z - 1.7f, x + 1.7f, 4.6f, z + 1.7f, Surface.GRASS, 0.17f, 0.30f, 0.12f, false)
+        nk(x - 1.2f, 4.4f, z - 1.2f, x + 1.2f, 5.9f, z + 1.2f, Surface.GRASS, 0.19f, 0.33f, 0.13f, false)
+        nk(x - 2.1f, 3.3f, z - 1.0f, x + 2.1f, 4.2f, z + 1.0f, Surface.GRASS, 0.15f, 0.27f, 0.11f, false)
+        nk(x - 1.0f, 3.3f, z - 2.1f, x + 1.0f, 4.2f, z + 2.1f, Surface.GRASS, 0.16f, 0.28f, 0.11f, false)
+    }
+
+    private fun nkHedge(x0: Float, z0: Float, x1: Float, z1: Float) {
+        nk(x0, 0f, z0, x1, 1.0f, z1, Surface.GRASS, 0.12f, 0.26f, 0.10f)
+    }
+
+    private fun nkPicket(x0: Float, z0: Float, x1: Float, z1: Float) {
+        val alongX = abs(x1 - x0) >= abs(z1 - z0)
+        val lx = min(x0, x1); val hx = max(x0, x1); val lz = min(z0, z1); val hz = max(z0, z1)
+        colliders.add(AABB(lx - 0.05f, 0f, lz - 0.05f, hx + 0.05f, 1.05f, hz + 0.05f, "wall"))
+        val len = if (alongX) hx - lx else hz - lz
+        var d = 0f
+        while (d <= len) {
+            val px = if (alongX) lx + d else lx
+            val pz = if (alongX) lz else lz + d
+            trimBox(px - 0.04f, 0f, pz - 0.04f, px + 0.04f, 1.0f, pz + 0.04f)
+            d += 0.22f
+        }
+        if (alongX) {
+            trimBox(lx, 0.25f, lz - 0.05f, hx, 0.35f, lz + 0.05f); trimBox(lx, 0.7f, lz - 0.05f, hx, 0.8f, lz + 0.05f)
+        } else {
+            trimBox(lx - 0.05f, 0.25f, lz, lx + 0.05f, 0.35f, hz); trimBox(lx - 0.05f, 0.7f, lz, lx + 0.05f, 0.8f, hz)
+        }
+    }
+
+    private fun nkLamp(x: Float, z: Float) {
+        nk(x - 0.07f, 0f, z - 0.07f, x + 0.07f, 4.4f, z + 0.07f, Surface.PLAIN, 0.09f, 0.10f, 0.10f)
+        nk(x - 0.5f, 4.35f, z - 0.05f, x + 0.1f, 4.45f, z + 0.05f, Surface.PLAIN, 0.09f, 0.10f, 0.10f, false)
+        nk(x - 0.6f, 4.25f, z - 0.12f, x - 0.3f, 4.35f, z + 0.12f, Surface.PLAIN, 0.95f, 0.88f, 0.70f, false)
+    }
+
+    private fun nkShed(x0: Float, z0: Float, x1: Float, z1: Float) {
+        nk(x0, 0f, z0, x1, 2.5f, z1, Surface.SIDING, 0.46f, 0.52f, 0.55f)
+        nk(x0 - 0.3f, 2.5f, z0 - 0.3f, x1 + 0.3f, 2.65f, z1 + 0.3f, Surface.ROOF_SHINGLE, 0.20f, 0.19f, 0.19f, false)
+        val mx = (x0 + x1) * 0.5f
+        trimBox(mx - 0.5f, 0f, z0 - 0.03f, mx + 0.5f, 2.0f, z0 + 0.0f)
+        trimBox(mx - 0.5f, 0f, z1, mx + 0.5f, 2.0f, z1 + 0.03f)
+    }
+
+    /** Suburban yard: a house at each end of a street, lawns, cars and a bus between them. */
     private fun buildNuketownArena() {
-        halfSize = 25f
-
-        // 1. BASE SUBURBAN LAWNS (Mowed green grass) + OUTER NEVADA DESERT SAND
-        addSurfBox(-25f, -1.0f, -25f, 25f, 0f, 25f, Surface.GRASS, 0.25f, 0.44f, 0.17f, collide = true, tag = "floor")
-        // Outer desert sand apron beyond fences (visual only)
-        addSurfBox(-68f, -1.05f, -68f, 68f, -0.06f, 68f, Surface.DIRT, 0.66f, 0.54f, 0.37f, collide = false)
-
-        // 2. CENTRAL CUL-DE-SAC ASPHALT STREET, CURBS, SIDEWALKS & DRIVEWAYS
-        addSurfBox(-24.8f, -0.01f, -5.0f, 24.8f, 0.025f, 5.0f, Surface.ASPHALT, 0.17f, 0.175f, 0.185f, collide = false)
-        // West cul-de-sac flare
-        addSurfBox(-24.8f, -0.01f, -7.2f, -14.0f, 0.025f, 7.2f, Surface.ASPHALT, 0.17f, 0.175f, 0.185f, collide = false)
-        // Pale concrete curbs & sidewalks along street
-        addSurfBox(-14.0f, 0f, -5.55f, 24.8f, 0.09f, -4.95f, Surface.CONCRETE_SLAB, 0.64f, 0.63f, 0.59f, collide = false)
-        addSurfBox(-14.0f, 0f, 4.95f, 24.8f, 0.09f, 5.55f, Surface.CONCRETE_SLAB, 0.64f, 0.63f, 0.59f, collide = false)
-        // Green House West Garage Driveway & Front Walkway
-        addSurfBox(-7.4f, 0f, -8.0f, -2.4f, 0.04f, -5.0f, Surface.CONCRETE_SLAB, 0.60f, 0.59f, 0.55f, collide = false)
-        addSurfBox(0.3f, 0f, -8.0f, 2.3f, 0.04f, -5.0f, Surface.CONCRETE_SLAB, 0.62f, 0.61f, 0.57f, collide = false)
-        // Yellow House East Garage Driveway & Front Walkway
-        addSurfBox(2.4f, 0f, 5.0f, 7.4f, 0.04f, 8.0f, Surface.CONCRETE_SLAB, 0.60f, 0.59f, 0.55f, collide = false)
-        addSurfBox(-2.3f, 0f, 5.0f, -0.3f, 0.04f, 8.0f, Surface.CONCRETE_SLAB, 0.62f, 0.61f, 0.57f, collide = false)
-        // Faded yellow center-street road dashes
-        for (i in -6..11) {
-            val sx = i * 2.1f
-            addSurfBox(sx - 0.55f, 0.02f, -0.10f, sx + 0.55f, 0.04f, 0.10f, Surface.PLAIN, 0.78f, 0.64f, 0.16f, collide = false)
+        halfSize = 24f
+        val lawn = Surface.GRASS
+        // Ground. The collider is the lawn; the street and pavements are laid over it.
+        colliders.add(AABB(-24f, -1f, -24f, 24f, 0f, 24f, "floor"))
+        nk(-24f, -1f, -24f, 24f, 0f, 24f, lawn, 0.30f, 0.44f, 0.20f, false)
+        nk(-24f, 0f, -3.4f, 24f, 0.03f, 3.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
+        for (i in -11..11) nk(i * 2f - 0.5f, 0.03f, -0.06f, i * 2f + 0.5f, 0.04f, 0.06f, Surface.PLAIN, 0.78f, 0.66f, 0.22f, false)
+        for (side in floatArrayOf(-1f, 1f)) {
+            val a = side * 3.4f; val b = side * 4.7f
+            nk(-24f, 0f, min(a, b), 24f, 0.07f, max(a, b), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
+            nk(-24f, 0f, min(a, a + side * 0.12f), 24f, 0.09f, max(a, a + side * 0.12f), Surface.PLAIN, 0.60f, 0.59f, 0.56f, false)
+        }
+        // Driveways and paths to the front doors.
+        nk(7.4f, 0f, 4.7f, 10.4f, 0.04f, 12.5f, Surface.CONCRETE_SLAB, 0.50f, 0.49f, 0.46f, false)
+        nk(-10.4f, 0f, -12.5f, -7.4f, 0.04f, -4.7f, Surface.CONCRETE_SLAB, 0.50f, 0.49f, 0.46f, false)
+        for (z in floatArrayOf(-1f, 1f)) {
+            nk(-4.2f, 0f, min(z * 4.7f, z * 6.5f), -3.0f, 0.04f, max(z * 4.7f, z * 6.5f), Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
+            nk(2.2f, 0f, min(z * 4.7f, z * 6.5f), 3.4f, 0.04f, max(z * 4.7f, z * 6.5f), Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
         }
 
-        // 3. AUTHENTIC WOODEN PRIVACY FENCES AROUND PERIMETER (NO OUTPOST BUNKER WALLS!)
-        fun woodFenceX(x0: Float, x1: Float, z: Float, h: Float = 2.0f) {
-            addSurfBox(x0, 0f, z - 0.10f, x1, h, z + 0.10f, Surface.WOOD, 0.54f, 0.42f, 0.28f, collide = true)
-            // Top cap rail & posts
-            addSurfBox(x0, h, z - 0.13f, x1, h + 0.08f, z + 0.13f, Surface.WOOD, 0.46f, 0.35f, 0.22f, collide = false)
-            var px = x0
-            while (px <= x1 + 0.01f) {
-                addSurfBox(px - 0.11f, 0f, z - 0.14f, px + 0.11f, h + 0.14f, z + 0.14f, Surface.WOOD, 0.42f, 0.32f, 0.20f, collide = false)
-                px += 3.0f
+        // Boundary: a tall wooden privacy fence on brick piers.
+        val fr = 0.46f; val fg = 0.33f; val fb = 0.21f
+        nk(-24.3f, -1f, -24.3f, 24.3f, 3.4f, -24f, Surface.WOOD, fr, fg, fb)
+        nk(-24.3f, -1f, 24f, 24.3f, 3.4f, 24.3f, Surface.WOOD, fr, fg, fb)
+        nk(-24.3f, -1f, -24f, -24f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
+        nk(24f, -1f, -24f, 24.3f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
+        var p = -24f
+        while (p <= 24.1f) {
+            for (e in floatArrayOf(-24f, 24f)) {
+                nk(p - 0.28f, 0f, e - 0.28f, p + 0.28f, 3.7f, e + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
+                nk(e - 0.28f, 0f, p - 0.28f, e + 0.28f, 3.7f, p + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
             }
+            p += 6f
         }
-        fun woodFenceZ(z0: Float, z1: Float, x: Float, h: Float = 2.0f) {
-            addSurfBox(x - 0.10f, 0f, z0, x + 0.10f, h, z1, Surface.WOOD, 0.54f, 0.42f, 0.28f, collide = true)
-            addSurfBox(x - 0.13f, h, z0, x + 0.13f, h + 0.08f, z1, Surface.WOOD, 0.46f, 0.35f, 0.22f, collide = false)
-            var pz = z0
-            while (pz <= z1 + 0.01f) {
-                addSurfBox(x - 0.14f, 0f, pz - 0.11f, x + 0.14f, h + 0.14f, pz + 0.11f, Surface.WOOD, 0.42f, 0.32f, 0.20f, collide = false)
-                pz += 3.0f
-            }
-        }
-        // Perimeter backyard wooden fences
-        woodFenceX(-24.8f, 24.8f, -24.8f, 2.2f)
-        woodFenceX(-24.8f, 24.8f, 24.8f, 2.2f)
-        woodFenceZ(-24.8f, -7.2f, -24.8f, 2.2f)
-        woodFenceZ(7.2f, 24.8f, -24.8f, 2.2f)
-        woodFenceZ(-24.8f, -5.2f, 24.8f, 2.2f)
-        woodFenceZ(5.2f, 24.8f, 24.8f, 2.2f)
-        // Low white picket fence across the West dead end (so you can see the Pink House!)
-        addSurfBox(-24.9f, 0f, -7.2f, -24.6f, 1.15f, 7.2f, Surface.WOOD, 0.88f, 0.87f, 0.84f, collide = true)
 
-        // Side-yard divider fences (separating front lawns & backyards with wide COD flank alleyways)
-        woodFenceX(-24.6f, -13.2f, -11.5f, 1.85f)
-        woodFenceX(13.2f, 24.6f, -11.5f, 1.85f)
-        woodFenceX(-24.6f, -13.2f, 11.5f, 1.85f)
-        woodFenceX(13.2f, 24.6f, 11.5f, 1.85f)
-        // Low backyard flank cover (white wooden fence sections / garden walls)
-        addSurfBox(-12.8f, 0f, -16.8f, -10.5f, 1.2f, -16.4f, Surface.WOOD, 0.84f, 0.82f, 0.78f, collide = true)
-        addSurfBox(10.5f, 0f, 16.4f, 12.8f, 1.2f, 16.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f, collide = true)
+        // [dir] is +1 when the back of the house lies at larger z than the front.
+        fun house(frontZ: Float, backZ: Float, surf: Int, r: Float, g: Float, b: Float, rr: Float, rg: Float, rb: Float) {
+            val h = 3.2f
+            val dir = if (backZ > frontZ) 1f else -1f
+            val z0 = min(frontZ, backZ); val z1 = max(frontZ, backZ)
+            val mid = (frontZ + backZ) * 0.5f
+            val t = 0.15f
+            fun zz(d: Float) = frontZ + dir * d
+            fun door(a: Float, b2: Float) = floatArrayOf(a, b2, 0f, 2.4f)
+            fun window(a: Float, b2: Float) = floatArrayOf(a, b2, 1.0f, 2.2f)
 
-        // 4. WALL HELPERS FOR 2-STORY 1950s CLAPBOARD HOUSES
-        fun sidingWallX(x0: Float, x1: Float, z: Float, y0: Float, y1: Float, r: Float, g: Float, b: Float, vararg gaps: FloatArray) {
-            var cur = x0
-            for (gap in gaps.sortedBy { it[0] }) {
-                if (gap[0] > cur) addSurfBox(cur, y0, z - 0.14f, gap[0], y1, z + 0.14f, Surface.SIDING, r, g, b)
-                if (gap[2] > y0) addSurfBox(gap[0], y0, z - 0.14f, gap[1], gap[2], z + 0.14f, Surface.SIDING, r, g, b)
-                if (gap[3] < y1) addSurfBox(gap[0], gap[3], z - 0.14f, gap[1], y1, z + 0.14f, Surface.SIDING, r, g, b)
-                // Crisp white wooden frame trim around openings
-                addSurfBox(gap[0] - 0.06f, gap[2], z - 0.17f, gap[0] + 0.05f, gap[3], z + 0.17f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                addSurfBox(gap[1] - 0.05f, gap[2], z - 0.17f, gap[1] + 0.06f, gap[3], z + 0.17f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                addSurfBox(gap[0] - 0.06f, gap[3] - 0.06f, z - 0.18f, gap[1] + 0.06f, gap[3] + 0.06f, z + 0.18f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                if (gap[2] > y0 + 0.1f) {
-                    addSurfBox(gap[0] - 0.08f, gap[2] - 0.06f, z - 0.20f, gap[1] + 0.08f, gap[2] + 0.04f, z + 0.20f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
+            fun trimOnX(gp: FloatArray, z: Float) {
+                val a = gp[0]; val b2 = gp[1]; val sill = gp[2]; val top = gp[3]
+                trimBox(a, sill, z - 0.19f, a + 0.08f, top, z + 0.19f)
+                trimBox(b2 - 0.08f, sill, z - 0.19f, b2, top, z + 0.19f)
+                trimBox(a - 0.06f, top, z - 0.21f, b2 + 0.06f, top + 0.10f, z + 0.21f)
+                if (sill > 0f) {
+                    trimBox(a - 0.08f, sill - 0.07f, z - 0.26f, b2 + 0.08f, sill, z + 0.26f)
+                    val m = (a + b2) * 0.5f
+                    trimBox(m - 0.025f, sill, z - 0.05f, m + 0.025f, top, z + 0.05f)
+                    trimBox(a, (sill + top) * 0.5f - 0.025f, z - 0.05f, b2, (sill + top) * 0.5f + 0.025f, z + 0.05f)
                 }
-                cur = gap[1]
             }
-            if (cur < x1) addSurfBox(cur, y0, z - 0.14f, x1, y1, z + 0.14f, Surface.SIDING, r, g, b)
-        }
-
-        fun sidingWallZ(z0: Float, z1: Float, x: Float, y0: Float, y1: Float, r: Float, g: Float, b: Float, vararg gaps: FloatArray) {
-            var cur = z0
-            for (gap in gaps.sortedBy { it[0] }) {
-                if (gap[0] > cur) addSurfBox(x - 0.14f, y0, cur, x + 0.14f, y1, gap[0], Surface.SIDING, r, g, b)
-                if (gap[2] > y0) addSurfBox(x - 0.14f, y0, gap[0], x + 0.14f, gap[2], gap[1], Surface.SIDING, r, g, b)
-                if (gap[3] < y1) addSurfBox(x - 0.14f, gap[3], gap[0], x + 0.14f, y1, gap[1], Surface.SIDING, r, g, b)
-                addSurfBox(x - 0.17f, gap[2], gap[0] - 0.06f, x + 0.17f, gap[3], gap[0] + 0.05f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                addSurfBox(x - 0.17f, gap[2], gap[1] - 0.05f, x + 0.17f, gap[3], gap[1] + 0.06f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                addSurfBox(x - 0.18f, gap[3] - 0.06f, gap[0] - 0.06f, x + 0.18f, gap[3] + 0.06f, gap[1] + 0.06f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-                if (gap[2] > y0 + 0.1f) {
-                    addSurfBox(x - 0.20f, gap[2] - 0.06f, gap[0] - 0.08f, x + 0.20f, gap[2] + 0.04f, gap[1] + 0.08f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
+            fun trimOnZ(gp: FloatArray, x: Float) {
+                val a = gp[0]; val b2 = gp[1]; val sill = gp[2]; val top = gp[3]
+                trimBox(x - 0.19f, sill, a, x + 0.19f, top, a + 0.08f)
+                trimBox(x - 0.19f, sill, b2 - 0.08f, x + 0.19f, top, b2)
+                trimBox(x - 0.21f, top, a - 0.06f, x + 0.21f, top + 0.10f, b2 + 0.06f)
+                if (sill > 0f) {
+                    trimBox(x - 0.26f, sill - 0.07f, a - 0.08f, x + 0.26f, sill, b2 + 0.08f)
+                    val m = (a + b2) * 0.5f
+                    trimBox(x - 0.05f, sill, m - 0.025f, x + 0.05f, top, m + 0.025f)
+                    trimBox(x - 0.05f, (sill + top) * 0.5f - 0.025f, a, x + 0.05f, (sill + top) * 0.5f + 0.025f, b2)
                 }
-                cur = gap[1]
             }
-            if (cur < z1) addSurfBox(x - 0.14f, y0, cur, x + 0.14f, y1, z1, Surface.SIDING, r, g, b)
-        }
-
-        // Build a complete 2-story 1950s Nuketown house!
-        // isNorth = true -> Green House (Z: -16..-8, faces +Z, Garage on West X: -7.5..-2.5, Main house X: -2.5..+7.5)
-        // isNorth = false -> Yellow House (Z: +8..+16, faces -Z, Garage on East X: +2.5..+7.5, Main house X: -7.5..+2.5)
-        fun buildNuketownHouse(
-            isNorth: Boolean,
-            sr: Float, sg: Float, sb: Float,
-            roofR: Float, roofG: Float, roofB: Float,
-            brickR: Float, brickG: Float, brickB: Float
-        ) {
-            val zFront = if (isNorth) -8.0f else 8.0f
-            val zBack = if (isNorth) -16.0f else 16.0f
-            val zMin = min(zFront, zBack)
-            val zMax = max(zFront, zBack)
-            val zMid = (zMin + zMax) * 0.5f
-
-            val xGar0 = if (isNorth) -7.5f else 2.5f
-            val xGar1 = if (isNorth) -2.5f else 7.5f
-            val xMain0 = if (isNorth) -2.5f else -7.5f
-            val xMain1 = if (isNorth) 7.5f else 2.5f
-            val xGarOuter = if (isNorth) -7.5f else 7.5f
-            val xMainOuter = if (isNorth) 7.5f else -7.5f
-            val xDivider = if (isNorth) -2.5f else 2.5f
-            val dir = if (isNorth) 1f else -1f // +1 points toward street for North house, -1 for South house
-
-            // Brick foundation trim around exterior base
-            addSurfBox(-7.62f, 0f, zMin - 0.16f, 7.62f, 0.42f, zMin + 0.16f, Surface.BRICK, brickR, brickG, brickB, collide = false)
-            addSurfBox(-7.62f, 0f, zMax - 0.16f, 7.62f, 0.42f, zMax + 0.16f, Surface.BRICK, brickR, brickG, brickB, collide = false)
-            addSurfBox(-7.62f, 0f, zMin, -7.38f, 0.42f, zMax, Surface.BRICK, brickR, brickG, brickB, collide = false)
-            addSurfBox(7.38f, 0f, zMin, 7.62f, 0.42f, zMax, Surface.BRICK, brickR, brickG, brickB, collide = false)
-
-            // Interior ground floors: Concrete in Garage, Checkered 1950s tile in Kitchen (back half), Hardwood in Living Room (front half)
-            addSurfBox(xGar0 + 0.1f, 0f, zMin + 0.1f, xGar1 - 0.1f, 0.045f, zMax - 0.1f, Surface.CONCRETE_SLAB, 0.48f, 0.48f, 0.46f, collide = false)
-            if (isNorth) {
-                addSurfBox(xMain0 + 0.1f, 0f, zMin + 0.1f, xMain1 - 0.1f, 0.045f, zMid, Surface.CHECKER_TILE, 0.80f, 0.80f, 0.78f, collide = false)
-                addSurfBox(xMain0 + 0.1f, 0f, zMid, xMain1 - 0.1f, 0.045f, zMax - 0.1f, Surface.WOOD, 0.56f, 0.39f, 0.24f, collide = false)
-            } else {
-                addSurfBox(xMain0 + 0.1f, 0f, zMid, xMain1 - 0.1f, 0.045f, zMax - 0.1f, Surface.CHECKER_TILE, 0.80f, 0.80f, 0.78f, collide = false)
-                addSurfBox(xMain0 + 0.1f, 0f, zMin + 0.1f, xMain1 - 0.1f, 0.045f, zMid, Surface.WOOD, 0.56f, 0.39f, 0.24f, collide = false)
+            fun wallX(x0: Float, x1: Float, z: Float, trim: Boolean, sr: Float, sg: Float, sb: Float, vararg gaps: FloatArray) {
+                var cur = x0
+                for (gp in gaps.sortedBy { it[0] }) {
+                    if (gp[0] > cur) nk(cur, 0f, z - t, gp[0], h, z + t, surf, sr, sg, sb)
+                    if (gp[2] > 0f) nk(gp[0], 0f, z - t, gp[1], gp[2], z + t, surf, sr, sg, sb)
+                    nk(gp[0], gp[3], z - t, gp[1], h, z + t, surf, sr, sg, sb)
+                    if (trim) trimOnX(gp, z)
+                    cur = gp[1]
+                }
+                if (cur < x1) nk(cur, 0f, z - t, x1, h, z + t, surf, sr, sg, sb)
+            }
+            fun wallZ(a0: Float, a1: Float, x: Float, sr: Float, sg: Float, sb: Float, vararg gaps: FloatArray) {
+                var cur = a0
+                for (gp in gaps.sortedBy { it[0] }) {
+                    if (gp[0] > cur) nk(x - t, 0f, cur, x + t, h, gp[0], surf, sr, sg, sb)
+                    if (gp[2] > 0f) nk(x - t, 0f, gp[0], x + t, gp[2], gp[1], surf, sr, sg, sb)
+                    nk(x - t, gp[3], gp[0], x + t, h, gp[1], surf, sr, sg, sb)
+                    trimOnZ(gp, x)
+                    cur = gp[1]
+                }
+                if (cur < a1) nk(x - t, 0f, cur, x + t, h, a1, surf, sr, sg, sb)
             }
 
-            // Ground floor Front Wall (wide open Garage bay + Front Door + Large Bay Window)
-            val garDoor0 = xGar0 + 0.7f; val garDoor1 = xGar1 - 0.7f
-            val frontDoor0 = if (isNorth) 0.4f else -2.2f
-            val frontDoor1 = if (isNorth) 2.2f else -0.4f
-            val frontWin0 = if (isNorth) 3.4f else -6.2f
-            val frontWin1 = if (isNorth) 6.2f else -3.4f
-            sidingWallX(
-                -7.5f, 7.5f, zFront, 0f, 3.0f, sr, sg, sb,
-                floatArrayOf(garDoor0, garDoor1, 0f, 2.55f),
-                floatArrayOf(frontDoor0, frontDoor1, 0f, 2.45f),
-                floatArrayOf(frontWin0, frontWin1, 1.0f, 2.35f)
-            )
-            // Ground floor Back Wall (Garage back door + Kitchen back door + Back window)
-            val garBack0 = xGar0 + 1.5f; val garBack1 = xGar1 - 1.5f
-            val backDoor0 = if (isNorth) 0.5f else -2.3f
-            val backDoor1 = if (isNorth) 2.3f else -0.5f
-            val backWin0 = if (isNorth) 3.8f else -6.2f
-            val backWin1 = if (isNorth) 6.2f else -3.8f
-            sidingWallX(
-                -7.5f, 7.5f, zBack, 0f, 3.0f, sr, sg, sb,
-                floatArrayOf(garBack0, garBack1, 0f, 2.4f),
-                floatArrayOf(backDoor0, backDoor1, 0f, 2.45f),
-                floatArrayOf(backWin0, backWin1, 1.0f, 2.3f)
-            )
-            // Ground floor Side Walls (Garage outer wall + Main outer wall with side window)
-            sidingWallZ(zMin, zMax, xGarOuter, 0f, 3.0f, sr, sg, sb, floatArrayOf(zMid - 0.9f, zMid + 0.9f, 1.15f, 2.25f))
-            sidingWallZ(zMin, zMax, xMainOuter, 0f, 3.0f, sr, sg, sb, floatArrayOf(zMid - 1.1f, zMid + 1.1f, 1.0f, 2.3f))
-            // Interior wall between Garage and Main House (with wide interior connecting doorway)
-            sidingWallZ(zMin, zMax, xDivider, 0f, 3.0f, 0.86f, 0.84f, 0.78f, floatArrayOf(zMid - 1.0f, zMid + 1.0f, 0f, 2.4f))
-
-            // Garage flat roof over the 1-story garage wing (Y: 3.0..3.3) with crisp white fascia
-            addSurfBox(xGar0 - 0.35f, 2.95f, zMin - 0.35f, xGar1 + 0.1f, 3.30f, zMax + 0.35f, Surface.ROOF_SHINGLE, roofR, roofG, roofB)
-            addSurfBox(xGar0 - 0.40f, 2.95f, zMin - 0.40f, xGar1 + 0.12f, 3.12f, zMax + 0.40f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-
-            // Front Porch overhang & white columns
-            val porchZ0 = if (isNorth) zFront else zFront - 1.5f
-            val porchZ1 = if (isNorth) zFront + 1.5f else zFront
-            val px0 = if (isNorth) -0.1f else -2.7f
-            val px1 = if (isNorth) 2.7f else 0.1f
-            addSurfBox(px0, 0f, porchZ0, px1, 0.12f, porchZ1, Surface.CONCRETE_SLAB, 0.64f, 0.63f, 0.60f, collide = false)
-            addSurfBox(px0 - 0.1f, 2.75f, porchZ0, px1 + 0.1f, 2.96f, porchZ1, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-            val colZ = if (isNorth) porchZ1 - 0.18f else porchZ0 + 0.18f
-            addSurfBox(px0 + 0.08f, 0.12f, colZ - 0.09f, px0 + 0.26f, 2.76f, colZ + 0.09f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-            addSurfBox(px1 - 0.26f, 0.12f, colZ - 0.09f, px1 - 0.08f, 2.76f, colZ + 0.09f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-
-            // INDOOR WOODEN STAIRCASE (smoothly rises from Y=0.0 to Y=3.0 into 2nd floor!)
-            val stX0 = if (isNorth) -2.25f else 0.45f
-            val stX1 = if (isNorth) -0.45f else 2.25f
-            if (isNorth) {
-                // Starts near back (-14.8) at Y=0, climbs toward front (-9.2) to Y=3.0
-                addWalkableRamp(Ramp(stX0, stX1, -14.8f, -9.2f, 0f, 3.0f, 1), 0f, 0.54f, 0.38f, 0.22f, Surface.WOOD)
-            } else {
-                // Starts near back (+14.8) at Y=0, climbs toward front (+9.2) to Y=3.0
-                addWalkableRamp(Ramp(stX0, stX1, 9.2f, 14.8f, 3.0f, 0f, 1), 0f, 0.54f, 0.38f, 0.22f, Surface.WOOD)
+            wallX(-7f, 7f, frontZ, true, r, g, b, door(-4.2f, -3.0f), window(-1.8f, -0.4f), door(2.2f, 3.4f), window(4.6f, 6.0f))
+            wallX(-7f, 7f, backZ, true, r, g, b, door(-0.6f, 0.6f), window(-5.5f, -4.1f), window(4.1f, 5.5f))
+            val win = floatArrayOf(mid - 0.7f, mid + 0.7f, 1.0f, 2.2f)
+            wallZ(z0, z1, -7f, r, g, b, win)
+            wallZ(z0, z1, 7f, r, g, b, win)
+            // Plastered partition with two doorways.
+            var cur = -7f
+            for (gp in listOf(door(-1.0f, 0.2f), door(4.0f, 5.2f))) {
+                if (gp[0] > cur) nk(cur, 0f, mid - 0.1f, gp[0], h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
+                nk(gp[0], gp[3], mid - 0.1f, gp[1], h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
+                cur = gp[1]
             }
+            nk(cur, 0f, mid - 0.1f, 7f, h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
 
-            // SECOND FLOOR SLAB (Main house footprint X: xMain0..xMain1, with stairwell cutout!)
-            val floorY0 = 2.82f; val floorY1 = 3.0f
-            if (isNorth) {
-                // Right side of stairwell (X: -0.45..7.5, full Z: -16..-8)
-                addSurfBox(-0.45f, floorY0, zMin, 7.5f, floorY1, zMax, Surface.WOOD, 0.52f, 0.37f, 0.23f, tag = "floor")
-                // Front landing at top of stairs (X: -2.5..-0.45, Z: -9.2..-8.0)
-                addSurfBox(-2.5f, floorY0, -9.2f, -0.45f, floorY1, -8.0f, Surface.WOOD, 0.52f, 0.37f, 0.23f, tag = "floor")
-            } else {
-                // Left side of stairwell (X: -7.5..+0.45, full Z: 8..16)
-                addSurfBox(-7.5f, floorY0, zMin, 0.45f, floorY1, zMax, Surface.WOOD, 0.52f, 0.37f, 0.23f, tag = "floor")
-                // Front landing at top of stairs (X: 0.45..2.5, Z: 8.0..9.2)
-                addSurfBox(0.45f, floorY0, 8.0f, 2.5f, floorY1, 9.2f, Surface.WOOD, 0.52f, 0.37f, 0.23f, tag = "floor")
-            }
+            // Foundation, corner boards, ceiling and floor.
+            for (zf in floatArrayOf(z0, z1)) nk(-7.22f, 0f, zf - 0.2f, 7.22f, 0.35f, zf + 0.14f, Surface.CONCRETE_WALL, 0.52f, 0.51f, 0.48f, false)
+            for (xf in floatArrayOf(-7f, 7f)) nk(xf - 0.2f, 0f, z0, xf + 0.2f, 0.35f, z1, Surface.CONCRETE_WALL, 0.52f, 0.51f, 0.48f, false)
+            for (xf in floatArrayOf(-7f, 7f)) for (zf in floatArrayOf(z0, z1)) trimBox(xf - 0.19f, 0f, zf - 0.19f, xf + 0.19f, h, zf + 0.19f)
+            nk(-6.84f, 0f, z0 + 0.16f, 6.84f, 0.03f, z1 - 0.16f, Surface.WOOD, 0.46f, 0.31f, 0.19f, false)
+            nk(-6.85f, 3.08f, z0 + 0.15f, 6.85f, 3.2f, z1 - 0.15f, Surface.PLAIN, 0.80f, 0.79f, 0.75f, false)
 
-            // SECOND FLOOR WALLS (Y: 3.0..5.7) — Iconic COD Sniper Bedroom!
-            val snipe0 = if (isNorth) 1.4f else -5.2f
-            val snipe1 = if (isNorth) 5.2f else -1.4f
-            // Front 2nd-floor wall with wide iconic Sniper Window overlooking mid & opposite house!
-            sidingWallX(xMain0, xMain1, zFront, 3.0f, 5.7f, sr, sg, sb, floatArrayOf(snipe0, snipe1, 3.95f, 5.25f))
-            // Back 2nd-floor wall with open Balcony Doorway!
-            val balcDoor0 = if (isNorth) 2.2f else -4.2f
-            val balcDoor1 = if (isNorth) 4.2f else -2.2f
-            sidingWallX(xMain0, xMain1, zBack, 3.0f, 5.7f, sr, sg, sb, floatArrayOf(balcDoor0, balcDoor1, 3.0f, 5.25f))
-            // 2nd floor side walls
-            sidingWallZ(zMin, zMax, xDivider, 3.0f, 5.7f, sr, sg, sb)
-            sidingWallZ(zMin, zMax, xMainOuter, 3.0f, 5.7f, sr, sg, sb, floatArrayOf(zMid - 0.9f, zMid + 0.9f, 4.0f, 5.15f))
-
-            // SECOND FLOOR REAR BALCONY OVERLOOKING BACKYARD (jump down directly into spawn!)
-            val bZ0 = if (isNorth) zBack - 2.0f else zBack
-            val bZ1 = if (isNorth) zBack else zBack + 2.0f
-            val bX0 = if (isNorth) 1.0f else -6.4f
-            val bX1 = if (isNorth) 6.4f else -1.0f
-            addSurfBox(bX0, 2.82f, bZ0, bX1, 3.0f, bZ1, Surface.WOOD, 0.56f, 0.42f, 0.28f, tag = "floor")
-            // White wooden balcony railings (low enough to shoot & jump over, open on one side)
-            val railZ = if (isNorth) bZ0 + 0.08f else bZ1 - 0.08f
-            addSurfBox(bX0, 3.0f, railZ - 0.07f, bX1, 3.95f, railZ + 0.07f, Surface.PLAIN, 0.90f, 0.90f, 0.87f, collide = true)
-            // Balcony support posts down to backyard
-            addSurfBox(bX0 + 0.08f, 0f, railZ - 0.09f, bX0 + 0.26f, 2.84f, railZ + 0.09f, Surface.PLAIN, 0.88f, 0.88f, 0.85f, collide = false)
-            addSurfBox(bX1 - 0.26f, 0f, railZ - 0.09f, bX1 - 0.08f, 2.84f, railZ + 0.09f, Surface.PLAIN, 0.88f, 0.88f, 0.85f, collide = false)
-
-            // PITCHED GABLED ASPHALT-SHINGLE ROOF + RED BRICK CHIMNEY
+            // Pitched roof. The flat collider is what soldiers and bullets meet; the slopes are for the eye.
+            colliders.add(AABB(-7.4f, 3.2f, z0 - 0.4f, 7.4f, 3.45f, z1 + 0.4f, "roof"))
             batch.surface = Surface.ROOF_SHINGLE
-            batch.addGableRoof(
-                xMain0 - 0.45f, zMin - 0.45f, xMain1 + 0.45f, zMax + 0.45f,
-                5.70f, 7.55f, roofR, roofG, roofB,
-                sr, sg, sb
-            )
+            batch.addRamp(Ramp(-7.6f, 7.6f, z0 - 0.7f, mid, 3.0f, 5.4f, 1), 3.0f, rr, rg, rb)
+            batch.addRamp(Ramp(-7.6f, 7.6f, mid, z1 + 0.7f, 5.4f, 3.0f, 1), 3.0f, rr, rg, rb)
             batch.surface = Surface.PLAIN
-            // White eave fascia boards
-            addSurfBox(xMain0 - 0.48f, 5.58f, zMin - 0.48f, xMain1 + 0.48f, 5.74f, zMin - 0.34f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-            addSurfBox(xMain0 - 0.48f, 5.58f, zMax + 0.34f, xMain1 + 0.48f, 5.74f, zMax + 0.48f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-            // Classic Red Brick Chimney on outer wall (iconic Nuketown chimney!)
-            val chimX0 = if (isNorth) xMainOuter - 0.2f else xMainOuter - 0.7f
-            val chimX1 = if (isNorth) xMainOuter + 0.7f else xMainOuter + 0.2f
-            addSurfBox(chimX0, 0f, zMid + 1.4f, chimX1, 8.2f, zMid + 2.5f, Surface.BRICK, 0.56f, 0.24f, 0.18f, collide = true)
+            nk(-7.6f, 5.38f, mid - 0.1f, 7.6f, 5.5f, mid + 0.1f, Surface.ROOF_SHINGLE, rr * 0.8f, rg * 0.8f, rb * 0.8f, false)
+            trimBox(-7.6f, 2.95f, z0 - 0.74f, 7.6f, 3.25f, z0 - 0.62f)
+            trimBox(-7.6f, 2.95f, z1 + 0.62f, 7.6f, 3.25f, z1 + 0.74f)
+            nk(4.3f, 3.2f, mid - 0.45f, 5.2f, 6.4f, mid + 0.45f, Surface.BRICK, 0.50f, 0.26f, 0.19f, false)
+            nk(4.2f, 6.4f, mid - 0.55f, 5.3f, 6.55f, mid + 0.55f, Surface.CONCRETE_WALL, 0.55f, 0.54f, 0.5f, false)
 
-            // Corner white vertical trim boards on house exterior
-            for (cx in floatArrayOf(-7.52f, 7.52f)) {
-                for (cz in floatArrayOf(zMin, zMax)) {
-                    val hTop = if ((isNorth && cx < 0f) || (!isNorth && cx > 0f)) 3.0f else 5.7f
-                    addSurfBox(cx - 0.16f, 0.42f, cz - 0.16f, cx + 0.16f, hTop, cz + 0.16f, Surface.PLAIN, 0.92f, 0.92f, 0.90f, collide = false)
-                }
+            // Front steps and little roofs over each door.
+            for (dx in floatArrayOf(-3.6f, 2.8f)) {
+                val a = frontZ - dir * 0.15f; val c = frontZ - dir * 1.3f
+                nk(dx - 0.85f, 0f, min(a, c), dx + 0.85f, 0.14f, max(a, c), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
+                val aa = frontZ - dir * 0.1f; val cc = frontZ - dir * 1.6f
+                nk(dx - 0.95f, 2.65f, min(aa, cc), dx + 0.95f, 2.76f, max(aa, cc), Surface.ROOF_SHINGLE, rr, rg, rb, false)
+                for (px in floatArrayOf(dx - 0.85f, dx + 0.75f)) trimBox(px, 0f, cc - 0.05f - 0.0f, px + 0.1f, 2.65f, cc + 0.05f)
             }
 
-            // INTERIOR 1950s PROPS (Kitchen counter, pastel fridge, living room sofa & retro TV, 2nd floor bed)
-            val kZ0 = if (isNorth) zMin + 0.25f else zMax - 1.15f
-            val kZ1 = if (isNorth) zMin + 1.15f else zMax - 0.25f
-            val kX0 = if (isNorth) 3.6f else -6.4f
-            val kX1 = if (isNorth) 6.4f else -3.6f
-            // Kitchen counter + pastel mint/cream 1950s fridge
-            addSurfBox(kX0, 0.04f, kZ0, kX1, 0.92f, kZ1, Surface.WOOD, 0.78f, 0.74f, 0.66f, collide = true)
-            val frX0 = if (isNorth) 6.45f else -7.35f
-            val frX1 = if (isNorth) 7.35f else -6.45f
-            addSurfBox(frX0, 0.04f, kZ0, frX1, 1.85f, kZ1, Surface.VEHICLE_PAINT, 0.76f, 0.88f, 0.84f, collide = true)
-            // Living room retro console TV by outer wall
-            val tvX0 = if (isNorth) 6.55f else -7.30f
-            val tvX1 = if (isNorth) 7.30f else -6.55f
-            addSurfBox(tvX0, 0.04f, zFront - dir * 1.9f - 0.45f, tvX1, 0.88f, zFront - dir * 1.9f + 0.45f, Surface.WOOD, 0.40f, 0.26f, 0.16f, collide = true)
-            // 2nd floor bedroom bed (against side wall away from sniper window)
-            val bedX0 = if (isNorth) 5.5f else -7.2f
-            val bedX1 = if (isNorth) 7.2f else -5.5f
-            addSurfBox(bedX0, 3.0f, zMid - 1.2f, bedX1, 3.62f, zMid + 0.9f, Surface.PLAIN, 0.72f, 0.28f, 0.26f, collide = true)
+            // Furniture. Front room is the lounge, back room the kitchen and bedroom.
+            fun fbox(xa: Float, xb: Float, da: Float, db: Float, y0: Float, y1: Float, surf2: Int, fr2: Float, fg2: Float, fb2: Float) =
+                nk(xa, y0, min(zz(da), zz(db)), xb, y1, max(zz(da), zz(db)), surf2, fr2, fg2, fb2)
+            fbox(-6.85f, -5.85f, 0.8f, 2.9f, 0f, 0.55f, Surface.PLAIN, 0.22f, 0.27f, 0.36f)       // sofa seat
+            fbox(-6.85f, -6.4f, 0.8f, 2.9f, 0.55f, 1.0f, Surface.PLAIN, 0.20f, 0.25f, 0.33f)      // sofa back
+            fbox(-2.0f, -0.8f, 1.2f, 2.2f, 0f, 0.5f, Surface.WOOD, 0.38f, 0.26f, 0.16f)           // coffee table
+            fbox(5.4f, 6.8f, 0.5f, 1.2f, 0f, 1.1f, Surface.WOOD, 0.34f, 0.23f, 0.14f)             // cabinet
+            fbox(1.0f, 6.0f, 6.3f, 6.85f, 0f, 0.95f, Surface.WOOD, 0.62f, 0.60f, 0.55f)           // kitchen counter
+            fbox(1.5f, 4.5f, 4.7f, 5.3f, 0f, 0.95f, Surface.WOOD, 0.58f, 0.56f, 0.51f)            // island
+            fbox(-6.8f, -4.6f, 4.0f, 6.0f, 0f, 0.6f, Surface.PLAIN, 0.60f, 0.58f, 0.52f)          // bed
+            fbox(-3.6f, -2.4f, 6.3f, 6.85f, 0f, 2.0f, Surface.WOOD, 0.33f, 0.22f, 0.13f)          // wardrobe
         }
+        house(-6.5f, -13.5f, Surface.SIDING, 0.80f, 0.74f, 0.55f, 0.24f, 0.21f, 0.20f)   // north: cream clapboard
+        house(6.5f, 13.5f, Surface.BRICK, 0.56f, 0.28f, 0.21f, 0.20f, 0.20f, 0.22f)      // south: red brick
 
-        // NORTH HOUSE: 1950s Mint / Turquoise Green House
-        buildNuketownHouse(
-            isNorth = true,
-            sr = 0.36f, sg = 0.60f, sb = 0.52f,
-            roofR = 0.24f, roofG = 0.22f, roofB = 0.21f,
-            brickR = 0.56f, brickG = 0.28f, brickB = 0.22f
-        )
+        nkBus(0f, 0f)
+        nkCar(-11.5f, -2.1f, true, 0.62f, 0.08f, 0.08f)
+        nkCar(11.0f, 2.0f, true, 0.12f, 0.22f, 0.45f)
+        nkCar(-18.0f, 2.1f, true, 0.82f, 0.82f, 0.80f)
+        nkCar(18.5f, -2.2f, true, 0.12f, 0.30f, 0.20f)
+        nkCar(8.9f, 8.6f, false, 0.58f, 0.60f, 0.62f)
+        nkCar(-8.9f, -8.6f, false, 0.07f, 0.07f, 0.08f)
 
-        // SOUTH HOUSE: 1950s Mustard / Warm Yellow House
-        buildNuketownHouse(
-            isNorth = false,
-            sr = 0.82f, sg = 0.68f, sb = 0.26f,
-            roofR = 0.32f, roofG = 0.26f, roofB = 0.22f,
-            brickR = 0.66f, brickG = 0.54f, brickB = 0.40f
-        )
-
-        // 5. ICONIC WALKABLE YELLOW SCHOOL BUS (Center-West of street: X -9.5..-1.2, Z -1.55..+1.35)
-        run {
-            val bx0 = -9.5f; val bx1 = -1.2f
-            val bz0 = -1.55f; val bz1 = 1.35f
-            val hoodX0 = -11.1f
-            // Bus chassis floor (walkable at Y=0.45 with smooth step-up!)
-            addSurfBox(bx0, 0.25f, bz0, bx1, 0.46f, bz1, Surface.STEEL_DECK, 0.22f, 0.22f, 0.23f, collide = true, tag = "floor")
-            // Front engine hood & chrome grille (facing West -X)
-            addSurfBox(hoodX0, 0.32f, bz0 + 0.25f, bx0, 1.55f, bz1 - 0.25f, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            addSurfBox(hoodX0 - 0.06f, 0.45f, bz0 + 0.45f, hoodX0 + 0.02f, 1.35f, bz1 - 0.45f, Surface.STEEL_DECK, 0.72f, 0.74f, 0.76f, collide = false)
-            // Chrome front & rear bumpers
-            addSurfBox(hoodX0 - 0.18f, 0.26f, bz0 + 0.08f, hoodX0, 0.50f, bz1 - 0.08f, Surface.STEEL_DECK, 0.68f, 0.70f, 0.72f, collide = false)
-            addSurfBox(bx1, 0.26f, bz0 + 0.08f, bx1 + 0.16f, 0.50f, bz1 - 0.08f, Surface.STEEL_DECK, 0.68f, 0.70f, 0.72f, collide = false)
-            // Lower yellow bus body sides (leaving wide front & rear walkable doorways!)
-            // North side (-Z): solid middle from -7.6 to -2.8, open doorways at ends (-9.5..-7.6 and -2.8..-1.2)
-            addSurfBox(-7.6f, 0.46f, bz0, -2.8f, 1.52f, bz0 + 0.16f, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            // South side (+Z): solid middle from -7.6 to -2.8, open doorways at ends
-            addSurfBox(-7.6f, 0.46f, bz1 - 0.16f, -2.8f, 1.52f, bz1, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            // Black iconic school-bus rub-rails along both sides
-            addSurfBox(-7.62f, 0.85f, bz0 - 0.03f, -2.78f, 0.98f, bz0 + 0.02f, Surface.PLAIN, 0.08f, 0.08f, 0.09f, collide = false)
-            addSurfBox(-7.62f, 1.30f, bz0 - 0.03f, -2.78f, 1.43f, bz0 + 0.02f, Surface.PLAIN, 0.08f, 0.08f, 0.09f, collide = false)
-            addSurfBox(-7.62f, 0.85f, bz1 - 0.02f, -2.78f, 0.98f, bz1 + 0.03f, Surface.PLAIN, 0.08f, 0.08f, 0.09f, collide = false)
-            addSurfBox(-7.62f, 1.30f, bz1 - 0.02f, -2.78f, 1.43f, bz1 + 0.03f, Surface.PLAIN, 0.08f, 0.08f, 0.09f, collide = false)
-            // Front windshield bulkhead & rear bulkhead (with open shoot-through rear window)
-            addSurfBox(bx0, 0.46f, bz0, bx0 + 0.18f, 1.55f, bz1, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            addSurfBox(bx0, 1.55f, bz0 + 0.15f, bx0 + 0.12f, 2.45f, bz1 - 0.15f, Surface.GLASS, 0.12f, 0.22f, 0.30f, collide = true)
-            addSurfBox(bx1 - 0.18f, 0.46f, bz0, bx1, 1.52f, bz1, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            // Window pillars along bus sides (leaving open shootable window bays!)
-            for (px in floatArrayOf(-9.45f, -7.55f, -5.2f, -2.85f, -1.25f)) {
-                addSurfBox(px - 0.09f, 1.50f, bz0, px + 0.09f, 2.55f, bz0 + 0.16f, Surface.VEHICLE_PAINT, 0.86f, 0.64f, 0.08f, collide = false)
-                addSurfBox(px - 0.09f, 1.50f, bz1 - 0.16f, px + 0.09f, 2.55f, bz1, Surface.VEHICLE_PAINT, 0.86f, 0.64f, 0.08f, collide = false)
-            }
-            // Bus roof (iconic white/cream top with yellow upper fascia & emergency roof hatch)
-            addSurfBox(bx0, 2.52f, bz0, bx1, 2.74f, bz1, Surface.VEHICLE_PAINT, 0.88f, 0.66f, 0.08f, collide = true)
-            addSurfBox(bx0 + 0.15f, 2.74f, bz0 + 0.15f, bx1 - 0.15f, 2.86f, bz1 - 0.15f, Surface.PLAIN, 0.90f, 0.89f, 0.85f, collide = false)
-            addSurfBox(-5.8f, 2.86f, -0.45f, -4.6f, 2.98f, 0.25f, Surface.PLAIN, 0.82f, 0.82f, 0.80f, collide = false)
-            // Round black tires (4 wheels)
-            batch.surface = Surface.PLAIN
-            for (wx in floatArrayOf(-9.9f, -2.6f)) {
-                batch.addWheelZ(wx, 0.45f, bz0 - 0.04f, 0.45f, 0.16f)
-                batch.addWheelZ(wx, 0.45f, bz1 + 0.04f, 0.45f, 0.16f)
-            }
+        nkHedge(-6.9f, 4.9f, -5.1f, 5.9f); nkHedge(4.4f, 4.9f, 6.9f, 5.9f)
+        nkHedge(-6.9f, -5.9f, -5.1f, -4.9f); nkHedge(4.4f, -5.9f, 6.9f, -4.9f)
+        nkPicket(10.5f, 8.4f, 15.5f, 8.4f); nkPicket(-15.5f, -8.4f, -10.5f, -8.4f)
+        nkPicket(-15.5f, 8.4f, -10.5f, 8.4f); nkPicket(10.5f, -8.4f, 15.5f, -8.4f)
+        for ((x0, z0) in listOf(-21f to -8.6f, 16f to 8.1f, -21f to 8.1f, 16f to -8.6f)) {
+            nk(x0, 0f, z0, x0 + 5f, 0.95f, z0 + 0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
+            nk(x0 - 0.05f, 0.95f, z0 - 0.05f, x0 + 5.05f, 1.03f, z0 + 0.55f, Surface.CONCRETE_WALL, 0.60f, 0.59f, 0.56f, false)
         }
+        for ((x, z) in listOf(-13f to -12.5f, 13f to 12.5f, -13f to 12.5f, 13f to -12.5f, -21f to 7f, 21f to -7f, -9.5f to -19.5f, 9.5f to 19.5f, -4.5f to 17f, 4.5f to -17f)) nkTree(x, z)
+        nkLamp(-12f, -4.9f); nkLamp(12f, 4.9f); nkLamp(-20f, 4.9f); nkLamp(20f, -4.9f)
+        nkShed(-22.6f, -16.1f, -19.4f, -12.9f); nkShed(19.4f, 12.9f, 22.6f, 16.1f)
 
-        // 6. ICONIC 1950s RED & WHITE MOVING TRUCK (Center-East of street: X +1.8..+10.4, Z -1.35..+1.55)
-        run {
-            val cabX0 = 1.8f; val cabX1 = 4.0f
-            val trX0 = 4.1f; val trX1 = 10.4f
-            val tz0 = -1.35f; val tz1 = 1.55f
-            // 1950s Red Peterbilt COE Truck Cab (glossy red enamel + tinted windshield + chrome grille)
-            addSurfBox(cabX0, 0.35f, tz0 + 0.10f, cabX1, 2.48f, tz1 - 0.10f, Surface.VEHICLE_PAINT, 0.72f, 0.13f, 0.11f, collide = true)
-            addSurfBox(cabX0 - 0.04f, 1.48f, tz0 + 0.28f, cabX0 + 0.08f, 2.24f, tz1 - 0.28f, Surface.GLASS, 0.12f, 0.20f, 0.28f, collide = false)
-            addSurfBox(cabX0 - 0.06f, 0.55f, tz0 + 0.45f, cabX0 + 0.02f, 1.25f, tz1 - 0.45f, Surface.STEEL_DECK, 0.76f, 0.78f, 0.80f, collide = false)
-            addSurfBox(cabX0 - 0.16f, 0.30f, tz0 + 0.06f, cabX0, 0.52f, tz1 - 0.06f, Surface.STEEL_DECK, 0.70f, 0.72f, 0.74f, collide = false)
-            // Walkable Open White/Cream Moving Trailer (floor at Y=0.55, rear ramp up into trailer!)
-            addSurfBox(trX0, 0.35f, tz0, trX1, 0.56f, tz1, Surface.WOOD, 0.62f, 0.48f, 0.32f, collide = true, tag = "floor")
-            addWalkableRamp(Ramp(trX1, trX1 + 1.6f, tz0 + 0.25f, tz1 - 0.25f, 0.56f, 0f, 0), 0f, 0.52f, 0.52f, 0.50f, Surface.STEEL_DECK)
-            // Front wall & roof of trailer + side walls with iconic wide open side-door cutout on North/South!
-            addSurfBox(trX0, 0.56f, tz0, trX0 + 0.18f, 2.85f, tz1, Surface.VEHICLE_PAINT, 0.88f, 0.86f, 0.82f, collide = true)
-            addSurfBox(trX0, 2.75f, tz0, trX1, 2.95f, tz1, Surface.VEHICLE_PAINT, 0.88f, 0.86f, 0.82f, collide = true)
-            // North trailer wall (closed front half, open back half for shooting/exiting)
-            addSurfBox(trX0, 0.56f, tz0, trX0 + 3.4f, 2.75f, tz0 + 0.15f, Surface.VEHICLE_PAINT, 0.88f, 0.86f, 0.82f, collide = true)
-            // South trailer wall (closed back half, open front half)
-            addSurfBox(trX0 + 2.8f, 0.56f, tz1 - 0.15f, trX1, 2.75f, tz1, Surface.VEHICLE_PAINT, 0.88f, 0.86f, 0.82f, collide = true)
-            // Red accent stripe along trailer sides
-            addSurfBox(trX0, 1.35f, tz0 - 0.02f, trX0 + 3.4f, 1.56f, tz0 + 0.02f, Surface.VEHICLE_PAINT, 0.72f, 0.13f, 0.11f, collide = false)
-            addSurfBox(trX0 + 2.8f, 1.35f, tz1 - 0.02f, trX1, 1.56f, tz1 + 0.02f, Surface.VEHICLE_PAINT, 0.72f, 0.13f, 0.11f, collide = false)
-            // Moving boxes inside trailer for tactical cover
-            addSurfBox(trX0 + 0.4f, 0.56f, tz0 + 0.35f, trX0 + 1.5f, 1.55f, tz0 + 1.35f, Surface.WOOD, 0.68f, 0.52f, 0.32f, collide = true)
-            // Truck wheels
-            batch.surface = Surface.PLAIN
-            for (wx in floatArrayOf(2.8f, 8.6f, 9.5f)) {
-                batch.addWheelZ(wx, 0.46f, tz0 - 0.04f, 0.46f, 0.16f)
-                batch.addWheelZ(wx, 0.46f, tz1 + 0.04f, 0.46f, 0.16f)
-            }
-        }
+        addCrate(-14.5f, 0f, -16.5f, 15f); addCrate(14.5f, 0f, 16.5f, -25f)
+        addCrate(-16.5f, 0f, 16.0f, 40f); addCrate(16.5f, 0f, -16.0f, -10f)
 
-        // 7. MILITARY OLIVE-DRAB JEEP (West-mid cover in front of Bus: X -15.4..-12.0, Z -2.8..-0.8)
-        run {
-            val jx0 = -15.4f; val jx1 = -12.0f; val jz0 = -2.8f; val jz1 = -0.8f
-            addSurfBox(jx0, 0.32f, jz0, jx1, 1.18f, jz1, Surface.VEHICLE_PAINT, 0.28f, 0.34f, 0.22f, collide = true)
-            addSurfBox(jx0 + 1.1f, 1.18f, jz0 + 0.12f, jx0 + 1.35f, 1.78f, jz1 - 0.12f, Surface.GLASS, 0.14f, 0.22f, 0.26f, collide = true)
-            addSurfBox(jx0 + 1.35f, 1.18f, jz0 + 0.08f, jx1 - 0.1f, 1.38f, jz1 - 0.08f, Surface.PLAIN, 0.24f, 0.28f, 0.20f, collide = false)
-            batch.surface = Surface.PLAIN
-            for (wx in floatArrayOf(jx0 + 0.65f, jx1 - 0.65f)) {
-                batch.addWheelZ(wx, 0.36f, jz0 - 0.04f, 0.36f, 0.13f)
-                batch.addWheelZ(wx, 0.36f, jz1 + 0.04f, 0.36f, 0.13f)
-            }
-        }
-
-        // 8. 1950s CLASSIC TURQUOISE SEDAN (West cul-de-sac in front of Pink House: X -21.2..-17.0, Z +1.0..+3.1)
-        run {
-            val cx0 = -21.2f; val cx1 = -17.0f; val cz0 = 1.0f; val cz1 = 3.1f
-            addSurfBox(cx0, 0.28f, cz0, cx1, 1.02f, cz1, Surface.VEHICLE_PAINT, 0.26f, 0.62f, 0.64f, collide = true)
-            addSurfBox(cx0 + 1.0f, 1.02f, cz0 + 0.14f, cx1 - 1.1f, 1.58f, cz1 - 0.14f, Surface.VEHICLE_PAINT, 0.88f, 0.87f, 0.84f, collide = true)
-            addSurfBox(cx0 + 1.08f, 1.06f, cz0 + 0.10f, cx1 - 1.18f, 1.50f, cz1 - 0.10f, Surface.GLASS, 0.14f, 0.24f, 0.32f, collide = false)
-            batch.surface = Surface.PLAIN
-            for (wx in floatArrayOf(cx0 + 0.85f, cx1 - 0.85f)) {
-                batch.addWheelZ(wx, 0.34f, cz0 - 0.03f, 0.34f, 0.12f)
-                batch.addWheelZ(wx, 0.34f, cz1 + 0.03f, 0.34f, 0.12f)
-            }
-        }
-
-        // 9. "WELCOME TO NUKETOWN" BILLBOARD SIGN + POPULATION COUNTER & DOOMSDAY CLOCK (East lawn)
-        run {
-            val sx0 = 13.0f; val sx1 = 16.4f; val sz = -6.6f
-            // Twin timber posts
-            addSurfBox(sx0 + 0.3f, 0f, sz - 0.12f, sx0 + 0.52f, 3.3f, sz + 0.12f, Surface.WOOD, 0.44f, 0.32f, 0.20f, collide = true)
-            addSurfBox(sx1 - 0.52f, 0f, sz - 0.12f, sx1 - 0.3f, 3.3f, sz + 0.12f, Surface.WOOD, 0.44f, 0.32f, 0.20f, collide = true)
-            // Retro 1950s pastel-blue & cream signboard
-            addSurfBox(sx0, 1.35f, sz - 0.16f, sx1, 3.15f, sz + 0.16f, Surface.PLAIN, 0.28f, 0.58f, 0.76f, collide = true)
-            addSurfBox(sx0 + 0.14f, 1.50f, sz - 0.19f, sx1 - 0.14f, 2.95f, sz + 0.19f, Surface.PLAIN, 0.92f, 0.90f, 0.84f, collide = false)
-            // Red-and-gold retro top crest
-            addSurfBox(sx0 + 0.35f, 3.15f, sz - 0.14f, sx1 - 0.35f, 3.55f, sz + 0.14f, Surface.VEHICLE_PAINT, 0.78f, 0.18f, 0.15f, collide = false)
-            // Population Counter dark flip-digit plaque at bottom of sign
-            addSurfBox(sx0 + 0.9f, 1.58f, sz - 0.22f, sx1 - 0.9f, 2.02f, sz + 0.22f, Surface.PLAIN, 0.12f, 0.13f, 0.15f, collide = false)
-            // Brick planter box at base of sign
-            addSurfBox(sx0 - 0.2f, 0f, sz - 0.55f, sx1 + 0.2f, 0.48f, sz + 0.55f, Surface.BRICK, 0.58f, 0.28f, 0.22f, collide = true)
-        }
-
-        // 10. EAST ROADBLOCK BARRICADE (Closing the East street vista)
-        for (i in 0..2) {
-            val bz = -3.4f + i * 3.4f
-            addSurfBox(21.5f, 0f, bz - 1.2f, 22.3f, 1.15f, bz + 1.2f, Surface.CONCRETE_SLAB, 0.62f, 0.61f, 0.58f, collide = true)
-            addSurfBox(21.45f, 0.75f, bz - 1.22f, 22.35f, 1.08f, bz + 1.22f, Surface.PLAIN, 0.86f, 0.66f, 0.10f, collide = false)
-        }
-        // Wooden test-site sawhorse barricade behind
-        addSurfBox(24.1f, 0f, -5.0f, 24.7f, 1.35f, 5.0f, Surface.WOOD, 0.78f, 0.62f, 0.16f, collide = true)
-
-        // 11. BACKYARD LANDMARKS (1:1 COD Nuketown Spawns!)
-        // NORTH BACKYARD (Green House Spawn): Concrete Fallout Shelter / Bunker Hatch + Garden Bed
-        addSurfBox(-13.2f, 0f, -23.0f, -8.8f, 0.95f, -19.2f, Surface.CONCRETE_SLAB, 0.52f, 0.52f, 0.50f, collide = true)
-        addSurfBox(-12.4f, 0.95f, -22.2f, -9.6f, 1.15f, -20.0f, Surface.STEEL_DECK, 0.34f, 0.38f, 0.36f, collide = true)
-        // North backyard wooden garden bed & green bushes
-        addSurfBox(8.5f, 0f, -22.5f, 14.5f, 0.42f, -19.5f, Surface.WOOD, 0.48f, 0.34f, 0.22f, collide = true)
-        addSurfBox(8.7f, 0.42f, -22.3f, 14.3f, 0.95f, -19.7f, Surface.GRASS, 0.20f, 0.46f, 0.16f, collide = false)
-
-        // SOUTH BACKYARD (Yellow House Spawn): Wooden Tool Shed + 1950s Red/White Swing Set + Picnic Table
-        run {
-            // Wooden Tool Shed (X: +8.8..+12.8, Z: +19.2..+22.8, open door facing -Z)
-            val shX0 = 8.8f; val shX1 = 12.8f; val shZ0 = 19.2f; val shZ1 = 22.8f
-            addSurfBox(shX0, 0f, shZ1 - 0.16f, shX1, 2.3f, shZ1, Surface.WOOD, 0.58f, 0.44f, 0.28f, collide = true)
-            addSurfBox(shX0, 0f, shZ0, shX0 + 0.16f, 2.3f, shZ1, Surface.WOOD, 0.58f, 0.44f, 0.28f, collide = true)
-            addSurfBox(shX1 - 0.16f, 0f, shZ0, shX1, 2.3f, shZ1, Surface.WOOD, 0.58f, 0.44f, 0.28f, collide = true)
-            addSurfBox(shX0, 0f, shZ0, shX0 + 1.2f, 2.3f, shZ0 + 0.16f, Surface.WOOD, 0.58f, 0.44f, 0.28f, collide = true)
-            addSurfBox(shX1 - 1.2f, 0f, shZ0, shX1, 2.3f, shZ0 + 0.16f, Surface.WOOD, 0.58f, 0.44f, 0.28f, collide = true)
-            batch.surface = Surface.ROOF_SHINGLE
-            batch.addGableRoof(shX0 - 0.2f, shZ0 - 0.2f, shX1 + 0.2f, shZ1 + 0.2f, 2.3f, 3.05f, 0.30f, 0.25f, 0.22f, 0.56f, 0.42f, 0.26f)
-            batch.surface = Surface.PLAIN
-        }
-        // 1950s Backyard Swing Set (X: -12.5..-8.5, Z: +20.2..+21.4)
-        addSurfBox(-12.5f, 0f, 20.2f, -12.32f, 2.5f, 20.38f, Surface.VEHICLE_PAINT, 0.78f, 0.18f, 0.16f, collide = true)
-        addSurfBox(-12.5f, 0f, 21.2f, -12.32f, 2.5f, 21.38f, Surface.VEHICLE_PAINT, 0.78f, 0.18f, 0.16f, collide = true)
-        addSurfBox(-8.68f, 0f, 20.2f, -8.5f, 2.5f, 20.38f, Surface.VEHICLE_PAINT, 0.78f, 0.18f, 0.16f, collide = true)
-        addSurfBox(-8.68f, 0f, 21.2f, -8.5f, 2.5f, 21.38f, Surface.VEHICLE_PAINT, 0.78f, 0.18f, 0.16f, collide = true)
-        addSurfBox(-12.55f, 2.42f, 20.72f, -8.45f, 2.58f, 20.88f, Surface.PLAIN, 0.90f, 0.90f, 0.88f, collide = false)
-        // Backyard wooden picnic table (South yard center)
-        addSurfBox(-1.6f, 0f, 19.8f, 1.6f, 0.78f, 20.9f, Surface.WOOD, 0.60f, 0.44f, 0.28f, collide = true)
-
-        // 12. 1950s NUCLEAR TEST MANNEQUINS (Iconic Nuketown props!)
-        fun addMannequin(mx: Float, my: Float, mz: Float, shirtR: Float, shirtG: Float, shirtB: Float) {
-            batch.surface = Surface.PLAIN
-            // Base stand
-            batch.addBox(mx - 0.22f, my, mz - 0.22f, mx + 0.22f, my + 0.05f, mz + 0.22f, 0.35f, 0.35f, 0.35f)
-            // Legs
-            batch.addCylinderY(mx - 0.10f, my + 0.05f, my + 0.82f, mz, 0.07f, 0.22f, 0.26f, 0.34f, 8)
-            batch.addCylinderY(mx + 0.10f, my + 0.05f, my + 0.82f, mz, 0.07f, 0.22f, 0.26f, 0.34f, 8)
-            // Torso (1950s pastel outfit)
-            batch.addBox(mx - 0.20f, my + 0.82f, mz - 0.11f, mx + 0.20f, my + 1.40f, mz + 0.11f, shirtR, shirtG, shirtB)
-            // Arms
-            batch.addCylinderY(mx - 0.25f, my + 0.86f, my + 1.36f, mz, 0.05f, 0.84f, 0.75f, 0.66f, 6)
-            batch.addCylinderY(mx + 0.25f, my + 0.86f, my + 1.36f, mz, 0.05f, 0.84f, 0.75f, 0.66f, 6)
-            // Pale fiberglass mannequin head
-            batch.addCylinderY(mx, my + 1.42f, my + 1.70f, mz, 0.11f, 0.86f, 0.78f, 0.70f, 8)
-        }
-        addMannequin(12.2f, 0f, -6.5f, 0.82f, 0.38f, 0.42f)   // By Welcome to Nuketown sign
-        addMannequin(-1.2f, 0f, -6.4f, 0.34f, 0.56f, 0.76f)   // Green House front lawn
-        addMannequin(1.2f, 0f, 6.4f, 0.76f, 0.58f, 0.28f)     // Yellow House front lawn
-        addMannequin(-16.2f, 0f, -3.6f, 0.44f, 0.68f, 0.46f)  // Near Jeep
-        addMannequin(3.2f, 0.05f, -10.8f, 0.72f, 0.42f, 0.62f)// Inside Green House living room
-        addMannequin(-3.2f, 0.05f, 10.8f, 0.32f, 0.64f, 0.58f)// Inside Yellow House living room
-        addMannequin(-4.5f, 0f, -20.5f, 0.80f, 0.48f, 0.30f)  // North backyard
-        addMannequin(4.5f, 0f, 20.5f, 0.42f, 0.52f, 0.78f)    // South backyard
-
-        // 13. OUTSIDE-THE-FENCE VISTA (Non-colliding: Iconic Pink House + Nevada Desert Mesas!)
-        // Iconic Pastel-Pink House at West Cul-de-Sac Dead End (X: -35..-26.8, Z: -5.5..+5.5)
-        addSurfBox(-35.0f, 0f, -5.5f, -26.8f, 4.4f, 5.5f, Surface.SIDING, 0.84f, 0.56f, 0.62f, collide = false)
-        addSurfBox(-26.85f, 1.3f, -3.8f, -26.70f, 2.8f, -1.5f, Surface.GLASS, 0.14f, 0.22f, 0.30f, collide = false)
-        addSurfBox(-26.85f, 1.3f, 1.5f, -26.70f, 2.8f, 3.8f, Surface.GLASS, 0.14f, 0.22f, 0.30f, collide = false)
-        addSurfBox(-26.85f, 0f, -0.7f, -26.70f, 2.4f, 0.7f, Surface.WOOD, 0.90f, 0.90f, 0.88f, collide = false)
-        batch.surface = Surface.ROOF_SHINGLE
-        batch.addGableRoof(-35.5f, -6.0f, -26.3f, 6.0f, 4.4f, 6.5f, 0.34f, 0.28f, 0.26f, 0.84f, 0.56f, 0.62f)
-        batch.surface = Surface.PLAIN
-        // Distant neighboring 1950s test-site houses to the East & North-East
-        addSurfBox(32f, 0f, -18f, 42f, 4.2f, -10f, Surface.SIDING, 0.64f, 0.72f, 0.78f, collide = false)
-        batch.surface = Surface.ROOF_SHINGLE
-        batch.addGableRoof(31.5f, -18.5f, 42.5f, -9.5f, 4.2f, 6.0f, 0.30f, 0.26f, 0.24f, 0.64f, 0.72f, 0.78f)
-        addSurfBox(32f, 0f, 10f, 42f, 4.2f, 18f, Surface.SIDING, 0.78f, 0.70f, 0.56f, collide = false)
-        batch.addGableRoof(31.5f, 9.5f, 42.5f, 18.5f, 4.2f, 6.0f, 0.32f, 0.26f, 0.22f, 0.78f, 0.70f, 0.56f)
-        batch.surface = Surface.PLAIN
-        // Distant Nevada Red-Rock Desert Hills / Mesas ringing the horizon
-        addSurfBox(-66f, -1f, -66f, 66f, 11f, -52f, Surface.DIRT, 0.64f, 0.44f, 0.30f, collide = false)
-        addSurfBox(-66f, -1f, 52f, 66f, 9.5f, 66f, Surface.DIRT, 0.62f, 0.43f, 0.29f, collide = false)
-        addSurfBox(-66f, -1f, -52f, -52f, 12.5f, 52f, Surface.DIRT, 0.60f, 0.42f, 0.28f, collide = false)
-        addSurfBox(54f, -1f, -52f, 66f, 8.5f, 52f, Surface.DIRT, 0.66f, 0.46f, 0.31f, collide = false)
-
-        // 14. SPAWNS, WAYPOINTS & PICKUPS (1:1 COD Team Spawns: North Green Backyard vs South Yellow Backyard)
         spawnPoints.addAll(listOf(
-            // Bravo Team (North / Green House Backyard)
-            Vec3(-3.5f, 0.1f, -21.5f), Vec3(3.5f, 0.1f, -21.5f), Vec3(-18.5f, 0.1f, -19.5f), Vec3(18.5f, 0.1f, -19.5f),
-            // Alpha Team (South / Yellow House Backyard)
-            Vec3(-3.5f, 0.1f, 21.5f), Vec3(3.5f, 0.1f, 21.5f), Vec3(-18.5f, 0.1f, 19.5f), Vec3(18.5f, 0.1f, 19.5f),
-            // Mid flank spawns (for FFA / overflow)
-            Vec3(-20f, 0.1f, -4.5f), Vec3(18f, 0.1f, 4.5f)
+            Vec3(-4f, 0.1f, -21f), Vec3(4f, 0.1f, -21f), Vec3(-17f, 0.1f, -18f), Vec3(17f, 0.1f, -18f),
+            Vec3(-4f, 0.1f, 21f), Vec3(4f, 0.1f, 21f), Vec3(-17f, 0.1f, 18f), Vec3(17f, 0.1f, 18f),
+            Vec3(-20f, 0.1f, -6f), Vec3(20f, 0.1f, 6f)
         ))
         waypoints.addAll(listOf(
-            // Mid street, Bus interior, Moving Truck interior, West/East flanks
-            Vec3(0.4f, 0.1f, 0f), Vec3(-5.2f, 0.55f, 0f), Vec3(6.8f, 0.65f, 0.1f),
-            Vec3(-11.5f, 0.1f, -4.2f), Vec3(-11.5f, 0.1f, 4.2f), Vec3(12.5f, 0.1f, -3.8f), Vec3(12.5f, 0.1f, 3.8f),
-            // Green House (ground, garage, 2nd floor sniper room, balcony)
-            Vec3(-5.0f, 0.1f, -12.0f), Vec3(1.3f, 0.1f, -6.5f), Vec3(2.8f, 0.1f, -12.0f),
-            Vec3(3.2f, 3.1f, -10.5f), Vec3(3.2f, 3.1f, -16.8f),
-            // Yellow House (ground, garage, 2nd floor sniper room, balcony)
-            Vec3(5.0f, 0.1f, 12.0f), Vec3(-1.3f, 0.1f, 6.5f), Vec3(-2.8f, 0.1f, 12.0f),
-            Vec3(-3.2f, 3.1f, 10.5f), Vec3(-3.2f, 3.1f, 16.8f),
-            // Backyards & Side Alleys
-            Vec3(-17f, 0.1f, -16f), Vec3(17f, 0.1f, -16f), Vec3(-17f, 0.1f, 16f), Vec3(17f, 0.1f, 16f),
-            Vec3(0f, 0.1f, -20.5f), Vec3(0f, 0.1f, 20.5f)
+            Vec3(0f, 0.1f, -2.3f), Vec3(0f, 0.1f, 2.3f), Vec3(-8f, 0.1f, -2.3f), Vec3(8f, 0.1f, 2.3f),
+            Vec3(-8f, 0.1f, 2.3f), Vec3(8f, 0.1f, -2.3f), Vec3(-19f, 0.1f, 0f), Vec3(19f, 0.1f, 0f),
+            Vec3(-3.6f, 0.1f, -5.6f), Vec3(2.8f, 0.1f, -5.6f), Vec3(-3.6f, 0.1f, 5.6f), Vec3(2.8f, 0.1f, 5.6f),
+            Vec3(-3.6f, 0.1f, -8.4f), Vec3(2.8f, 0.1f, -8.4f), Vec3(-3.6f, 0.1f, 8.4f), Vec3(2.8f, 0.1f, 8.4f),
+            Vec3(-0.4f, 0.1f, -10f), Vec3(4.6f, 0.1f, -10f), Vec3(-0.4f, 0.1f, 10f), Vec3(4.6f, 0.1f, 10f),
+            Vec3(0f, 0.1f, -11.9f), Vec3(3f, 0.1f, -12.3f), Vec3(0f, 0.1f, 11.9f), Vec3(3f, 0.1f, 12.3f),
+            Vec3(-14f, 0.1f, -6.5f), Vec3(14f, 0.1f, 6.5f), Vec3(-14f, 0.1f, 6.5f), Vec3(14f, 0.1f, -6.5f),
+            Vec3(-12f, 0.1f, -17f), Vec3(12f, 0.1f, 17f), Vec3(-12f, 0.1f, 17f), Vec3(12f, 0.1f, -17f),
+            Vec3(0f, 0.1f, -19f), Vec3(0f, 0.1f, 19f)
         ))
         pickups.addAll(listOf(
-            PickupSpawn(3.2f, 3.65f, -9.8f, WeaponType.SNIPER),     // Green House 2nd-floor Sniper Window
-            PickupSpawn(-3.2f, 3.65f, 9.8f, WeaponType.SNIPER),     // Yellow House 2nd-floor Sniper Window
-            PickupSpawn(-5.2f, 1.10f, -0.1f, WeaponType.SHOTGUN),   // Inside Yellow School Bus
-            PickupSpawn(7.0f, 1.20f, 0.1f, WeaponType.RIFLE),       // Inside Moving Truck
-            PickupSpawn(-16.5f, 0.65f, 0f, null),                   // West cul-de-sac medkit
-            PickupSpawn(16.5f, 0.65f, 0f, null)                     // East roadblock medkit
+            PickupSpawn(-20.5f, 0.65f, 0f, WeaponType.SNIPER),
+            PickupSpawn(-3f, 0.65f, -11.5f, WeaponType.SHOTGUN),
+            PickupSpawn(-3f, 0.65f, 11.5f, WeaponType.RIFLE),
+            PickupSpawn(20.5f, 0.65f, 0f, null),
+            PickupSpawn(6f, 0.65f, -19f, null),
+            PickupSpawn(-6f, 0.65f, 19f, null)
         ))
     }
 

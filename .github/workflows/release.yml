@@ -48,9 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.18.2
-          name: Dieforwin v1.18.2 — Lock Sprint Setting Toggle
+          tag_name: v1.19.0
+          name: Dieforwin v1.19.0 — New Nuketown
           body: |
-            - Added LOCK SPRINT: ON / OFF toggle inside Settings > Controls (saved automatically; disabled by default so players can enable or disable it anytime)
-            - Includes 1:1 COD Nuketown and Outpost-only map roster
+            - New NUKETOWN: two suburban houses (brick and clapboard siding, pitched shingle roofs, furnished rooms), asphalt street, yellow school bus, parked cars, lawns, fences, trees and sheds
+            - Outpost and Nuketown are the only maps
           files: Dieforwin-release.apk

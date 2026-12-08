@@ -7,6 +7,9 @@ import com.xcluice.dieforwin.engine.StaticBatchBuilder
 import com.xcluice.dieforwin.engine.Surface
 import com.xcluice.dieforwin.engine.Vec3
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -34,13 +37,13 @@ enum class ArenaType(
     ),
     NUKETOWN(
         "NUKETOWN", "SUBURBAN HOUSES • BUS • YARD",
-        0.48f, 0.74f, 0.94f,
-        0.48f, 0.72f, 0.50f,
-        1.92f, 1.80f, 1.50f,
-        0.08f, 0.34f, 0.78f,
-        0.74f, 0.85f, 0.95f,
-        0.48f, 0.39f, 0.28f,
-        0.0014f
+        0.70f, 0.72f, 0.68f,
+        0.50f, 0.60f, 0.45f,
+        1.75f, 1.50f, 1.15f,
+        0.16f, 0.32f, 0.60f,
+        0.78f, 0.77f, 0.68f,
+        0.40f, 0.33f, 0.25f,
+        0.0021f
     )
 }
 
@@ -356,47 +359,56 @@ class OutpostMap {
 
     /** A car that can be walked around and shot over: dark glass, wheels, lights, a painted body. */
     private fun nkCar(cx: Float, cz: Float, alongX: Boolean, r: Float, g: Float, b: Float) {
-        fun box(u0: Float, u1: Float, y0: Float, y1: Float, v0: Float, v1: Float, cr: Float, cg: Float, cb: Float) {
-            if (alongX) nk(cx + u0, y0, cz + v0, cx + u1, y1, cz + v1, Surface.PLAIN, cr, cg, cb, false)
-            else nk(cx + v0, y0, cz + u0, cx + v1, y1, cz + u1, Surface.PLAIN, cr, cg, cb, false)
+        fun box(u0: Float, u1: Float, y0: Float, y1: Float, v0: Float, v1: Float, cr: Float, cg: Float, cb: Float, surf: Int = Surface.VEHICLE_PAINT) {
+            if (alongX) nk(cx + u0, y0, cz + v0, cx + u1, y1, cz + v1, surf, cr, cg, cb, false)
+            else nk(cx + v0, y0, cz + u0, cx + v1, y1, cz + u1, surf, cr, cg, cb, false)
         }
         if (alongX) colliders.add(AABB(cx - 2.2f, 0f, cz - 0.95f, cx + 2.2f, 1.5f, cz + 0.95f, "wall"))
         else colliders.add(AABB(cx - 0.95f, 0f, cz - 2.2f, cx + 0.95f, 1.5f, cz + 2.2f, "wall"))
-        box(-2.15f, 2.15f, 0.30f, 0.95f, -0.92f, 0.92f, r, g, b)           // body
-        box(1.1f, 2.15f, 0.93f, 1.02f, -0.88f, 0.88f, r * 1.05f, g * 1.05f, b * 1.05f) // bonnet crown
-        box(-1.25f, 0.95f, 0.95f, 1.42f, -0.84f, 0.84f, 0.06f, 0.08f, 0.11f)   // glass
-        box(-1.15f, 0.85f, 1.40f, 1.50f, -0.86f, 0.86f, r * 0.95f, g * 0.95f, b * 0.95f) // roof
-        for (u in floatArrayOf(-1.25f, 0.95f)) for (v in floatArrayOf(-0.86f, 0.74f))
-            box(u, u + 0.10f, 0.95f, 1.42f, v, v + 0.12f, r * 0.9f, g * 0.9f, b * 0.9f)  // pillars
+        val glass = Surface.GLASS
+        box(-2.1f, 2.1f, 0.32f, 0.88f, -0.9f, 0.9f, r, g, b)                      // lower body
+        box(-2.15f, 2.15f, 0.40f, 0.72f, -0.92f, 0.92f, r * 0.92f, g * 0.92f, b * 0.92f) // belt line swell
+        box(1.2f, 2.1f, 0.86f, 0.98f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f)    // bonnet
+        box(-2.1f, -1.35f, 0.86f, 0.96f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f) // boot lid
+        box(-1.3f, 1.0f, 0.88f, 1.30f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)           // glasshouse
+        box(-1.1f, 0.8f, 1.30f, 1.42f, -0.78f, 0.78f, 0.80f, 0.77f, 0.68f)                // two-tone roof
+        box(0.95f, 1.3f, 0.88f, 1.12f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)           // windscreen slope
+        box(-1.55f, -1.3f, 0.88f, 1.12f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)         // rear screen slope
+        for (u in floatArrayOf(-1.3f, -0.15f, 1.0f)) for (v in floatArrayOf(-0.82f, 0.74f))
+            box(u, u + 0.09f, 0.88f, 1.3f, v, v + 0.1f, r * 0.9f, g * 0.9f, b * 0.9f)    // pillars
         for (u in floatArrayOf(-1.4f, 1.35f)) for (side in floatArrayOf(-1f, 1f)) {
             val v0 = if (side < 0) -0.99f else 0.74f
-            box(u - 0.38f, u + 0.38f, 0f, 0.74f, v0, v0 + 0.25f, 0.03f, 0.03f, 0.035f)      // tyre
-            box(u - 0.17f, u + 0.17f, 0.2f, 0.54f, if (side < 0) -1.0f else 0.99f, if (side < 0) -0.97f else 1.02f, 0.55f, 0.56f, 0.58f)
+            box(u - 0.42f, u + 0.42f, 0.66f, 0.92f, v0 - 0.02f, v0 + 0.27f, r * 0.95f, g * 0.95f, b * 0.95f) // fender
+            box(u - 0.36f, u + 0.36f, 0.1f, 0.6f, v0 + 0.02f, v0 + 0.23f, 0.04f, 0.04f, 0.045f, Surface.PLAIN)  // tyre
+            box(u - 0.26f, u + 0.26f, 0f, 0.7f, v0 + 0.02f, v0 + 0.23f, 0.04f, 0.04f, 0.045f, Surface.PLAIN)
+            box(u - 0.2f, u + 0.2f, 0.16f, 0.54f, if (side < 0) -1.0f else 0.99f, if (side < 0) -0.97f else 1.02f, 0.72f, 0.73f, 0.74f, Surface.STEEL_DECK) // hubcap
         }
-        box(2.13f, 2.27f, 0.34f, 0.62f, -0.9f, 0.9f, 0.05f, 0.05f, 0.05f)        // front bumper
-        box(-2.27f, -2.13f, 0.34f, 0.62f, -0.9f, 0.9f, 0.05f, 0.05f, 0.05f)      // rear bumper
+        box(2.1f, 2.28f, 0.36f, 0.62f, -0.92f, 0.92f, 0.70f, 0.71f, 0.72f, Surface.STEEL_DECK)  // chrome bumper
+        box(-2.28f, -2.1f, 0.36f, 0.62f, -0.92f, 0.92f, 0.70f, 0.71f, 0.72f, Surface.STEEL_DECK)
+        box(-2.1f, 2.1f, 0.58f, 0.64f, -0.93f, 0.93f, 0.72f, 0.72f, 0.70f, Surface.STEEL_DECK)  // side chrome strip
         for (v in floatArrayOf(-0.78f, 0.52f)) {
-            box(2.14f, 2.18f, 0.66f, 0.80f, v, v + 0.26f, 0.95f, 0.92f, 0.78f)   // headlights
-            box(-2.18f, -2.14f, 0.66f, 0.80f, v, v + 0.26f, 0.62f, 0.04f, 0.04f) // tail lights
+            box(2.12f, 2.18f, 0.66f, 0.80f, v, v + 0.26f, 0.95f, 0.92f, 0.78f, Surface.PLAIN)   // headlights
+            box(-2.18f, -2.12f, 0.66f, 0.80f, v, v + 0.26f, 0.62f, 0.04f, 0.04f, Surface.PLAIN) // tail lights
         }
     }
 
     private fun nkBus(cx: Float, cz: Float) {
         colliders.add(AABB(cx - 4.9f, 0f, cz - 1.3f, cx + 4.9f, 2.7f, cz + 1.3f, "wall"))
-        val y = 0.97f; val yr = 0.72f; val yg = 0.10f
-        nk(cx - 4.8f, 0.38f, cz - 1.25f, cx + 4.8f, 2.55f, cz + 1.25f, Surface.PLAIN, y, yr, yg, false)
-        nk(cx - 4.8f, 2.55f, cz - 1.15f, cx + 4.8f, 2.65f, cz + 1.15f, Surface.PLAIN, y * 0.97f, yr * 0.97f, yg, false)
+        val y = 0.80f; val yr = 0.58f; val yg = 0.06f
+        nk(cx - 4.8f, 0.38f, cz - 1.25f, cx + 4.8f, 2.55f, cz + 1.25f, Surface.VEHICLE_PAINT, y, yr, yg, false)
+        nk(cx - 4.8f, 2.55f, cz - 1.15f, cx + 4.8f, 2.65f, cz + 1.15f, Surface.VEHICLE_PAINT, y * 0.97f, yr * 0.97f, yg, false)
         nk(cx - 4.83f, 0.95f, cz - 1.27f, cx + 4.83f, 1.07f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
         nk(cx - 4.83f, 0.40f, cz - 1.27f, cx + 4.83f, 0.50f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
         for (side in floatArrayOf(-1f, 1f)) {
             val zA = cz + side * 1.255f; val zB = cz + side * 1.30f
-            nk(cx - 4.2f, 1.55f, minOf(zA, zB), cx + 4.1f, 2.25f, maxOf(zA, zB), Surface.PLAIN, 0.07f, 0.09f, 0.11f, false)
+            nk(cx - 4.2f, 1.55f, minOf(zA, zB), cx + 4.1f, 2.25f, maxOf(zA, zB), Surface.GLASS, 0.16f, 0.20f, 0.24f, false)
             var x = cx - 4.2f
             while (x <= cx + 4.0f) { nk(x, 1.55f, minOf(zA, zB), x + 0.09f, 2.25f, maxOf(zA, zB), Surface.PLAIN, y, yr, yg, false); x += 0.85f }
             for (wx in floatArrayOf(cx - 2.9f, cx + 3.1f)) {
                 val z0 = if (side < 0) cz - 1.33f else cz + 1.1f
-                nk(wx - 0.5f, 0f, z0, wx + 0.5f, 0.95f, z0 + 0.23f, Surface.PLAIN, 0.03f, 0.03f, 0.035f, false)
-                nk(wx - 0.2f, 0.28f, if (side < 0) cz - 1.36f else cz + 1.33f, wx + 0.2f, 0.66f, if (side < 0) cz - 1.33f else cz + 1.36f, Surface.PLAIN, 0.55f, 0.56f, 0.58f, false)
+                nk(wx - 0.52f, 0.14f, z0 - 0.02f, wx + 0.52f, 0.86f, z0 + 0.25f, Surface.PLAIN, 0.04f, 0.04f, 0.045f, false)
+                nk(wx - 0.38f, 0f, z0 - 0.02f, wx + 0.38f, 1.0f, z0 + 0.25f, Surface.PLAIN, 0.04f, 0.04f, 0.045f, false)
+                nk(wx - 0.2f, 0.28f, if (side < 0) cz - 1.36f else cz + 1.33f, wx + 0.2f, 0.66f, if (side < 0) cz - 1.33f else cz + 1.36f, Surface.STEEL_DECK, 0.62f, 0.63f, 0.64f, false)
             }
         }
         nk(cx + 4.78f, 1.4f, cz - 1.0f, cx + 4.84f, 2.3f, cz + 1.0f, Surface.PLAIN, 0.06f, 0.08f, 0.10f, false)
@@ -406,15 +418,26 @@ class OutpostMap {
     }
 
     private fun nkTree(x: Float, z: Float) {
-        nk(x - 0.22f, 0f, z - 0.22f, x + 0.22f, 3.0f, z + 0.22f, Surface.WOOD, 0.30f, 0.22f, 0.15f)
-        nk(x - 1.7f, 2.9f, z - 1.7f, x + 1.7f, 4.6f, z + 1.7f, Surface.GRASS, 0.17f, 0.30f, 0.12f, false)
-        nk(x - 1.2f, 4.4f, z - 1.2f, x + 1.2f, 5.9f, z + 1.2f, Surface.GRASS, 0.19f, 0.33f, 0.13f, false)
-        nk(x - 2.1f, 3.3f, z - 1.0f, x + 2.1f, 4.2f, z + 1.0f, Surface.GRASS, 0.15f, 0.27f, 0.11f, false)
-        nk(x - 1.0f, 3.3f, z - 2.1f, x + 1.0f, 4.2f, z + 2.1f, Surface.GRASS, 0.16f, 0.28f, 0.11f, false)
+        val rnd = java.util.Random((x * 131 + z * 17).toLong())
+        val h = 3.4f + rnd.nextFloat() * 1.2f
+        nk(x - 0.24f, 0f, z - 0.24f, x + 0.24f, h * 0.55f, z + 0.24f, Surface.WOOD, 0.26f, 0.19f, 0.13f)
+        nk(x - 0.17f, h * 0.55f, z - 0.17f, x + 0.17f, h, z + 0.17f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
+        nk(x - 0.9f, h * 0.7f, z - 0.07f, x, h * 0.7f + 0.14f, z + 0.07f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
+        nk(x, h * 0.8f, z - 0.07f, x + 0.9f, h * 0.8f + 0.12f, z + 0.07f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
+        for (i in 0 until 70) {
+            val a = rnd.nextFloat() * 6.2832f
+            val rr = sqrt(rnd.nextFloat()) * 2.3f
+            val cx = x + cos(a) * rr
+            val cz = z + sin(a) * rr
+            val cy = h + 0.6f + (rnd.nextFloat() - 0.35f) * 1.9f * (1f - rr / 3.0f)
+            val sz = 0.28f + rnd.nextFloat() * 0.32f
+            val t = 0.85f + rnd.nextFloat() * 0.3f
+            nk(cx - sz, cy - sz * 0.7f, cz - sz, cx + sz, cy + sz * 0.7f, cz + sz, Surface.FOLIAGE, 0.20f * t, 0.27f * t, 0.12f * t, false)
+        }
     }
 
     private fun nkHedge(x0: Float, z0: Float, x1: Float, z1: Float) {
-        nk(x0, 0f, z0, x1, 1.0f, z1, Surface.GRASS, 0.12f, 0.26f, 0.10f)
+        nk(x0, 0f, z0, x1, 0.95f, z1, Surface.FOLIAGE, 0.18f, 0.26f, 0.12f)
     }
 
     private fun nkPicket(x0: Float, z0: Float, x1: Float, z1: Float) {
@@ -456,7 +479,17 @@ class OutpostMap {
         val lawn = Surface.GRASS
         // Ground. The collider is the lawn; the street and pavements are laid over it.
         colliders.add(AABB(-24f, -1f, -24f, 24f, 0f, 24f, "floor"))
-        nk(-24f, -1f, -24f, 24f, 0f, 24f, lawn, 0.30f, 0.44f, 0.20f, false)
+        nk(-95f, -1f, -95f, 95f, -0.02f, 95f, Surface.DIRT, 0.47f, 0.39f, 0.29f, false)
+        nk(-24f, -1f, -24f, 24f, 0f, 24f, Surface.DIRT, 0.45f, 0.37f, 0.27f, false)
+        for (sz in floatArrayOf(-1f, 1f)) {
+            nk(-23.8f, 0f, min(sz * 4.7f, sz * 6.5f), 23.8f, 0.012f, max(sz * 4.7f, sz * 6.5f), lawn, 0.27f, 0.31f, 0.17f, false)
+            nk(-23.8f, 0f, min(sz * 6.5f, sz * 23.8f), -7.3f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.26f, 0.30f, 0.17f, false)
+            nk(7.3f, 0f, min(sz * 6.5f, sz * 23.8f), 23.8f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.28f, 0.31f, 0.17f, false)
+            nk(-7.3f, 0f, min(sz * 13.5f, sz * 23.8f), 7.3f, 0.012f, max(sz * 13.5f, sz * 23.8f), lawn, 0.27f, 0.30f, 0.17f, false)
+        }
+        // Distant desert mesas so the world does not end at the fence.
+        for (mm in listOf(listOf(-60f, -75f, 28f, 8f, 14f), listOf(35f, -80f, 36f, 8f, 20f), listOf(80f, 10f, 8f, 30f, 16f), listOf(-82f, 20f, 8f, 26f, 12f), listOf(-10f, 82f, 40f, 8f, 17f)))
+            nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.DIRT, 0.50f, 0.36f, 0.26f, false)
         nk(-24f, 0f, -3.4f, 24f, 0.03f, 3.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
         for (i in -11..11) nk(i * 2f - 0.5f, 0.03f, -0.06f, i * 2f + 0.5f, 0.04f, 0.06f, Surface.PLAIN, 0.78f, 0.66f, 0.22f, false)
         for (side in floatArrayOf(-1f, 1f)) {
@@ -603,12 +636,12 @@ class OutpostMap {
         house(6.5f, 13.5f, Surface.BRICK, 0.56f, 0.28f, 0.21f, 0.20f, 0.20f, 0.22f)      // south: red brick
 
         nkBus(0f, 0f)
-        nkCar(-11.5f, -2.1f, true, 0.62f, 0.08f, 0.08f)
-        nkCar(11.0f, 2.0f, true, 0.12f, 0.22f, 0.45f)
-        nkCar(-18.0f, 2.1f, true, 0.82f, 0.82f, 0.80f)
-        nkCar(18.5f, -2.2f, true, 0.12f, 0.30f, 0.20f)
-        nkCar(8.9f, 8.6f, false, 0.58f, 0.60f, 0.62f)
-        nkCar(-8.9f, -8.6f, false, 0.07f, 0.07f, 0.08f)
+        nkCar(-11.5f, -2.1f, true, 0.46f, 0.17f, 0.14f)
+        nkCar(11.0f, 2.0f, true, 0.30f, 0.50f, 0.48f)
+        nkCar(-18.0f, 2.1f, true, 0.74f, 0.68f, 0.54f)
+        nkCar(18.5f, -2.2f, true, 0.30f, 0.36f, 0.31f)
+        nkCar(8.9f, 8.6f, false, 0.52f, 0.55f, 0.58f)
+        nkCar(-8.9f, -8.6f, false, 0.20f, 0.20f, 0.22f)
 
         nkHedge(-6.9f, 4.9f, -5.1f, 5.9f); nkHedge(4.4f, 4.9f, 6.9f, 5.9f)
         nkHedge(-6.9f, -5.9f, -5.1f, -4.9f); nkHedge(4.4f, -5.9f, 6.9f, -4.9f)
@@ -618,7 +651,26 @@ class OutpostMap {
             nk(x0, 0f, z0, x0 + 5f, 0.95f, z0 + 0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
             nk(x0 - 0.05f, 0.95f, z0 - 0.05f, x0 + 5.05f, 1.03f, z0 + 0.55f, Surface.CONCRETE_WALL, 0.60f, 0.59f, 0.56f, false)
         }
-        for ((x, z) in listOf(-13f to -12.5f, 13f to 12.5f, -13f to 12.5f, 13f to -12.5f, -21f to 7f, 21f to -7f, -9.5f to -19.5f, 9.5f to 19.5f, -4.5f to 17f, 4.5f to -17f)) nkTree(x, z)
+        for ((x, z) in listOf(-14f to -14f, 14f to 14f, -15f to 13f, 15f to -13f, -21f to 8f, 21f to -8f, -4.5f to 18f, 4.5f to -18f)) nkTree(x, z)
+        // Street furniture: hydrants, mailboxes, bins, manholes, utility poles.
+        for ((hx, hz) in listOf(-14f to 4.95f, 14f to -4.95f)) {
+            nk(hx - 0.14f, 0f, hz - 0.14f, hx + 0.14f, 0.62f, hz + 0.14f, Surface.VEHICLE_PAINT, 0.62f, 0.14f, 0.10f, false)
+            nk(hx - 0.18f, 0.54f, hz - 0.18f, hx + 0.18f, 0.64f, hz + 0.18f, Surface.VEHICLE_PAINT, 0.58f, 0.13f, 0.09f, false)
+        }
+        for ((mx, mz) in listOf(-4.9f to 5.2f, 4.9f to -5.2f)) {
+            nk(mx - 0.04f, 0f, mz - 0.04f, mx + 0.04f, 1.0f, mz + 0.04f, Surface.WOOD, 0.30f, 0.22f, 0.15f, false)
+            nk(mx - 0.12f, 1.0f, mz - 0.20f, mx + 0.12f, 1.2f, mz + 0.20f, Surface.STEEL_DECK, 0.28f, 0.30f, 0.30f, false)
+        }
+        for ((bx, bz) in listOf(-7.6f to 8.4f, 7.6f to -8.4f, 7.9f to 11.0f, -7.9f to -11.0f)) {
+            nk(bx - 0.28f, 0f, bz - 0.28f, bx + 0.28f, 0.82f, bz + 0.28f, Surface.STEEL_DECK, 0.36f, 0.38f, 0.38f, false)
+            nk(bx - 0.31f, 0.82f, bz - 0.31f, bx + 0.31f, 0.9f, bz + 0.31f, Surface.STEEL_DECK, 0.32f, 0.34f, 0.34f, false)
+        }
+        for (mxx in floatArrayOf(-9.5f, 12.5f)) nk(mxx - 0.45f, 0.03f, -1.2f - 0.45f, mxx + 0.45f, 0.05f, -1.2f + 0.45f, Surface.STEEL_DECK, 0.16f, 0.16f, 0.17f, false)
+        for (px in floatArrayOf(-16f, 16f)) {
+            val pz = if (px < 0f) 4.95f else -4.95f
+            nk(px - 0.16f, 0f, pz - 0.16f, px + 0.16f, 7.2f, pz + 0.16f, Surface.WOOD, 0.24f, 0.18f, 0.12f)
+            nk(px - 1.1f, 6.7f, pz - 0.06f, px + 1.1f, 6.85f, pz + 0.06f, Surface.WOOD, 0.24f, 0.18f, 0.12f, false)
+        }
         nkLamp(-12f, -4.9f); nkLamp(12f, 4.9f); nkLamp(-20f, 4.9f); nkLamp(20f, -4.9f)
         nkShed(-22.6f, -16.1f, -19.4f, -12.9f); nkShed(19.4f, 12.9f, 22.6f, 16.1f)
 

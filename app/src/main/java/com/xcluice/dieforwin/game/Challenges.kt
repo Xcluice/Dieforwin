@@ -17,14 +17,14 @@ data class DailyChallenge(val kind: ChallengeKind, val target: Int, val reward: 
 /** Three challenges a day, the same for everyone on a given day. */
 object DailyChallenges {
     private val pool = listOf(
-        DailyChallenge(ChallengeKind.KILLS, 10, 40),
-        DailyChallenge(ChallengeKind.KILLS, 25, 90),
-        DailyChallenge(ChallengeKind.HEADSHOTS, 3, 45),
-        DailyChallenge(ChallengeKind.HEADSHOTS, 8, 100),
-        DailyChallenge(ChallengeKind.WINS, 1, 60),
-        DailyChallenge(ChallengeKind.MATCHES, 2, 35),
-        DailyChallenge(ChallengeKind.STREAK, 3, 55),
-        DailyChallenge(ChallengeKind.STREAK, 5, 110)
+        DailyChallenge(ChallengeKind.KILLS, 10, 10),
+        DailyChallenge(ChallengeKind.KILLS, 25, 20),
+        DailyChallenge(ChallengeKind.HEADSHOTS, 3, 10),
+        DailyChallenge(ChallengeKind.HEADSHOTS, 8, 25),
+        DailyChallenge(ChallengeKind.WINS, 1, 15),
+        DailyChallenge(ChallengeKind.MATCHES, 2, 10),
+        DailyChallenge(ChallengeKind.STREAK, 3, 15),
+        DailyChallenge(ChallengeKind.STREAK, 5, 30)
     )
 
     fun forDay(day: Long): List<DailyChallenge> {

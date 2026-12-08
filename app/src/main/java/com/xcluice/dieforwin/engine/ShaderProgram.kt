@@ -438,12 +438,16 @@ class LitShader {
                     float weave = noise(uv * 38.0) * 0.22 + noise(uv * 3.0) * 0.24;
                     return base * (0.78 + weave);
                 }
-                if (m == 10) {         // manicured 1950s suburban lawn with mowing stripes
-                    float stripe = smoothstep(-0.2, 0.2, sin(p.x * 1.65)) * 0.09 - 0.045;
-                    float patchN = noise(uv * 0.42) * 0.16 - 0.08;
-                    float blades = noise(uv * 18.0) * 0.16 + noise(uv * 42.0) * 0.08;
-                    vec3 lush = mix(base * vec3(0.92, 1.02, 0.84), base * vec3(1.08, 1.04, 0.78), smoothstep(0.35, 0.75, noise(uv * 0.7)));
-                    return lush * (0.88 + stripe + patchN + blades);
+                if (m == 10) {         // sun-dried Nevada lawn: straw patches and bald dirt, no mowing stripes
+                    float broad = noise(uv * 0.33);
+                    float mid = noise(uv * 1.7);
+                    float blades = noise(uv * 21.0) * 0.20 + noise(uv * 55.0) * 0.10;
+                    vec3 green = base * vec3(0.95, 0.98, 0.82);
+                    vec3 straw = base * vec3(1.22, 1.12, 0.88);
+                    vec3 col = mix(green, straw, smoothstep(0.38, 0.72, broad));
+                    float bald = smoothstep(0.60, 0.76, noise(uv * 0.5 + 7.3) * 0.7 + mid * 0.3);
+                    col = mix(col, vec3(0.40, 0.33, 0.24) * (0.85 + mid * 0.3), bald * 0.85);
+                    return col * (0.80 + blades + (mid - 0.5) * 0.12);
                 }
                 if (m == 11) {         // weathered Nevada cul-de-sac asphalt
                     float agg = noise(uv * 28.0) * 0.14 + noise(uv * 7.5) * 0.10;
@@ -485,6 +489,11 @@ class LitShader {
                 if (m == 16) {         // tinted reflective vehicle/house glass
                     float streak = noise(uv * 3.5) * 0.08;
                     return base * (0.92 + streak);
+                }
+                if (m == 18) {         // leaf mass: dark mottled canopy and shrubs
+                    float big = noise(p.xy * 2.3 + p.z * 1.7);
+                    float leaf = noise(p.xy * 11.0 + p.z * 7.0) * 0.55 + noise(p.zy * 27.0 + p.x * 9.0) * 0.30;
+                    return base * (0.52 + big * 0.40 + leaf * 0.55);
                 }
                 if (m == 17) {         // 1950s checkered kitchen linoleum tile
                     vec2 c = floor(p.xz / 0.45);

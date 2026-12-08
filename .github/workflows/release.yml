@@ -48,9 +48,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.19.0
-          name: Dieforwin v1.19.0 — New Nuketown
+          tag_name: v1.20.0
+          name: Dieforwin v1.20.0 — Realistic Nuketown, Fresh Progression
           body: |
-            - New NUKETOWN: two suburban houses (brick and clapboard siding, pitched shingle roofs, furnished rooms), asphalt street, yellow school bus, parked cars, lawns, fences, trees and sheds
-            - Outpost and Nuketown are the only maps
+            - Nuketown rebuilt to look real: sun-dried lawns with bald dirt, leafy trees, 1950s cars and school bus, hydrants, mailboxes, utility poles, desert mesas and haze
+            - Everyone's progress is reset: rank, coins, unlocks and daily challenges start fresh
+            - Coin rewards cut about 5x (kills, headshots, wins, MVP and daily challenges)
           files: Dieforwin-release.apk

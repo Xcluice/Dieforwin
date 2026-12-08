@@ -430,15 +430,15 @@ class GameWorldTest {
 
     @Test fun coinEconomyRewardsKillsHeadshotsWinAndMvp() {
         val loss = CoinEconomy.calculateMatchReward(kills = 4, headshots = 1, won = false, isMvp = false)
-        assertEquals(40, loss.killCoins)
-        assertEquals(5, loss.headshotCoins)
-        assertEquals(25, loss.completionCoins)
+        assertEquals(8, loss.killCoins)
+        assertEquals(1, loss.headshotCoins)
+        assertEquals(5, loss.completionCoins)
         assertEquals(0, loss.winBonusCoins)
         assertEquals(0, loss.mvpBonusCoins)
-        assertEquals(70, loss.total)
+        assertEquals(14, loss.total)
 
         val winMvp = CoinEconomy.calculateMatchReward(kills = 10, headshots = 3, won = true, isMvp = true)
-        assertEquals(100 + 15 + 25 + 50 + 30, winMvp.total)
+        assertEquals(20 + 3 + 5 + 10 + 8, winMvp.total)
     }
 
     @Test fun operatorCustomizationAppliesSkinAndCallsign() {

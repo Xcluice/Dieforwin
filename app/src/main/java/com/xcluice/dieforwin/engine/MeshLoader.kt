@@ -154,6 +154,7 @@ object Surface {
     const val VEHICLE_PAINT = 15
     const val GLASS = 16
     const val CHECKER_TILE = 17
+    const val FOLIAGE = 18
 }
 
 class StaticBatchBuilder {

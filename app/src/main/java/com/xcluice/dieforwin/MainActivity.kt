@@ -159,6 +159,7 @@ class MainActivity : Activity() {
     private var operatorMenuOpen = false
     private var abilitiesMenuOpen = false
     private var settingsMenuOpen = false
+    private val PROGRESS_EPOCH = 2
     private var playerCoins = 0
     private var selectedSkin = OperatorSkin.RANGER
     private var selectedAbility = TacticalAbility.UAV_RECON
@@ -196,6 +197,16 @@ class MainActivity : Activity() {
         hideSystemUi()
 
         prefs = getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
+        // v1.20.0 starts a fresh progression for everyone: rank, coins, unlocks and daily challenges.
+        if (prefs.getInt("progress_epoch", 0) < PROGRESS_EPOCH) {
+            prefs.edit()
+                .remove("career_exp").remove("career_kills").remove("career_wins").remove("career_best_streak")
+                .remove("player_coins").remove("unlocked_skins").remove("unlocked_abilities")
+                .remove("equipped_skin").remove("equipped_ability")
+                .remove("daily_day").remove("daily_prog").remove("daily_done")
+                .putInt("progress_epoch", PROGRESS_EPOCH)
+                .apply()
+        }
         sound = SoundEngine(this)
         selectedDifficulty = Difficulty.values().firstOrNull { it.name == prefs.getString("bot_skill", null) } ?: Difficulty.AUTO
         selectedDurationSec = prefs.getInt("match_sec", 180)

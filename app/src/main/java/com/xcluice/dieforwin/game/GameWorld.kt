@@ -1674,7 +1674,20 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 sameLevel.add(i)
             }
         }
-        return if (sameLevel.isNotEmpty()) sameLevel[rng.nextInt(sameLevel.size)] else rng.nextInt(count)
+        if (sameLevel.isEmpty()) return rng.nextInt(count)
+        // Hunt instead of camp: most of the time head for the spots nearest the closest enemy.
+        var foe: SoldierEntity? = null
+        var foeD = Float.MAX_VALUE
+        for (o in soldiers) {
+            if (o.id == b.id || !o.alive || isTeammate(b, o)) continue
+            val d = b.pos.distSq(o.pos)
+            if (d < foeD) { foeD = d; foe = o }
+        }
+        if (foe != null && rng.nextFloat() < 0.75f) {
+            val near = sameLevel.sortedBy { map.waypoints[it].distSq(foe.pos) }.take(4)
+            return near[rng.nextInt(near.size)]
+        }
+        return sameLevel[rng.nextInt(sameLevel.size)]
     }
 
     private fun findCoverWaypoint(b: SoldierEntity, enemy: SoldierEntity): Int {

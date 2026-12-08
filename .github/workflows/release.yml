@@ -48,8 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.20.1
-          name: Dieforwin v1.20.1 — Nuketown Open Centre
+          tag_name: v1.20.2
+          name: Dieforwin v1.20.2 — Compact Nuketown, Hunting Bots
           body: |
-            - Nuketown centre opened up: bus and cars moved to the kerbs, two low road barriers left as cover, so the middle of the street is a real fight zone with cover still around the flanks
+            - Nuketown is now a tighter map (about 42 x 37 m instead of 48 x 48) so fights find you faster
+            - Bots hunt the nearest enemy instead of hiding in the houses
           files: Dieforwin-release.apk

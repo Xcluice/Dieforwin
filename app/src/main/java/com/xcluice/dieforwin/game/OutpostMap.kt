@@ -635,11 +635,13 @@ class OutpostMap {
         house(-6.5f, -13.5f, Surface.SIDING, 0.80f, 0.74f, 0.55f, 0.24f, 0.21f, 0.20f)   // north: cream clapboard
         house(6.5f, 13.5f, Surface.BRICK, 0.56f, 0.28f, 0.21f, 0.20f, 0.20f, 0.22f)      // south: red brick
 
-        nkBus(0f, 0f)
-        nkCar(-11.5f, -2.1f, true, 0.46f, 0.17f, 0.14f)
-        nkCar(11.0f, 2.0f, true, 0.30f, 0.50f, 0.48f)
-        nkCar(-18.0f, 2.1f, true, 0.74f, 0.68f, 0.54f)
-        nkCar(18.5f, -2.2f, true, 0.30f, 0.36f, 0.31f)
+        nkBus(-15f, -2.1f)
+        // Two low road barriers give the open middle of the street some cover without clogging it.
+        nk(-5.2f, 0f, 1.3f, -2.8f, 0.85f, 1.8f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
+        nk(2.8f, 0f, -1.8f, 5.2f, 0.85f, -1.3f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
+        nkCar(15.5f, 2.3f, true, 0.30f, 0.50f, 0.48f)
+        nkCar(-19f, 2.3f, true, 0.74f, 0.68f, 0.54f)
+        nkCar(20.5f, -2.3f, true, 0.30f, 0.36f, 0.31f)
         nkCar(8.9f, 8.6f, false, 0.52f, 0.55f, 0.58f)
         nkCar(-8.9f, -8.6f, false, 0.20f, 0.20f, 0.22f)
 

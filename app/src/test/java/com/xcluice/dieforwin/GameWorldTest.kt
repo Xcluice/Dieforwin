@@ -474,4 +474,21 @@ class GameWorldTest {
         assertTrue("blink dodge timer active", w.blinkInvulnTimer > 0f)
         assertEquals(w.player.activeWeapon.type.magSize, w.player.activeWeapon.ammoInMag)
     }
+
+    @Test
+    fun graphicsAutoPresetAndPresetsBehave() {
+        assertEquals(com.xcluice.dieforwin.engine.GfxPreset.LOW, com.xcluice.dieforwin.engine.GraphicsConfig.autoPreset(true, 512, 8))
+        assertEquals(com.xcluice.dieforwin.engine.GfxPreset.LOW, com.xcluice.dieforwin.engine.GraphicsConfig.autoPreset(false, 128, 8))
+        assertEquals(com.xcluice.dieforwin.engine.GfxPreset.BALANCED, com.xcluice.dieforwin.engine.GraphicsConfig.autoPreset(false, 256, 8))
+        assertEquals(com.xcluice.dieforwin.engine.GfxPreset.HIGH, com.xcluice.dieforwin.engine.GraphicsConfig.autoPreset(false, 512, 8))
+        val g = com.xcluice.dieforwin.engine.GraphicsConfig()
+        g.apply(com.xcluice.dieforwin.engine.GfxPreset.LOW, com.xcluice.dieforwin.engine.GfxPreset.HIGH)
+        assertEquals(false, g.shadows); assertEquals(30, g.fpsCap)
+        g.apply(com.xcluice.dieforwin.engine.GfxPreset.AUTO, com.xcluice.dieforwin.engine.GfxPreset.HIGH)
+        assertEquals(true, g.shadows); assertEquals(1.0f, g.resolution, 0.001f)
+        assertEquals(0.6f, com.xcluice.dieforwin.engine.GraphicsConfig.nextResolution(0.5f), 0.001f)
+        assertEquals(0.5f, com.xcluice.dieforwin.engine.GraphicsConfig.nextResolution(1.0f), 0.001f)
+        assertEquals(0, com.xcluice.dieforwin.engine.GraphicsConfig.nextFpsCap(90))
+        assertEquals(30, com.xcluice.dieforwin.engine.GraphicsConfig.nextFpsCap(0))
+    }
 }

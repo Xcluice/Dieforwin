@@ -79,6 +79,9 @@ class GameRenderer(
     private var shadowFbo = 0
     private var shadowTex = 0
     private var shadowReady = false
+    /** Set from MainActivity; edited live from Settings > Performance. */
+    val gfx = GraphicsConfig()
+    private var lastFrameEndNs = 0L
 
     private var screenW = 1
     private var screenH = 1
@@ -268,6 +271,14 @@ class GameRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         if (!ready) return
+        val cap = gfx.fpsCap
+        if (cap > 0) {
+            // Frame limiter: sleep off whatever is left of this frame's time slice (saves battery and heat).
+            val target = 1_000_000_000L / cap
+            val wait = target - (System.nanoTime() - lastFrameEndNs)
+            if (wait > 1_500_000L) try { Thread.sleep(wait / 1_000_000L) } catch (_: InterruptedException) {}
+        }
+        lastFrameEndNs = System.nanoTime()
         val now = System.nanoTime()
         val dt = ((now - lastTimeNs) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
         lastTimeNs = now
@@ -332,7 +343,7 @@ class GameRenderer(
 
         GLES30.glUseProgram(litShader.programId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        if (shadowReady) {
+        if (shadowReady && gfx.shadows) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
         }
         GLES30.glUniform1i(litShader.uShadowMap, 0)
@@ -349,7 +360,7 @@ class GameRenderer(
         GLES30.glUniform4fv(litShader.uPointLightCol, 4, pointLightCol, 0)
         GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
 
-        val shadowFlag = if (shadowReady) 1f else 0f
+        val shadowFlag = if (shadowReady && gfx.shadows) 1f else 0f
 
         GLES30.glUniform4f(litShader.uMaterial, 0.08f, 0.78f, 0f, shadowFlag)
         Matrix.setIdentityM(modelMatrix, 0)
@@ -469,7 +480,7 @@ class GameRenderer(
     }
 
     private fun renderShadowPass(arena: ArenaType) {
-        if (!shadowReady) return
+        if (!shadowReady || !gfx.shadows) return
         val sunLen = sqrt(arena.sunDirX * arena.sunDirX + arena.sunDirY * arena.sunDirY + arena.sunDirZ * arena.sunDirZ).coerceAtLeast(0.001f)
         val sx = (arena.sunDirX / sunLen) * 52f
         val sy = (arena.sunDirY / sunLen) * 52f
@@ -580,28 +591,32 @@ class GameRenderer(
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(emptyVao)
 
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
-        GLES30.glViewport(0, 0, bloomW, bloomH)
-        GLES30.glUseProgram(bloomExtractShader.programId)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
-        GLES30.glUniform1i(bloomExtractShader.uSceneTex, 0)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-
-        GLES30.glUseProgram(blurShader.programId)
-        GLES30.glUniform1i(blurShader.uTex, 0)
-        val invW = 1.0f / bloomW.toFloat()
-        val invH = 1.0f / bloomH.toFloat()
-        for (pass in 0 until 2) {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
-            GLES30.glUniform2f(blurShader.uTexelDir, invW * (1f + pass * 0.7f), 0f)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-
+        val bloomOn = gfx.bloom
+        if (bloomOn) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexB)
-            GLES30.glUniform2f(blurShader.uTexelDir, 0f, invH * (1f + pass * 0.7f))
+            GLES30.glViewport(0, 0, bloomW, bloomH)
+            GLES30.glUseProgram(bloomExtractShader.programId)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
+            GLES30.glUniform1i(bloomExtractShader.uSceneTex, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+            GLES30.glUseProgram(blurShader.programId)
+            GLES30.glUniform1i(blurShader.uTex, 0)
+            val invW = 1.0f / bloomW.toFloat()
+            val invH = 1.0f / bloomH.toFloat()
+            for (pass in 0 until 2) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
+                GLES30.glUniform2f(blurShader.uTexelDir, invW * (1f + pass * 0.7f), 0f)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexB)
+                GLES30.glUniform2f(blurShader.uTexelDir, 0f, invH * (1f + pass * 0.7f))
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            }
+
         }
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -613,7 +628,7 @@ class GameRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
         GLES30.glUniform1i(compositeShader.uBloomTex, 1)
-        GLES30.glUniform1f(compositeShader.uBloomStrength, 0.42f)
+        GLES30.glUniform1f(compositeShader.uBloomStrength, if (bloomOn) 0.42f else 0f)
         GLES30.glUniform1f(compositeShader.uExposure, 1.12f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 

@@ -482,20 +482,20 @@ class OutpostMap {
         nk(-95f, -1f, -95f, 95f, -0.02f, 95f, Surface.DIRT, 0.36f, 0.33f, 0.28f, false)
         nk(-24f, -1f, -24f, 24f, 0f, 24f, Surface.DIRT, 0.45f, 0.37f, 0.27f, false)
         for (sz in floatArrayOf(-1f, 1f)) {
-            nk(-20.8f, 0f, min(sz * 4.7f, sz * 6.5f), 20.8f, 0.012f, max(sz * 4.7f, sz * 6.5f), lawn, 0.27f, 0.31f, 0.17f, false)
-            nk(-20.8f, 0f, min(sz * 6.5f, sz * 18.3f), -7.3f, 0.012f, max(sz * 6.5f, sz * 18.3f), lawn, 0.26f, 0.30f, 0.17f, false)
-            nk(7.3f, 0f, min(sz * 6.5f, sz * 18.3f), 20.8f, 0.012f, max(sz * 6.5f, sz * 18.3f), lawn, 0.28f, 0.31f, 0.17f, false)
-            nk(-7.3f, 0f, min(sz * 13.5f, sz * 18.3f), 7.3f, 0.012f, max(sz * 13.5f, sz * 18.3f), lawn, 0.27f, 0.30f, 0.17f, false)
+            nk(-23.8f, 0f, min(sz * 4.7f, sz * 6.5f), 23.8f, 0.012f, max(sz * 4.7f, sz * 6.5f), lawn, 0.27f, 0.31f, 0.17f, false)
+            nk(-23.8f, 0f, min(sz * 6.5f, sz * 23.8f), -7.3f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.26f, 0.30f, 0.17f, false)
+            nk(7.3f, 0f, min(sz * 6.5f, sz * 23.8f), 23.8f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.28f, 0.31f, 0.17f, false)
+            nk(-7.3f, 0f, min(sz * 13.5f, sz * 23.8f), 7.3f, 0.012f, max(sz * 13.5f, sz * 23.8f), lawn, 0.27f, 0.30f, 0.17f, false)
         }
         // Distant desert mesas so the world does not end at the fence.
         for (mm in listOf(listOf(-60f, -75f, 28f, 8f, 14f), listOf(35f, -80f, 36f, 8f, 20f), listOf(80f, 10f, 8f, 30f, 16f), listOf(-82f, 20f, 8f, 26f, 12f), listOf(-10f, 82f, 40f, 8f, 17f)))
             nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.DIRT, 0.50f, 0.36f, 0.26f, false)
-        nk(-21f, 0f, -3.4f, 21f, 0.03f, 3.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
-        for (i in -10..10) nk(i * 2f - 0.5f, 0.03f, -0.06f, i * 2f + 0.5f, 0.04f, 0.06f, Surface.PLAIN, 0.78f, 0.66f, 0.22f, false)
+        nk(-24f, 0f, -3.4f, 24f, 0.03f, 3.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
+        for (i in -11..11) nk(i * 2f - 0.5f, 0.03f, -0.06f, i * 2f + 0.5f, 0.04f, 0.06f, Surface.PLAIN, 0.78f, 0.66f, 0.22f, false)
         for (side in floatArrayOf(-1f, 1f)) {
             val a = side * 3.4f; val b = side * 4.7f
-            nk(-21f, 0f, min(a, b), 21f, 0.07f, max(a, b), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
-            nk(-21f, 0f, min(a, a + side * 0.12f), 21f, 0.09f, max(a, a + side * 0.12f), Surface.PLAIN, 0.60f, 0.59f, 0.56f, false)
+            nk(-24f, 0f, min(a, b), 24f, 0.07f, max(a, b), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
+            nk(-24f, 0f, min(a, a + side * 0.12f), 24f, 0.09f, max(a, a + side * 0.12f), Surface.PLAIN, 0.60f, 0.59f, 0.56f, false)
         }
         // Driveways and paths to the front doors.
         nk(7.4f, 0f, 4.7f, 10.4f, 0.04f, 12.5f, Surface.CONCRETE_SLAB, 0.50f, 0.49f, 0.46f, false)
@@ -507,15 +507,18 @@ class OutpostMap {
 
         // Boundary: a tall wooden privacy fence on brick piers.
         val fr = 0.46f; val fg = 0.33f; val fb = 0.21f
-        val xh = 21f; val zh = 18.5f
-        nk(-xh - 0.3f, -1f, -zh - 0.3f, xh + 0.3f, 3.4f, -zh, Surface.WOOD, fr, fg, fb)
-        nk(-xh - 0.3f, -1f, zh, xh + 0.3f, 3.4f, zh + 0.3f, Surface.WOOD, fr, fg, fb)
-        nk(-xh - 0.3f, -1f, -zh, -xh, 3.4f, zh, Surface.WOOD, fr, fg, fb)
-        nk(xh, -1f, -zh, xh + 0.3f, 3.4f, zh, Surface.WOOD, fr, fg, fb)
-        for (px in floatArrayOf(-21f, -15f, -9f, -3f, 3f, 9f, 15f, 21f)) for (e in floatArrayOf(-zh, zh))
-            nk(px - 0.28f, 0f, e - 0.28f, px + 0.28f, 3.7f, e + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
-        for (pz in floatArrayOf(-18f, -12f, -6f, 0f, 6f, 12f, 18f)) for (e in floatArrayOf(-xh, xh))
-            nk(e - 0.28f, 0f, pz - 0.28f, e + 0.28f, 3.7f, pz + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
+        nk(-24.3f, -1f, -24.3f, 24.3f, 3.4f, -24f, Surface.WOOD, fr, fg, fb)
+        nk(-24.3f, -1f, 24f, 24.3f, 3.4f, 24.3f, Surface.WOOD, fr, fg, fb)
+        nk(-24.3f, -1f, -24f, -24f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
+        nk(24f, -1f, -24f, 24.3f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
+        var p = -24f
+        while (p <= 24.1f) {
+            for (e in floatArrayOf(-24f, 24f)) {
+                nk(p - 0.28f, 0f, e - 0.28f, p + 0.28f, 3.7f, e + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
+                nk(e - 0.28f, 0f, p - 0.28f, e + 0.28f, 3.7f, p + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
+            }
+            p += 6f
+        }
 
         // [dir] is +1 when the back of the house lies at larger z than the front.
         fun house(frontZ: Float, backZ: Float, surf: Int, r: Float, g: Float, b: Float, rr: Float, rg: Float, rb: Float) {
@@ -636,9 +639,9 @@ class OutpostMap {
         // Two low road barriers give the open middle of the street some cover without clogging it.
         nk(-5.2f, 0f, 1.3f, -2.8f, 0.85f, 1.8f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
         nk(2.8f, 0f, -1.8f, 5.2f, 0.85f, -1.3f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
-        nkCar(12.5f, 2.3f, true, 0.30f, 0.50f, 0.48f)
-        nkCar(-16.5f, 2.3f, true, 0.74f, 0.68f, 0.54f)
-        nkCar(17.5f, -2.3f, true, 0.30f, 0.36f, 0.31f)
+        nkCar(15.5f, 2.3f, true, 0.30f, 0.50f, 0.48f)
+        nkCar(-19f, 2.3f, true, 0.74f, 0.68f, 0.54f)
+        nkCar(20.5f, -2.3f, true, 0.30f, 0.36f, 0.31f)
         nkCar(8.9f, 8.6f, false, 0.52f, 0.55f, 0.58f)
         nkCar(-8.9f, -8.6f, false, 0.20f, 0.20f, 0.22f)
 
@@ -646,11 +649,11 @@ class OutpostMap {
         nkHedge(-6.9f, -5.9f, -5.1f, -4.9f); nkHedge(4.4f, -5.9f, 6.9f, -4.9f)
         nkPicket(10.5f, 8.4f, 15.5f, 8.4f); nkPicket(-15.5f, -8.4f, -10.5f, -8.4f)
         nkPicket(-15.5f, 8.4f, -10.5f, 8.4f); nkPicket(10.5f, -8.4f, 15.5f, -8.4f)
-        for ((x0, z0) in listOf(-18.5f to -8.6f, 13.5f to 8.1f, -18.5f to 8.1f, 13.5f to -8.6f)) {
+        for ((x0, z0) in listOf(-21f to -8.6f, 16f to 8.1f, -21f to 8.1f, 16f to -8.6f)) {
             nk(x0, 0f, z0, x0 + 5f, 0.95f, z0 + 0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
             nk(x0 - 0.05f, 0.95f, z0 - 0.05f, x0 + 5.05f, 1.03f, z0 + 0.55f, Surface.CONCRETE_WALL, 0.60f, 0.59f, 0.56f, false)
         }
-        for ((x, z) in listOf(-12f to -15.5f, 12f to 15.5f, -15f to 12f, 15f to -12f, -18.5f to 8f, 18.5f to -8f, -9f to 16f, 9f to -16f)) nkTree(x, z)
+        for ((x, z) in listOf(-14f to -14f, 14f to 14f, -15f to 13f, 15f to -13f, -21f to 8f, 21f to -8f, -4.5f to 18f, 4.5f to -18f)) nkTree(x, z)
         // Street furniture: hydrants, mailboxes, bins, manholes, utility poles.
         for ((hx, hz) in listOf(-14f to 4.95f, 14f to -4.95f)) {
             nk(hx - 0.14f, 0f, hz - 0.14f, hx + 0.14f, 0.62f, hz + 0.14f, Surface.VEHICLE_PAINT, 0.62f, 0.14f, 0.10f, false)
@@ -670,35 +673,35 @@ class OutpostMap {
             nk(px - 0.16f, 0f, pz - 0.16f, px + 0.16f, 7.2f, pz + 0.16f, Surface.WOOD, 0.24f, 0.18f, 0.12f)
             nk(px - 1.1f, 6.7f, pz - 0.06f, px + 1.1f, 6.85f, pz + 0.06f, Surface.WOOD, 0.24f, 0.18f, 0.12f, false)
         }
-        nkLamp(-12f, -4.9f); nkLamp(12f, 4.9f); nkLamp(-18f, 4.9f); nkLamp(18f, -4.9f)
-        nkShed(-20.6f, -17.8f, -17.4f, -14.6f); nkShed(17.4f, 14.6f, 20.6f, 17.8f)
+        nkLamp(-12f, -4.9f); nkLamp(12f, 4.9f); nkLamp(-20f, 4.9f); nkLamp(20f, -4.9f)
+        nkShed(-22.6f, -16.1f, -19.4f, -12.9f); nkShed(19.4f, 12.9f, 22.6f, 16.1f)
 
         addCrate(-14.5f, 0f, -16.5f, 15f); addCrate(14.5f, 0f, 16.5f, -25f)
         addCrate(-16.5f, 0f, 16.0f, 40f); addCrate(16.5f, 0f, -16.0f, -10f)
 
         spawnPoints.addAll(listOf(
-            Vec3(-4f, 0.1f, -16.5f), Vec3(4f, 0.1f, -16.5f), Vec3(-14.5f, 0.1f, -15.5f), Vec3(14.5f, 0.1f, -15.5f),
-            Vec3(-4f, 0.1f, 16.5f), Vec3(4f, 0.1f, 16.5f), Vec3(-14.5f, 0.1f, 15.5f), Vec3(14.5f, 0.1f, 15.5f),
-            Vec3(-17.5f, 0.1f, -6f), Vec3(17.5f, 0.1f, 6f)
+            Vec3(-4f, 0.1f, -21f), Vec3(4f, 0.1f, -21f), Vec3(-17f, 0.1f, -18f), Vec3(17f, 0.1f, -18f),
+            Vec3(-4f, 0.1f, 21f), Vec3(4f, 0.1f, 21f), Vec3(-17f, 0.1f, 18f), Vec3(17f, 0.1f, 18f),
+            Vec3(-20f, 0.1f, -6f), Vec3(20f, 0.1f, 6f)
         ))
         waypoints.addAll(listOf(
             Vec3(0f, 0.1f, -2.3f), Vec3(0f, 0.1f, 2.3f), Vec3(-8f, 0.1f, -2.3f), Vec3(8f, 0.1f, 2.3f),
-            Vec3(-8f, 0.1f, 2.3f), Vec3(8f, 0.1f, -2.3f), Vec3(-16.5f, 0.1f, 0f), Vec3(16.5f, 0.1f, 0f),
+            Vec3(-8f, 0.1f, 2.3f), Vec3(8f, 0.1f, -2.3f), Vec3(-19f, 0.1f, 0f), Vec3(19f, 0.1f, 0f),
             Vec3(-3.6f, 0.1f, -5.6f), Vec3(2.8f, 0.1f, -5.6f), Vec3(-3.6f, 0.1f, 5.6f), Vec3(2.8f, 0.1f, 5.6f),
             Vec3(-3.6f, 0.1f, -8.4f), Vec3(2.8f, 0.1f, -8.4f), Vec3(-3.6f, 0.1f, 8.4f), Vec3(2.8f, 0.1f, 8.4f),
             Vec3(-0.4f, 0.1f, -10f), Vec3(4.6f, 0.1f, -10f), Vec3(-0.4f, 0.1f, 10f), Vec3(4.6f, 0.1f, 10f),
             Vec3(0f, 0.1f, -11.9f), Vec3(3f, 0.1f, -12.3f), Vec3(0f, 0.1f, 11.9f), Vec3(3f, 0.1f, 12.3f),
             Vec3(-14f, 0.1f, -6.5f), Vec3(14f, 0.1f, 6.5f), Vec3(-14f, 0.1f, 6.5f), Vec3(14f, 0.1f, -6.5f),
-            Vec3(-11f, 0.1f, -15.5f), Vec3(11f, 0.1f, 15.5f), Vec3(-11f, 0.1f, 15.5f), Vec3(11f, 0.1f, -15.5f),
-            Vec3(0f, 0.1f, -16.5f), Vec3(0f, 0.1f, 16.5f)
+            Vec3(-12f, 0.1f, -17f), Vec3(12f, 0.1f, 17f), Vec3(-12f, 0.1f, 17f), Vec3(12f, 0.1f, -17f),
+            Vec3(0f, 0.1f, -19f), Vec3(0f, 0.1f, 19f)
         ))
         pickups.addAll(listOf(
-            PickupSpawn(-18f, 0.65f, 0f, WeaponType.SNIPER),
+            PickupSpawn(-20.5f, 0.65f, 0f, WeaponType.SNIPER),
             PickupSpawn(-3f, 0.65f, -11.5f, WeaponType.SHOTGUN),
             PickupSpawn(-3f, 0.65f, 11.5f, WeaponType.RIFLE),
-            PickupSpawn(18f, 0.65f, 0f, null),
-            PickupSpawn(6f, 0.65f, -16.5f, null),
-            PickupSpawn(-6f, 0.65f, 16.5f, null)
+            PickupSpawn(20.5f, 0.65f, 0f, null),
+            PickupSpawn(6f, 0.65f, -19f, null),
+            PickupSpawn(-6f, 0.65f, 19f, null)
         ))
     }
 

@@ -29,6 +29,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.xcluice.dieforwin.engine.GameRenderer
+import com.xcluice.dieforwin.engine.GfxPreset
+import com.xcluice.dieforwin.engine.GraphicsConfig
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.CoinEconomy
@@ -279,6 +281,8 @@ class MainActivity : Activity() {
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
+        loadGraphics()
+        glView.post { applyRenderResolution() }
 
         hudView = HudView(
             context = this,
@@ -669,6 +673,36 @@ class MainActivity : Activity() {
         syncOverlays()
     }
 
+    private fun autoGfxPreset(): GfxPreset {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return GraphicsConfig.autoPreset(am.isLowRamDevice, am.memoryClass, Runtime.getRuntime().availableProcessors())
+    }
+
+    /** First launch: pick settings that suit this phone. Later launches: restore what the player chose. */
+    private fun loadGraphics() {
+        val g = renderer.gfx
+        val saved = prefs.getString("gfx_preset", null)?.let { n -> GfxPreset.values().firstOrNull { it.name == n } }
+        if (saved == null) {
+            g.apply(GfxPreset.AUTO, autoGfxPreset())
+        } else {
+            g.preset = saved
+            g.shadows = prefs.getBoolean("gfx_shadows", true)
+            g.bloom = prefs.getBoolean("gfx_bloom", true)
+            g.resolution = prefs.getFloat("gfx_res", 1f).coerceIn(0.5f, 1f)
+            g.fpsCap = prefs.getInt("gfx_fps", 60)
+        }
+    }
+
+    /** Draws the 3D scene at a fraction of the screen size; Android scales it up while the HUD stays crisp. */
+    private fun applyRenderResolution() {
+        val w = glView.width
+        val h = glView.height
+        if (w <= 0 || h <= 0) { glView.post { applyRenderResolution() }; return }
+        val s = renderer.gfx.resolution
+        if (s >= 0.99f) glView.holder.setSizeFromLayout()
+        else glView.holder.setFixedSize((w * s).toInt().coerceAtLeast(320), (h * s).toInt().coerceAtLeast(180))
+    }
+
     private fun refreshDynamicLabels() {
         val fpsLabel = if (::renderer.isInitialized && renderer.firstPerson) "1P FPS" else "3P OTS"
         if (::camTogglePill.isInitialized) {
@@ -1044,6 +1078,18 @@ class MainActivity : Activity() {
             override var muted: Boolean
                 get() = sound.muted
                 set(value) { sound.muted = value; refreshDynamicLabels() }
+            override val gfx get() = renderer.gfx
+            override val autoGfxLabel: String get() = autoGfxPreset().label
+            override fun setGfxPreset(p: GfxPreset) {
+                renderer.gfx.apply(p, autoGfxPreset())
+                gfxChanged()
+            }
+            override fun gfxChanged() {
+                val g = renderer.gfx
+                prefs.edit().putString("gfx_preset", g.preset.name).putBoolean("gfx_shadows", g.shadows)
+                    .putBoolean("gfx_bloom", g.bloom).putFloat("gfx_res", g.resolution).putInt("gfx_fps", g.fpsCap).apply()
+                applyRenderResolution()
+            }
             override var sprintLockEnabled: Boolean
                 get() = hudView.sprintLockEnabled
                 set(value) {

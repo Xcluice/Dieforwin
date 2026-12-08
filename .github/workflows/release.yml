@@ -48,9 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.20.2
-          name: Dieforwin v1.20.2 — Compact Nuketown, Hunting Bots
+          tag_name: v1.21.0
+          name: Dieforwin v1.21.0 — Performance Settings
           body: |
-            - Nuketown is now a tighter map (about 42 x 37 m instead of 48 x 48) so fights find you faster
-            - Bots hunt the nearest enemy instead of hiding in the houses
+            - New Settings > PERFORMANCE page: AUTO / BATTERY / BALANCED / HIGH presets (AUTO picks by your phone's RAM and cores), plus shadows, glow, 3D resolution and FPS limit
+            - Nuketown back to full size (the compact version was a misunderstanding); open centre and hunting bots stay
           files: Dieforwin-release.apk

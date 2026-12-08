@@ -23,6 +23,10 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         var firstPerson: Boolean
         var muted: Boolean
         var sprintLockEnabled: Boolean
+        val gfx: com.xcluice.dieforwin.engine.GraphicsConfig
+        val autoGfxLabel: String
+        fun setGfxPreset(p: com.xcluice.dieforwin.engine.GfxPreset)
+        fun gfxChanged()
         val customHud: Boolean
         /** Control positions as (x, y, radius) fractions of the screen; radius is relative to width. */
         fun hudLayout(): List<FloatArray>
@@ -35,6 +39,7 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
     private val minSens = 0.30f
     private val maxSens = 2.50f
     private var sliding = false
+    private var perfOpen = false
     private val slider = RectF()
 
     private fun sensAt(x: Float): Float {
@@ -74,6 +79,7 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         }
 
         drawHeader(c, w)
+        if (perfOpen) { drawPerformance(c, w, h); return }
 
         val top = 62f
         val bottom = h - 14f
@@ -114,6 +120,83 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         text(c, "SETTINGS", 60f, 39f, 24f, TEXT)
         c.drawRect(60f, 46f, 60f + 124f * easeOut(progress(0f, 0.5f)), 49f, fill(GOLD))
         button(c, w - 118f, 14f, w - 18f, 48f, "DONE", true, "done") { host.done() }
+        button(c, w - 268f, 14f, w - 128f, 48f, if (perfOpen) "BACK" else "PERFORMANCE", perfOpen, "perf") { perfOpen = !perfOpen }
+    }
+
+    private fun drawPerformance(c: Canvas, w: Float, h: Float) {
+        val g = host.gfx
+        val left = 18f
+        val right = w - 18f
+        val top = 62f
+        val bottom = h - 14f
+        val colGap = 10f
+        val half = (right - left - colGap) / 2f
+
+        // Left: presets.
+        val t0 = easeOut(progress(0.02f, 0.35f))
+        c.save(); c.translate(0f, (1f - t0) * 30f)
+        card(c, left, top, left + half, bottom, GOLD, t0)
+        text(c, "GRAPHICS PRESET", left + 12f, top + 22f, 13f, TEXT)
+        text(c, "Detected: " + host.autoGfxLabel, left + half - 12f, top + 22f, 9.5f, MUTED, RIGHT, half * 0.5f)
+        val presets = com.xcluice.dieforwin.engine.GfxPreset.values()
+        val pw = (half - 24f - 8f) / 2f
+        val ph = minOf((bottom - top - 62f) / 2f - 4f, 92f)
+        val blurb = mapOf(
+            com.xcluice.dieforwin.engine.GfxPreset.AUTO to "Picks the best for your phone",
+            com.xcluice.dieforwin.engine.GfxPreset.LOW to "Cool & long battery, 30 FPS",
+            com.xcluice.dieforwin.engine.GfxPreset.BALANCED to "Smooth 60 FPS, light effects",
+            com.xcluice.dieforwin.engine.GfxPreset.HIGH to "Shadows, glow, full sharpness"
+        )
+        presets.forEachIndexed { i, p ->
+            val x = left + 12f + (i % 2) * (pw + 8f)
+            val y = top + 36f + (i / 2) * (ph + 8f)
+            val on = g.preset == p
+            val id = "gp${p.name}"
+            val grow = if (isPressed(id)) -2f else 0f
+            val shape = plate(x - grow, y - grow, x + pw + grow, y + ph + grow, 8f)
+            c.drawPath(shape, fill(alpha(if (on) GOLD else INK, if (on) 0.20f else 0.75f)))
+            c.drawPath(shape, line(if (on) GOLD else alpha(Color.WHITE, 0.16f), if (on) 2f else 1.2f))
+            // Little bars: more lit = heavier on the GPU.
+            val lit = when (p) { com.xcluice.dieforwin.engine.GfxPreset.LOW -> 1; com.xcluice.dieforwin.engine.GfxPreset.BALANCED -> 2; com.xcluice.dieforwin.engine.GfxPreset.HIGH -> 3; else -> 0 }
+            for (k in 0 until 3) {
+                val bx = x + 12f + k * 13f
+                val pulse = if (on && k < lit) 0.7f + 0.3f * sin(age * 4f + k) else 1f
+                c.drawRect(bx, y + 14f + (2 - k) * 4f, bx + 9f, y + 26f, fill(if (p == com.xcluice.dieforwin.engine.GfxPreset.AUTO) alpha(MUTED, 0.5f) else if (k < lit) alpha(GOLD, pulse) else alpha(Color.WHITE, 0.14f)))
+            }
+            if (p == com.xcluice.dieforwin.engine.GfxPreset.AUTO) text(c, "A", x + 12f + 39f + 14f, y + 27f, 15f, GOLD)
+            text(c, p.label, x + 12f, y + ph * 0.60f, 13f, if (on) TEXT else SILVER, LEFT, pw - 16f)
+            text(c, blurb[p] ?: "", x + 12f, y + ph * 0.60f + 16f, 8.5f, MUTED, LEFT, pw - 16f)
+            tappable(x, y, x + pw, y + ph, id) { host.setGfxPreset(p) }
+        }
+        c.restore()
+
+        // Right: fine tuning.
+        val t1 = easeOut(progress(0.09f, 0.35f))
+        val rl = left + half + colGap
+        c.save(); c.translate(0f, (1f - t1) * 30f)
+        card(c, rl, top, right, bottom, ALLY, t1)
+        text(c, "FINE TUNING", rl + 12f, top + 22f, 13f, TEXT)
+        val rows = 4
+        val rh = ((bottom - top - 44f) / rows).coerceAtMost(54f)
+        fun row(i: Int, label: String, value: String, on: Boolean, id: String, tap: () -> Unit) {
+            val y = top + 34f + i * rh
+            val l = rl + 12f; val r = right - 12f
+            val shape = plate(l, y, r, y + rh - 6f, 8f)
+            c.drawPath(shape, fill(alpha(INK, 0.75f)))
+            c.drawPath(shape, line(if (on) ALLY else alpha(Color.WHITE, 0.16f), 1.3f))
+            text(c, label, l + 12f, y + (rh - 6f) * 0.62f, 12f, TEXT, LEFT, (r - l) * 0.55f)
+            text(c, value, r - 12f, y + (rh - 6f) * 0.62f, 12f, if (on) GOLD else MUTED, RIGHT, (r - l) * 0.4f)
+            tappable(l, y, r, y + rh - 6f, id) { tap() }
+        }
+        row(0, "SHADOWS", if (g.shadows) "ON" else "OFF", g.shadows, "gs") { g.shadows = !g.shadows; host.gfxChanged() }
+        row(1, "GLOW (BLOOM)", if (g.bloom) "ON" else "OFF", g.bloom, "gb") { g.bloom = !g.bloom; host.gfxChanged() }
+        row(2, "3D RESOLUTION", "${Math.round(g.resolution * 100)}%", g.resolution >= 0.99f, "gr") {
+            g.resolution = com.xcluice.dieforwin.engine.GraphicsConfig.nextResolution(g.resolution); host.gfxChanged()
+        }
+        row(3, "FPS LIMIT", if (g.fpsCap == 0) "MAX" else "${g.fpsCap}", g.fpsCap == 0 || g.fpsCap >= 60, "gf") {
+            g.fpsCap = com.xcluice.dieforwin.engine.GraphicsConfig.nextFpsCap(g.fpsCap); host.gfxChanged()
+        }
+        c.restore()
     }
 
     private fun drawAimCard(c: Canvas, l: Float, t: Float, r: Float, b: Float, a: Float) {

@@ -48,8 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.22.1
-          name: Dieforwin v1.22.1 — Real-Time Speed Fix
+          tag_name: v1.22.2
+          name: Dieforwin v1.22.2 — Menu Picture and Label Fixes
           body: |
-            - Fixed slow motion on slow phones (e.g. Android 8): the game now runs at real speed even when the frame rate drops, instead of crawling
+            - Fixed menu labels being cut off (TEAM DE..., NUKE...)
+            - Menu picture: nothing cropped any more, sharper (2x), calmer less-orange colours, corner watermark removed, fills the camera-notch strip
           files: Dieforwin-release.apk

@@ -84,6 +84,8 @@ class MainActivity : Activity() {
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
 
+    private lateinit var menuShell: LinearLayout
+    private var cutoutMenuMode = false
     private lateinit var menuAudioBtn: android.widget.ImageView
     private lateinit var menuViewBtn: android.widget.ImageView
     private lateinit var menuModeValue: TextView
@@ -342,6 +344,15 @@ class MainActivity : Activity() {
         rootLayout.addView(matchOverOverlay, FrameLayout.LayoutParams(-1, -1))
 
         setContentView(rootLayout)
+        // In menus the picture runs under the camera notch; content is pushed back into the safe area.
+        rootLayout.setOnApplyWindowInsetsListener { _, insets ->
+            var l = 0; var r = 0
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                insets.displayCutout?.let { l = it.safeInsetLeft; r = it.safeInsetRight }
+            }
+            applyCutoutInsets(l, r)
+            insets
+        }
         refreshDynamicLabels()
         syncOverlays()
 
@@ -788,11 +799,15 @@ class MainActivity : Activity() {
     private fun buildBorderlessLobby(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colDarkInk); isClickable = true }
 
-        val bg = ImageView(this).apply {
-            setImageResource(R.drawable.menu_bg_cod)
+        // Dark blurred copy fills the whole screen; the sharp picture sits on top at full height, so nothing is cropped.
+        wrap.addView(ImageView(this).apply {
+            setImageResource(R.drawable.menu_bg_fill)
             scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        wrap.addView(bg, FrameLayout.LayoutParams(-1, -1))
+        }, FrameLayout.LayoutParams(-1, -1))
+        wrap.addView(ImageView(this).apply {
+            setImageResource(R.drawable.menu_bg_cod)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, FrameLayout.LayoutParams(-1, -1))
 
         wrap.addView(View(this).apply {
             background = GradientDrawable(
@@ -812,6 +827,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(12))
         }
+        menuShell = shell
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -894,7 +910,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(1), 0, 0)
             }
             valTv.setPadding(dp(26), dp(1), 0, 0)
-            item.addView(valTv)
+            item.addView(valTv, LinearLayout.LayoutParams(-2, -2))
             return Pair(item, valTv)
         }
 
@@ -952,7 +968,7 @@ class MainActivity : Activity() {
             item.addView(cleanText(sub, 8.5f, colMuted, false).apply {
                 letterSpacing = 0.04f
                 setPadding(0, dp(1), dp(11), 0)
-            })
+            }, LinearLayout.LayoutParams(-2, -2))
             return item
         }
 
@@ -1865,8 +1881,24 @@ class MainActivity : Activity() {
         wrap.animate().alpha(1f).setDuration(220).start()
     }
 
+    private fun applyCutoutInsets(l: Int, r: Int) {
+        for (v in listOf(loadoutOverlay, operatorOverlay, abilitiesOverlay, settingsOverlay, customizeOverlay, lanOverlay, ranksOverlay)) v.setPadding(l, 0, r, 0)
+        if (::menuShell.isInitialized) menuShell.setPadding(dp(24) + l, dp(12), dp(24) + r, dp(12))
+    }
+
+    /** Menus draw into the camera-notch area (no black strip); the match itself keeps the safe layout. */
+    private fun setMenuCutoutMode(menu: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 28 || menu == cutoutMenuMode) return
+        cutoutMenuMode = menu
+        val lp = window.attributes
+        lp.layoutInDisplayCutoutMode = if (menu) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        window.attributes = lp
+    }
+
     private fun syncOverlays() {
         val activePhase = pendingTargetPhase ?: world.phase
+        setMenuCutoutMode(activePhase == MatchPhase.MENU)
         val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !operatorMenuOpen && !abilitiesMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()

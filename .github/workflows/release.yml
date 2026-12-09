@@ -48,9 +48,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.21.0
-          name: Dieforwin v1.21.0 — Performance Settings
+          tag_name: v1.22.0
+          name: Dieforwin v1.22.0 — Menu Icons
           body: |
-            - New Settings > PERFORMANCE page: AUTO / BATTERY / BALANCED / HIGH presets (AUTO picks by your phone's RAM and cores), plus shadows, glow, 3D resolution and FPS limit
-            - Nuketown back to full size (the compact version was a misunderstanding); open centre and hunting bots stay
+            - Main menu now uses vector icons instead of words: coins, camera view, sound, settings, mode, map, loadout, abilities, match length, host/join LAN, skirmish and deploy
           files: Dieforwin-release.apk

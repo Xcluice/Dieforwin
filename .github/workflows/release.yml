@@ -48,8 +48,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.22.0
-          name: Dieforwin v1.22.0 — Menu Icons
+          tag_name: v1.22.1
+          name: Dieforwin v1.22.1 — Real-Time Speed Fix
           body: |
-            - Main menu now uses vector icons instead of words: coins, camera view, sound, settings, mode, map, loadout, abilities, match length, host/join LAN, skirmish and deploy
+            - Fixed slow motion on slow phones (e.g. Android 8): the game now runs at real speed even when the frame rate drops, instead of crawling
           files: Dieforwin-release.apk

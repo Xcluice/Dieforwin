@@ -280,11 +280,16 @@ class GameRenderer(
         }
         lastFrameEndNs = System.nanoTime()
         val now = System.nanoTime()
-        val dt = ((now - lastTimeNs) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
+        // Real elapsed time (capped at 0.2 s) drives the simulation so the game keeps real-time speed on slow phones
+        // instead of crawling in slow motion; visuals keep the short 0.05 s step.
+        val realDt = ((now - lastTimeNs) / 1_000_000_000.0f).coerceIn(0.001f, 0.2f)
+        val dt = realDt.coerceAtMost(0.05f)
         lastTimeNs = now
         animTime += dt
 
-        world.update(dt)
+        val steps = kotlin.math.ceil(realDt / 0.04f).toInt().coerceIn(1, 5)
+        val stepDt = realDt / steps
+        for (i in 0 until steps) world.update(stepDt)
         onFrameTick()
 
         val p = world.playerOrNull ?: return

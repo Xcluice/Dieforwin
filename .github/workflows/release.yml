@@ -55,12 +55,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.24.0
-          name: Dieforwin v1.24.0 — Solid Map Colliders, COD Nuketown, Multiplayer Fixes & In-App Updater
+          tag_name: v1.24.1
+          name: Dieforwin v1.24.1 — Jetstrike-Architecture LAN Multiplayer Upgrade
           body: |
-            - Fixed map colliders in both Outpost and Nuketown: added sub-stepping + 4-pass corner push-out, swept floor landing, headroom checks, solid ramp/stair raycasting & side collision, and split car colliders so bullets fly cleanly over hoods
-            - Rebuilt Nuketown to match the authentic 2-story COD layout: West Mint-Green House & East Yellow House with attached garages, interior staircases, 2nd-floor sniper windows, front balconies, walkable Yellow School Bus, walkable Moving Truck, Welcome sign, and fenced backyards
-            - Fixed critical LAN multiplayer bugs: kept host snapshot loop alive across transient errors, eliminated truncated-packet disconnects, fixed pre-recoil client aim sync so shots land on crosshair, blocked post-respawn rubber-banding, enabled 1v1/PvP team split in 0-bot TDM, and preferred Wi-Fi/Hotspot IPv4
-            - Added one-tap in-app APK download with live progress bar and native PackageInstaller launch (Xcluice-style, zero bloat)
-            - Keeps full COD-style PBR graphics, squircle icon, and < 5 MB release APK
+            - Overhauled LAN multiplayer to match Xcluice/jetstrike's proven Net.kt + Game.kt architecture:
+              - Eliminated spurious TCP disconnects by removing 8s read timeouts (soTimeout = 0 after handshake + TCP keepAlive)
+              - Replaced fragile one-shot action flags with monotonic action counters (fire, melee, grenade, reload, pickup, airstrike) over 100% droppable input frames — zero head-of-line Wi-Fi lag and zero dropped combat actions
+              - Moved 30 Hz host snapshots and client input sends onto the synchronous game thread (with thread-safe lobby/idle fallback) to prevent torn state and concurrent glitches
+              - Added velocity-assisted remote player extrapolation and gentle local client position reconciliation for smooth 60 FPS LAN movement
+              - Made LAN room discovery updates atomic to eliminate join-screen list flicker
+            - Includes all v1.24.0 upgrades: solid map colliders, exact 2-story COD Nuketown, and one-tap in-app APK updater (< 5 MB)
           files: Dieforwin-release.apk

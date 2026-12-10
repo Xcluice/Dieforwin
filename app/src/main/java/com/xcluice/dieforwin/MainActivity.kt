@@ -13,15 +13,12 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.opengl.GLSurfaceView
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.DecelerateInterpolator
@@ -88,7 +85,6 @@ class MainActivity : Activity() {
     private lateinit var matchOverOverlay: FrameLayout
 
     private lateinit var menuShell: LinearLayout
-    private var cutoutMenuMode = false
     private lateinit var menuAudioBtn: android.widget.ImageView
     private lateinit var menuViewBtn: android.widget.ImageView
     private lateinit var menuModeValue: TextView
@@ -200,17 +196,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                or WindowManager.LayoutParams.FLAG_FULLSCREEN
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            cutoutMenuMode = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
         }
         hideSystemUi()
 
@@ -359,7 +349,7 @@ class MainActivity : Activity() {
 
         setContentView(rootLayout)
         hideSystemUi()
-        // In menus the picture runs under the camera notch; content is pushed back into the safe area.
+        // The window runs edge-to-edge under the camera notch; menu content is padded into the safe area.
         rootLayout.setOnApplyWindowInsetsListener { _, insets ->
             var l = 0; var r = 0
             if (android.os.Build.VERSION.SDK_INT >= 28) {
@@ -1901,21 +1891,8 @@ class MainActivity : Activity() {
         if (::menuShell.isInitialized) menuShell.setPadding(dp(24) + l, dp(12), dp(24) + r, dp(12))
     }
 
-    /** Keep shortEdges cutout mode everywhere so switching between menu and match never makes the status bar reappear. */
-    private fun setMenuCutoutMode(menu: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        if (!cutoutMenuMode) {
-            cutoutMenuMode = true
-            val lp = window.attributes
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            window.attributes = lp
-            hideSystemUi()
-        }
-    }
-
     private fun syncOverlays() {
         val activePhase = pendingTargetPhase ?: world.phase
-        setMenuCutoutMode(activePhase == MatchPhase.MENU)
         val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !operatorMenuOpen && !abilitiesMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
@@ -1975,14 +1952,18 @@ class MainActivity : Activity() {
     }
 
     private fun hideSystemUi() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            window.insetsController?.let { ic ->
+                ic.hide(
+                    android.view.WindowInsets.Type.statusBars()
+                        or android.view.WindowInsets.Type.navigationBars()
+                )
+                ic.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -2096,7 +2077,7 @@ class MainActivity : Activity() {
         customizeHudOpen = false
         ranksMenuOpen = false
         uiHandler.removeCallbacks(lanRefreshRunnable)
-        lan.stop()
-        sound.release()
+        if (::lan.isInitialized) lan.stop()
+        if (::sound.isInitialized) sound.release()
     }
 }

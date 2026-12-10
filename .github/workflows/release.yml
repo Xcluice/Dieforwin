@@ -51,6 +51,7 @@ jobs:
           tag_name: v1.22.3
           name: Dieforwin v1.22.3 — Low-Latency LAN & True Fullscreen
           body: |
-            - Fixed LAN lag & ping spikes: added a 50 Hz UDP fast-path for live movement/snapshots (eliminating TCP head-of-line blocking), replaced the 24-frame TCP backlog queue with latest-only delivery, acquired Android low-latency WifiLock, and added live RTT ping display
-            - Fixed status bar showing in-game: upgraded immersive mode to Android 11+ WindowInsetsController, kept display cutout shortEdges mode active in both menus and gameplay, and re-applied fullscreen on resume
+            - True fullscreen: fixed status bar appearing on Android 11+ (WindowInsetsController, permanent shortEdges cutout, re-applied on resume)
+            - LAN lag & ping fix: replaced 24-frame snapshot queue with zero-backlog latest-only state delivery, added Wi-Fi Low-Latency Lock, tuned socket buffers, and added live RTT ping display
+            - LAN combat fixes: shots/grenades/reloads now flush immediately and are never dropped; fixed weapon swap overwriting pistol slot, ammo flicker, rubber-banding on slide/dash, and choppy remote movement on both host and client
           files: Dieforwin-release.apk

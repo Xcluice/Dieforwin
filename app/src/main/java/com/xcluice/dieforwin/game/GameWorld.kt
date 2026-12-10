@@ -764,22 +764,20 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         var tx = x.coerceIn(-lim, lim)
         var ty = y.coerceIn(-3f, 10f)
         var tz = z.coerceIn(-lim, lim)
-        val refX = if (s.netPosInit) s.netPos.x else s.pos.x
-        val refY = if (s.netPosInit) s.netPos.y else s.pos.y
-        val refZ = if (s.netPosInit) s.netPos.z else s.pos.z
-        var dx = tx - refX
-        var dz = tz - refZ
-        // Generous cap so sliding, Overdrive, and Blink Dash never rubber-band over Wi-Fi jitter.
-        val maxHoriz = 22f * dt + 2.5f
+        var dx = tx - s.pos.x
+        var dz = tz - s.pos.z
+        // Generous cap so sliding, Overdrive, and Blink Dash never rubber-band over Wi-Fi jitter
+        // while still preventing single-tick teleports.
+        val maxHoriz = 16f * dt + 0.9f
         val horiz = sqrt(dx * dx + dz * dz)
         if (horiz > maxHoriz) {
             val k = maxHoriz / horiz
             dx *= k; dz *= k
-            tx = refX + dx
-            tz = refZ + dz
+            tx = s.pos.x + dx
+            tz = s.pos.z + dz
         }
         val maxVert = 28f * dt + 1.0f
-        ty = ty.coerceIn(refY - maxVert, refY + maxVert)
+        ty = ty.coerceIn(s.pos.y - maxVert, s.pos.y + maxVert)
 
         val clampedPitch = pitch.coerceIn(-1.18f, 1.18f)
         s.netPos.set(tx, ty, tz)

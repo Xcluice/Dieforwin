@@ -16,8 +16,11 @@ import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 data class LanRoomInfo(
     val hostIp: String,
@@ -58,7 +61,8 @@ class LanMultiplayer(
         val inp = DataInputStream(BufferedInputStream(sock.getInputStream(), 8192))
         private val reliableQ = ArrayDeque<ByteArray>()
         private var latestDroppable: ByteArray? = null
-        private val qLock = Object()
+        private val qLock = ReentrantLock()
+        private val qCond = qLock.newCondition()
         private val writeLock = Any()
         @Volatile var alive = true
         @Volatile var soldierId = -1
@@ -68,9 +72,9 @@ class LanMultiplayer(
             Thread({
                 try {
                     while (alive) {
-                        val f: ByteArray? = synchronized(qLock) {
+                        val f: ByteArray? = qLock.withLock {
                             while (alive && reliableQ.isEmpty() && latestDroppable == null) {
-                                qLock.wait(250)
+                                qCond.await(250, TimeUnit.MILLISECONDS)
                             }
                             if (!alive) null
                             else if (reliableQ.isNotEmpty()) reliableQ.removeFirst()
@@ -95,20 +99,20 @@ class LanMultiplayer(
 
         fun send(frame: ByteArray, droppable: Boolean) {
             if (!alive) return
-            synchronized(qLock) {
+            qLock.withLock {
                 if (droppable) {
                     // Always overwrite with the freshest snapshot/state so queue latency stays 0-1 frames.
                     latestDroppable = frame
                 } else {
                     if (reliableQ.size < 64) reliableQ.addLast(frame)
                 }
-                qLock.notifyAll()
+                qCond.signalAll()
             }
         }
 
         fun sendSyncAndClose(frame: ByteArray) {
             alive = false
-            synchronized(qLock) { qLock.notifyAll() }
+            qLock.withLock { qCond.signalAll() }
             try {
                 synchronized(writeLock) {
                     out.writeInt(frame.size)
@@ -121,7 +125,7 @@ class LanMultiplayer(
 
         fun close() {
             alive = false
-            synchronized(qLock) { qLock.notifyAll() }
+            qLock.withLock { qCond.signalAll() }
             try { sock.close() } catch (_: Throwable) {}
         }
     }
@@ -145,7 +149,8 @@ class LanMultiplayer(
     @Volatile private var sessionToken = 0
     @Volatile private var clientToken = 0
     private val sessionGen = AtomicInteger(0)
-    private val clientWakeLock = Object()
+    private val clientWakeLock = ReentrantLock()
+    private val clientWakeCond = clientWakeLock.newCondition()
 
     private fun sanitizeName(raw: String, fallback: String): String {
         val clean = raw.uppercase().filter { it.isLetterOrDigit() || it == ' ' || it == '_' || it == '-' }.trim().take(10)
@@ -533,7 +538,7 @@ class LanMultiplayer(
         }
 
         world.onClientNetAction = {
-            synchronized(clientWakeLock) { clientWakeLock.notifyAll() }
+            clientWakeLock.withLock { clientWakeCond.signalAll() }
         }
 
         Thread({
@@ -568,9 +573,9 @@ class LanMultiplayer(
                                     c.send(frame(PKT_PING) { it.writeLong(nowNs) }, droppable = false)
                                 }
                             }
-                            synchronized(clientWakeLock) {
+                            clientWakeLock.withLock {
                                 if (running.get() && sessionGen.get() == gen && !world.hasPendingNetAction()) {
-                                    clientWakeLock.wait(25)
+                                    clientWakeCond.await(25, TimeUnit.MILLISECONDS)
                                 }
                             }
                         }
@@ -617,7 +622,7 @@ class LanMultiplayer(
         pingMs = -1
         statusText = "OFFLINE"
         world.onClientNetAction = null
-        synchronized(clientWakeLock) { clientWakeLock.notifyAll() }
+        clientWakeLock.withLock { clientWakeCond.signalAll() }
         try { serverSocket?.close() } catch (_: Throwable) {}
         serverSocket = null
         for (c in clients) c.close()
@@ -771,7 +776,7 @@ class LanMultiplayer(
             val modeOrd = if (dis.available() >= 1) dis.readUnsignedByte() else GameMode.TDM.ordinal
             localAssignedId = id
             statusText = "LAN @ $connectedHostIp"
-            synchronized(clientWakeLock) { clientWakeLock.notifyAll() }
+            clientWakeLock.withLock { clientWakeCond.signalAll() }
             world.applyHostSnapshot(
                 id, arenaOrd, world.matchTimeRemaining, hostPhaseOrd, "", emptyList(), emptyList(),
                 gameModeOrd = modeOrd

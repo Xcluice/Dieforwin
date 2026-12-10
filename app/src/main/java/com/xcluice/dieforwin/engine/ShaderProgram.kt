@@ -118,36 +118,41 @@ class SkyShader {
                 vec3 sun = normalize(uSunDir);
 
                 float up = clamp(rd.y, 0.0, 1.0);
-                float horizonCurve = pow(1.0 - up, 3.2);
+                float horizonCurve = pow(1.0 - up, 2.8);
                 vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
 
+                float dustBand = exp(-abs(rd.y) * 9.0) * 0.24;
+                sky = mix(sky, uHorizonColor * 1.06, dustBand);
+
                 if (rd.y < 0.0) {
-                    float down = clamp(-rd.y * 4.0, 0.0, 1.0);
+                    float down = clamp(-rd.y * 4.5, 0.0, 1.0);
                     sky = mix(uHorizonColor, uGroundColor, down);
                 }
 
                 float sunCos = max(dot(rd, sun), 0.0);
-                float mieWide = pow(sunCos, 5.0) * 0.48;
-                float mieTight = pow(sunCos, 42.0) * 0.85;
-                float sunDisc = smoothstep(0.9988, 0.9996, sunCos) * 5.0;
+                float mieWide = pow(sunCos, 4.5) * 0.36;
+                float mieTight = pow(sunCos, 48.0) * 0.72;
+                float sunDisc = smoothstep(0.9989, 0.9996, sunCos) * 4.2;
                 sky += uSunColor * (mieWide + mieTight + sunDisc);
 
-                if (rd.y > 0.03) {
-                    vec2 cloudUv = rd.xz / (rd.y + 0.14) * 0.85 + vec2(uTime * 0.006, uTime * 0.0025);
-                    float c1 = fbm(cloudUv * 1.4);
-                    float c2 = fbm(cloudUv * 3.1 - vec2(uTime * 0.004, 0.0));
-                    float cloudMask = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
-                    float horizonFade = smoothstep(0.03, 0.24, rd.y);
-                    cloudMask *= horizonFade * 0.62;
+                if (rd.y > 0.025) {
+                    vec2 cloudUv = rd.xz / (rd.y + 0.16) * 0.90 + vec2(uTime * 0.0045, uTime * 0.0018);
+                    float c1 = fbm(cloudUv * 1.35);
+                    float c2 = fbm(cloudUv * 3.1 - vec2(uTime * 0.003, 0.0));
+                    float cloudMask = smoothstep(0.48, 0.80, c1 * 0.70 + c2 * 0.30);
+                    float horizonFade = smoothstep(0.025, 0.22, rd.y);
+                    cloudMask *= horizonFade * 0.56;
 
-                    vec3 cloudBase = mix(uZenithColor * 0.9 + vec3(0.18), uHorizonColor * 1.15, 0.55);
-                    vec3 cloudSun = uSunColor * (0.65 + pow(sunCos, 6.0) * 1.35);
-                    vec3 cloudCol = mix(cloudBase, cloudSun, clamp(0.35 + pow(sunCos, 3.0) * 0.65, 0.0, 1.0));
+                    vec3 cloudBase = mix(uZenithColor * 0.82 + vec3(0.14), uHorizonColor * 1.02, 0.55);
+                    vec3 cloudSun = uSunColor * (0.55 + pow(sunCos, 5.0) * 1.05);
+                    vec3 cloudCol = mix(cloudBase, cloudSun, clamp(0.30 + pow(sunCos, 3.0) * 0.62, 0.0, 1.0));
                     sky = mix(sky, cloudCol, cloudMask);
                 }
 
                 if (uToneMapDirect > 0.5) {
-                    sky = acesToneMap(sky * 1.12);
+                    sky = acesToneMap(sky * 1.14);
+                    float luma = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+                    sky = clamp(mix(vec3(luma), sky, 0.88), 0.0, 1.0);
                     sky = pow(sky, vec3(1.0 / 2.2));
                 }
 
@@ -184,6 +189,10 @@ class LitShader {
     val uGroundColor: Int
     val uFogDensity: Int
     val uShadowMap: Int
+    val uShadowTexel: Int
+    val uAlbedoTex: Int
+    val uNormalTex: Int
+    val uRmaTex: Int
     val uPointLightPos: Int
     val uPointLightCol: Int
     val uToneMapDirect: Int
@@ -211,7 +220,6 @@ class LitShader {
                 vec4 world = uModel * vec4(aPos, 1.0);
                 vWorldPos = world.xyz;
                 vNormal = normalize(transpose(inverse(mat3(uModel))) * aNorm);
-                // Material id is packed into the red channel as r + 2 * id.
                 vMat = floor(aCol.r * 0.5);
                 vColor = vec3(aCol.r - 2.0 * vMat, aCol.g, aCol.b);
                 vObjPos = aPos;
@@ -223,6 +231,7 @@ class LitShader {
         val fs = """
             #version 300 es
             precision highp float;
+            precision highp sampler2DArray;
 
             in vec3 vWorldPos;
             in vec3 vNormal;
@@ -245,6 +254,11 @@ class LitShader {
             uniform float uFogDensity;
 
             uniform sampler2D uShadowMap;
+            uniform float uShadowTexel;
+            uniform sampler2DArray uAlbedoTex;
+            uniform sampler2DArray uNormalTex;
+            uniform sampler2DArray uRmaTex;
+
             uniform vec4 uPointLightPos[4];
             uniform vec4 uPointLightCol[4];
             uniform float uToneMapDirect;
@@ -280,6 +294,20 @@ class LitShader {
                 return mix(nxy0, nxy1, f.z);
             }
 
+            float hash(vec2 p) {
+                p = fract(p * vec2(0.3183099, 0.3678794));
+                p += dot(p, p.yx + 19.19);
+                return fract((p.x + p.y) * p.x * 43.7);
+            }
+
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                           mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+
             float distributionGGX(vec3 N, vec3 H, float rough) {
                 float a = rough * rough;
                 float a2 = a * a;
@@ -312,12 +340,12 @@ class LitShader {
                 float up = clamp(rUp, 0.0, 1.0);
                 vec3 sky = mix(uHorizonColor, uZenithColor, pow(up, 0.65));
                 if (rUp < 0.0) {
-                    sky = mix(uHorizonColor * 0.72, uGroundColor, clamp(-rUp * 2.5, 0.0, 1.0));
+                    sky = mix(uHorizonColor * 0.68, uGroundColor, clamp(-rUp * 2.5, 0.0, 1.0));
                 }
                 float sunAlign = max(dot(R, sunDir), 0.0);
-                float specExp = mix(72.0, 4.0, rough * rough);
-                float sunGlint = pow(sunAlign, specExp) * mix(1.8, 0.25, rough);
-                return sky * 0.85 + uSunColor * sunGlint;
+                float specExp = mix(84.0, 4.0, rough * rough);
+                float sunGlint = pow(sunAlign, specExp) * mix(1.9, 0.22, rough);
+                return sky * 0.78 + uSunColor * sunGlint;
             }
 
             float computeShadow(vec4 lightPos, float nDotL) {
@@ -326,12 +354,12 @@ class LitShader {
                 if (proj.z > 1.0 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) {
                     return 1.0;
                 }
-                float bias = max(0.0030 * (1.0 - nDotL), 0.0009);
-                vec2 texelSize = vec2(1.0 / 1024.0);
+                float bias = max(0.0024 * (1.0 - nDotL), 0.00075);
+                vec2 texelSize = vec2(uShadowTexel);
                 float litSum = 0.0;
                 for (int x = -1; x <= 1; x++) {
                     for (int y = -1; y <= 1; y++) {
-                        float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize).r;
+                        float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize * 1.15).r;
                         litSum += (proj.z - bias <= closest) ? 1.0 : 0.0;
                     }
                 }
@@ -350,199 +378,123 @@ class LitShader {
                 return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
             }
 
-            float hash(vec2 p) {
-                p = fract(p * vec2(0.3183099, 0.3678794));
-                p += dot(p, p.yx + 19.19);
-                return fract((p.x + p.y) * p.x * 43.7);
-            }
-
-            float noise(vec2 p) {
-                vec2 i = floor(p);
-                vec2 f = fract(p);
-                f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-                           mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-            }
-
-            // 1.0 on the line between tiles of the given size, 0.0 inside a tile.
-            float seam(vec2 p, vec2 size, float width) {
-                vec2 d = abs(fract(p / size) - 0.5) * size;
-                vec2 e = smoothstep(size * 0.5 - width * 2.0, size * 0.5 - width * 0.5, d);
-                return max(e.x, e.y);
-            }
-
-            // Procedural surface detail, so the arenas need no texture files.
-            vec3 surface(vec3 base, vec3 p, vec3 n) {
-                int m = int(vMat + 0.5);
-                if (m == 0) return base;
-                vec3 an = abs(n);
-                // Planar mapping along the dominant axis.
-                vec2 uv = an.y > 0.6 ? p.xz : (an.x > an.z ? p.zy : p.xy);
-                if (m == 1) {          // poured concrete slabs
-                    float tone = 0.92 + 0.16 * hash(floor(uv / 2.4));
-                    float grain = noise(uv * 11.0) * 0.14 + noise(uv * 1.3) * 0.18;
-                    return base * (tone + grain - 0.16) * (1.0 - 0.38 * seam(uv, vec2(2.4), 0.02));
-                }
-                if (m == 2) {          // packed dirt and gravel
-                    float big = noise(uv * 0.45);
-                    float fine = noise(uv * 7.0);
-                    vec3 dirt = mix(base * vec3(1.14, 1.02, 0.86), base * vec3(0.86, 0.90, 0.82), smoothstep(0.35, 0.65, big));
-                    float pebble = step(0.80, noise(uv * 16.0));
-                    return dirt * (0.82 + 0.30 * fine) + pebble * 0.07;
-                }
-                if (m == 3) {          // weathered concrete wall panels
-                    float grain = noise(uv * 9.0) * 0.16 + noise(uv * 0.9) * 0.22;
-                    float streak = noise(vec2(uv.x * 5.0, uv.y * 0.35)) * 0.16;
-                    float grime = smoothstep(0.0, 1.1, p.y + 0.1) * 0.22 + 0.78;
-                    return base * (0.84 + grain - streak * 0.6) * (an.y > 0.6 ? 1.0 : grime)
-                           * (1.0 - 0.34 * seam(uv, vec2(2.0, 1.1), 0.016));
-                }
-                if (m == 4) {          // corrugated shipping container steel with rust
-                    float along = an.y > 0.6 ? p.x : uv.x;
-                    float rib = sin(along * 21.0);
-                    float shade = 1.0 + 0.20 * smoothstep(-0.4, 0.4, rib) - 0.12;
-                    float rust = smoothstep(0.62, 0.82, noise(uv * 1.7) * 0.7 + noise(uv * 6.0) * 0.3);
-                    return mix(base * shade, vec3(0.30, 0.15, 0.08) * shade, rust * 0.75);
-                }
-                if (m == 5) {          // wooden planks
-                    float plank = floor(uv.y / 0.17);
-                    float grain = noise(vec2(uv.x * 2.2 + plank * 7.0, uv.y * 38.0));
-                    float tone = 0.86 + 0.24 * hash(vec2(plank, 3.0));
-                    float gap = smoothstep(0.455, 0.49, abs(fract(uv.y / 0.17) - 0.5));
-                    return base * tone * (0.82 + 0.34 * grain) * (1.0 - 0.45 * gap);
-                }
-                if (m == 6) {          // stone blocks
-                    vec2 size = an.y > 0.6 ? vec2(1.2, 1.2) : vec2(1.0, 0.5);
-                    vec2 q = uv;
-                    q.x += mod(floor(q.y / size.y), 2.0) * size.x * 0.5;
-                    float tone = 0.78 + 0.40 * hash(floor(q / size));
-                    float grain = noise(uv * 8.0) * 0.26;
-                    float moss = smoothstep(0.60, 0.80, noise(uv * 0.8)) * 0.35;
-                    vec3 stone = mix(base * (tone + grain - 0.12), vec3(0.17, 0.21, 0.12), moss);
-                    return stone * (1.0 - 0.50 * seam(q, size, 0.028));
-                }
-                if (m == 7) {          // steel deck plate
-                    vec2 g = fract(uv * 3.2) - 0.5;
-                    float stud = 1.0 - smoothstep(0.16, 0.22, abs(g.x) + abs(g.y));
-                    float wear = noise(uv * 2.5) * 0.24;
-                    return base * (0.86 + wear + stud * 0.16) * (1.0 - 0.30 * seam(uv, vec2(1.25), 0.014));
-                }
-                if (m == 8) {          // fabric camouflage, locked to the model so it does not swim
-                    vec2 c = vObjPos.xy * 11.0 + vObjPos.z * 7.0;
-                    float a = noise(c);
-                    float b = noise(c * 1.9 + 13.0);
-                    float k = a > 0.62 ? 0.62 : (b > 0.60 ? 1.22 : 1.0);
-                    return base * k * (0.93 + 0.14 * noise(c * 8.0));
-                }
-                if (m == 9) {          // sandbag hessian
-                    float weave = noise(uv * 38.0) * 0.22 + noise(uv * 3.0) * 0.24;
-                    return base * (0.78 + weave);
-                }
-                if (m == 10) {         // sun-dried Nevada lawn: straw patches and bald dirt, no mowing stripes
-                    float broad = noise(uv * 0.33);
-                    float mid = noise(uv * 1.7);
-                    float blades = noise(uv * 21.0) * 0.20 + noise(uv * 55.0) * 0.10;
-                    vec3 green = base * vec3(0.95, 0.98, 0.82);
-                    vec3 straw = base * vec3(1.22, 1.12, 0.88);
-                    vec3 col = mix(green, straw, smoothstep(0.38, 0.72, broad));
-                    float bald = smoothstep(0.60, 0.76, noise(uv * 0.5 + 7.3) * 0.7 + mid * 0.3);
-                    col = mix(col, vec3(0.40, 0.33, 0.24) * (0.85 + mid * 0.3), bald * 0.85);
-                    return col * (0.80 + blades + (mid - 0.5) * 0.12);
-                }
-                if (m == 11) {         // weathered Nevada cul-de-sac asphalt
-                    float agg = noise(uv * 28.0) * 0.14 + noise(uv * 7.5) * 0.10;
-                    float wear = noise(uv * 0.55) * 0.14;
-                    float crack = smoothstep(0.94, 0.99, noise(vec2(uv.x * 1.8 + noise(uv * 2.5), uv.y * 1.8)));
-                    return base * (0.86 + agg + wear) * (1.0 - crack * 0.35);
-                }
-                if (m == 12) {         // 1950s horizontal clapboard house siding
-                    float boardH = 0.22;
-                    float f = fract(p.y / boardH);
-                    float lapShade = smoothstep(0.0, 0.14, f) * 0.28 + 0.72;
-                    float bevel = mix(0.92, 1.05, f);
-                    float paintGrain = noise(vec2(uv.x * 4.0, p.y * 22.0)) * 0.06;
-                    float boardVar = (hash(vec2(floor(p.y / boardH), 7.0)) - 0.5) * 0.05;
-                    return base * (lapShade * bevel + paintGrain + boardVar);
-                }
-                if (m == 13) {         // running-bond masonry brick
-                    vec2 bSize = vec2(0.28, 0.11);
-                    vec2 q = uv;
-                    q.x += mod(floor(q.y / bSize.y), 2.0) * bSize.x * 0.5;
-                    float bTone = 0.80 + 0.36 * hash(floor(q / bSize));
-                    float mortar = seam(q, bSize, 0.012);
-                    vec3 brickCol = base * (bTone + noise(uv * 16.0) * 0.10 - 0.05);
-                    return mix(brickCol, vec3(0.66, 0.63, 0.58), mortar * 0.85);
-                }
-                if (m == 14) {         // overlapping asphalt roof shingles
-                    vec2 sSize = vec2(0.42, 0.22);
-                    vec2 q = p.xz;
-                    q.x += mod(floor(q.y / sSize.y), 2.0) * sSize.x * 0.5;
-                    float tone = 0.84 + 0.26 * hash(floor(q / sSize));
-                    float gran = noise(p.xz * 24.0) * 0.12;
-                    float line = seam(q, sSize, 0.018);
-                    return base * (tone + gran - 0.06) * (1.0 - 0.38 * line);
-                }
-                if (m == 15) {         // glossy 1950s automotive enamel paint
-                    float subtle = noise(uv * 2.0) * 0.04;
-                    return base * (0.98 + subtle);
-                }
-                if (m == 16) {         // tinted reflective vehicle/house glass
-                    float streak = noise(uv * 3.5) * 0.08;
-                    return base * (0.92 + streak);
-                }
-                if (m == 18) {         // leaf mass: dark mottled canopy and shrubs
-                    float big = noise(p.xy * 2.3 + p.z * 1.7);
-                    float leaf = noise(p.xy * 11.0 + p.z * 7.0) * 0.55 + noise(p.zy * 27.0 + p.x * 9.0) * 0.30;
-                    return base * (0.52 + big * 0.40 + leaf * 0.55);
-                }
-                if (m == 17) {         // 1950s checkered kitchen linoleum tile
-                    vec2 c = floor(p.xz / 0.45);
-                    float chk = mod(c.x + c.y, 2.0);
-                    vec3 light = base * 1.18;
-                    vec3 dark = base * 0.28;
-                    return mix(dark, light, chk) * (0.96 + noise(p.xz * 12.0) * 0.06);
-                }
-                return base;
+            vec3 pbrLayerInfo(int m) {
+                if (m == 1)  return vec3(0.0,  3.2, 1.15);
+                if (m == 2)  return vec3(1.0,  4.4, 1.30);
+                if (m == 3)  return vec3(2.0,  3.2, 1.25);
+                if (m == 4)  return vec3(3.0,  2.5, 1.40);
+                if (m == 5)  return vec3(4.0,  1.6, 1.20);
+                if (m == 6)  return vec3(5.0,  2.4, 1.35);
+                if (m == 7)  return vec3(6.0,  1.8, 1.25);
+                if (m == 9)  return vec3(7.0,  1.1, 1.15);
+                if (m == 10) return vec3(8.0,  3.6, 1.15);
+                if (m == 11) return vec3(9.0,  3.8, 1.35);
+                if (m == 12) return vec3(10.0, 2.0, 1.35);
+                if (m == 13) return vec3(11.0, 1.8, 1.45);
+                if (m == 14) return vec3(12.0, 2.2, 1.30);
+                if (m == 15) return vec3(13.0, 2.0, 0.55);
+                if (m == 16) return vec3(14.0, 2.0, 0.35);
+                if (m == 18) return vec3(15.0, 1.8, 1.25);
+                return vec3(-1.0, 1.0, 0.0);
             }
 
             void main() {
-                vec3 N = normalize(vNormal);
+                vec3 geomN = normalize(vNormal);
+                vec3 N = geomN;
                 vec3 V = normalize(uCamPos - vWorldPos);
                 vec3 sunDir = normalize(uSunDir);
                 vec3 envUp = normalize(uEnvUp);
 
-                vec3 rawAlbedo = clamp(surface(vColor, vWorldPos, N) * uTint, 0.0, 1.0);
+                vec3 rawAlbedo = clamp(vColor * uTint, 0.0, 1.0);
                 float metallic = uMaterial.x;
                 float roughness = uMaterial.y;
                 float mode = uMaterial.z;
+                float cavityAo = 1.0;
 
-                if (vMat > 0.5) {
-                    // Procedural surfaces carry their own detail.
-                    if (vMat == 4.0 || vMat == 7.0) { metallic = 0.25; roughness = 0.55; }
-                    else if (vMat == 10.0) { metallic = 0.0; roughness = 0.93; }
-                    else if (vMat == 11.0) { metallic = 0.02; roughness = 0.86; }
-                    else if (vMat == 12.0) { metallic = 0.04; roughness = 0.60; }
-                    else if (vMat == 13.0 || vMat == 14.0) { metallic = 0.02; roughness = 0.86; }
-                    else if (vMat == 15.0) { metallic = 0.34; roughness = 0.24; }
-                    else if (vMat == 16.0) { metallic = 0.18; roughness = 0.08; }
-                    else if (vMat == 17.0) { metallic = 0.08; roughness = 0.34; }
+                int m = int(vMat + 0.5);
+                vec3 info = pbrLayerInfo(m);
+
+                if (info.x >= 0.0) {
+                    vec3 an = abs(geomN);
+                    vec2 uv;
+                    vec3 T;
+                    vec3 B;
+                    if (an.y > 0.6) {
+                        uv = vWorldPos.xz / info.y;
+                        T = vec3(1.0, 0.0, 0.0);
+                        B = vec3(0.0, 0.0, 1.0);
+                    } else if (an.x > an.z) {
+                        uv = vec2(vWorldPos.z, -vWorldPos.y) / info.y;
+                        T = vec3(0.0, 0.0, 1.0);
+                        B = vec3(0.0, -1.0, 0.0);
+                    } else {
+                        uv = vec2(vWorldPos.x, -vWorldPos.y) / info.y;
+                        T = vec3(1.0, 0.0, 0.0);
+                        B = vec3(0.0, -1.0, 0.0);
+                    }
+                    T = normalize(T - geomN * dot(geomN, T));
+                    B = normalize(cross(geomN, T));
+
+                    vec3 texAlb = texture(uAlbedoTex, vec3(uv, info.x)).rgb;
+                    vec3 texNrm = texture(uNormalTex, vec3(uv, info.x)).rgb * 2.0 - 1.0;
+                    vec3 texRma = texture(uRmaTex, vec3(uv, info.x)).rgb;
+
+                    float macroA = noise(vWorldPos.xz * 0.14 + vWorldPos.y * 0.22);
+                    float macroB = noise(vWorldPos.xz * 0.45 - vWorldPos.y * 0.35 + 11.7);
+                    float macroVar = 0.85 + macroA * 0.22 + (macroB - 0.5) * 0.12;
+
+                    if (m == 13) {
+                        float mortarMask = 1.0 - smoothstep(0.45, 0.66, texRma.g);
+                        vec3 brickCol = rawAlbedo * texAlb * 1.18 * macroVar;
+                        vec3 mortarCol = vec3(0.47, 0.45, 0.41) * (0.88 + macroA * 0.24);
+                        rawAlbedo = mix(brickCol, mortarCol, mortarMask * 0.88);
+                    } else if (m == 4) {
+                        float rustHint = clamp((texAlb.r - texAlb.b) * 3.2, 0.0, 1.0);
+                        vec3 painted = rawAlbedo * texAlb * 1.18 * macroVar;
+                        vec3 rusted = texAlb * vec3(0.75, 0.62, 0.50) * macroVar;
+                        rawAlbedo = mix(painted, rusted, rustHint * 0.85);
+                    } else {
+                        rawAlbedo = rawAlbedo * texAlb * 1.18 * macroVar;
+                    }
+
+                    if (an.y < 0.6 && mode < 0.5) {
+                        float baseGrime = mix(0.68, 1.0, smoothstep(-0.04, 0.85, vWorldPos.y));
+                        rawAlbedo *= mix(0.78, 1.0, baseGrime);
+                        cavityAo *= baseGrime;
+                    }
+
+                    rawAlbedo = clamp(rawAlbedo, 0.015, 0.96);
+                    roughness = clamp(texRma.r + (macroA - 0.5) * 0.14, 0.07, 0.98);
+                    cavityAo *= clamp(texRma.g, 0.28, 1.0);
+                    metallic = max(metallic * 0.5, texRma.b);
+
+                    N = normalize(T * (texNrm.x * info.z) + B * (texNrm.y * info.z) + geomN * texNrm.z);
+                } else if (m == 8) {
+                    vec2 c = vObjPos.xy * 11.0 + vObjPos.z * 7.0;
+                    float a = noise(c);
+                    float b = noise(c * 1.9 + 13.0);
+                    float k = a > 0.62 ? 0.60 : (b > 0.60 ? 1.18 : 0.96);
+                    rawAlbedo = clamp(rawAlbedo * k * (0.92 + 0.16 * noise(c * 8.0)), 0.02, 0.95);
+                    roughness = 0.84;
+                } else if (m == 17) {
+                    vec2 c = floor(vWorldPos.xz / 0.45);
+                    float chk = mod(c.x + c.y, 2.0);
+                    rawAlbedo = mix(rawAlbedo * 0.26, rawAlbedo * 1.08, chk) * (0.94 + noise(vWorldPos.xz * 10.0) * 0.08);
+                    roughness = 0.36;
+                    metallic = 0.06;
                 } else if (mode < 0.5) {
                     float g1 = valueNoise3(vWorldPos * 2.6);
                     float g2 = valueNoise3(vWorldPos * 9.5);
                     float grain = (g1 * 0.65 + g2 * 0.35) - 0.5;
-                    rawAlbedo = clamp(rawAlbedo * (1.0 + grain * 0.18), 0.02, 0.98);
+                    rawAlbedo = clamp(rawAlbedo * (1.0 + grain * 0.20), 0.02, 0.96);
                     roughness = clamp(roughness + grain * 0.16, 0.30, 0.96);
-
-                    vec3 seam = abs(fract(vWorldPos * 0.25 + 0.5) - 0.5);
-                    float seamMask = smoothstep(0.475, 0.498, max(seam.x, seam.z));
-                    rawAlbedo *= mix(1.0, 0.86, seamMask * abs(N.y));
                 } else if (mode < 1.5) {
                     float cMax = max(rawAlbedo.r, max(rawAlbedo.g, rawAlbedo.b));
                     float cMin = min(rawAlbedo.r, min(rawAlbedo.g, rawAlbedo.b));
                     float sat = (cMax > 0.001) ? ((cMax - cMin) / cMax) : 0.0;
                     float isSteel = 1.0 - smoothstep(0.14, 0.34, sat);
-                    metallic = mix(0.06, 0.86, isSteel);
-                    roughness = mix(0.54, 0.26, isSteel);
+                    metallic = mix(0.08, 0.88, isSteel);
+                    roughness = mix(0.54, 0.24, isSteel);
                     rawAlbedo = mix(rawAlbedo, max(rawAlbedo, vec3(0.11, 0.12, 0.135)), isSteel * 0.65);
                 }
 
@@ -550,8 +502,9 @@ class LitShader {
                 vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
                 float nDotL = max(dot(N, sunDir), 0.0);
+                float geomNdL = max(dot(geomN, sunDir), 0.0);
                 float nDotV = max(dot(N, V), 0.001);
-                float shadow = (uMaterial.w > 0.5) ? computeShadow(vLightSpacePos, nDotL) : 1.0;
+                float shadow = (uMaterial.w > 0.5) ? computeShadow(vLightSpacePos, geomNdL) : 1.0;
 
                 vec3 H = normalize(sunDir + V);
                 float NDF = distributionGGX(N, H, roughness);
@@ -560,7 +513,7 @@ class LitShader {
 
                 vec3 specSun = (NDF * G * F) / max(4.0 * nDotV * nDotL, 0.001);
                 vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-                vec3 directLight = (kD * albedo / PI + specSun) * uSunColor * nDotL * shadow;
+                vec3 directLight = (kD * albedo / PI + specSun * cavityAo) * uSunColor * nDotL * shadow;
 
                 vec3 pointAccum = vec3(0.0);
                 for (int i = 0; i < 4; i++) {
@@ -585,18 +538,18 @@ class LitShader {
                 }
 
                 float hemi = dot(N, envUp) * 0.5 + 0.5;
-                vec3 skyDiff = mix(uGroundColor * 1.15, mix(uHorizonColor * 0.65, uZenithColor * 1.25, 0.45), hemi);
-                float bounceSide = max(dot(N, -sunDir), 0.0) * 0.25 + 0.75;
+                vec3 skyDiff = mix(uGroundColor * 0.95, mix(uHorizonColor * 0.62, uZenithColor * 1.15, 0.52), hemi);
+                float bounceSide = max(dot(N, -sunDir), 0.0) * 0.22 + 0.78;
                 vec3 kS_ibl = fresnelSchlickRoughness(nDotV, F0, roughness);
                 vec3 kD_ibl = (vec3(1.0) - kS_ibl) * (1.0 - metallic);
                 vec3 R = reflect(-V, N);
-                vec3 envSpec = evalEnvReflection(R, sunDir, envUp, roughness) * kS_ibl * mix(1.0, 0.42, roughness);
+                vec3 envSpec = evalEnvReflection(R, sunDir, envUp, roughness) * kS_ibl * mix(1.0, 0.36, roughness);
 
                 float contactAo = (mode < 0.5)
-                    ? (smoothstep(-2.4, 0.8, vWorldPos.y) * 0.18 + 0.82)
-                    : (0.78 + 0.22 * hemi);
+                    ? (smoothstep(-2.4, 0.7, vWorldPos.y) * 0.22 + 0.78)
+                    : (0.76 + 0.24 * hemi);
 
-                vec3 ambient = (kD_ibl * albedo * skyDiff * bounceSide * 0.68 + envSpec * 0.58) * contactAo;
+                vec3 ambient = (kD_ibl * albedo * skyDiff * bounceSide * 0.48 + envSpec * 0.46) * contactAo * cavityAo;
 
                 vec3 lit = directLight + pointAccum + ambient;
 
@@ -608,20 +561,21 @@ class LitShader {
                     vec3 camToFrag = vWorldPos - uCamPos;
                     float dist = length(camToFrag);
                     vec3 viewDir = camToFrag / max(dist, 0.001);
-                    float heightAtten = exp(-max(vWorldPos.y + 1.0, 0.0) * 0.09);
-                    float fogDist = max(dist - 14.0, 0.0);
+                    float heightAtten = exp(-max(vWorldPos.y + 0.8, 0.0) * 0.10);
+                    float fogDist = max(dist - 12.0, 0.0);
                     float fogAmt = 1.0 - exp(-fogDist * uFogDensity * (0.55 + 0.45 * heightAtten));
-                    fogAmt = clamp(fogAmt, 0.0, 0.38);
-                    float sunScatter = pow(max(dot(viewDir, sunDir), 0.0), 5.0);
-                    vec3 fogCol = mix(uHorizonColor * 0.78, uSunColor * 0.88, sunScatter * 0.55);
+                    fogAmt = clamp(fogAmt, 0.0, 0.44);
+                    float sunScatter = pow(max(dot(viewDir, sunDir), 0.0), 4.5);
+                    vec3 fogCol = mix(uHorizonColor * 0.76, uSunColor * 0.72, sunScatter * 0.50);
                     lit = mix(lit, fogCol, fogAmt);
                 }
 
                 if (uToneMapDirect > 0.5) {
-                    lit = acesToneMap(lit * 1.12);
+                    lit = acesToneMap(lit * 1.16);
                     float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
-                    lit *= mix(vec3(0.95, 0.98, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.15, 0.85, luma));
-                    lit = clamp(mix(vec3(luma), lit, 1.12), 0.0, 1.0);
+                    lit *= mix(vec3(0.89, 0.94, 1.03), vec3(1.06, 1.01, 0.92), smoothstep(0.14, 0.82, luma));
+                    lit = clamp(mix(vec3(luma), lit, 0.86), 0.0, 1.0);
+                    lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.16);
                     lit = pow(lit, vec3(1.0 / 2.2));
                 }
 
@@ -645,6 +599,10 @@ class LitShader {
         uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
         uFogDensity = GLES30.glGetUniformLocation(programId, "uFogDensity")
         uShadowMap = GLES30.glGetUniformLocation(programId, "uShadowMap")
+        uShadowTexel = GLES30.glGetUniformLocation(programId, "uShadowTexel")
+        uAlbedoTex = GLES30.glGetUniformLocation(programId, "uAlbedoTex")
+        uNormalTex = GLES30.glGetUniformLocation(programId, "uNormalTex")
+        uRmaTex = GLES30.glGetUniformLocation(programId, "uRmaTex")
         uPointLightPos = GLES30.glGetUniformLocation(programId, "uPointLightPos")
         uPointLightCol = GLES30.glGetUniformLocation(programId, "uPointLightCol")
         uToneMapDirect = GLES30.glGetUniformLocation(programId, "uToneMapDirect")
@@ -698,11 +656,11 @@ class BloomExtractShader {
             void main() {
                 vec3 c = texture(uSceneTex, vUv).rgb;
                 float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-                float threshold = 0.88;
-                float soft = clamp((lum - threshold + 0.35) / 0.70, 0.0, 1.0);
-                float contrib = max(lum - threshold, 0.0) + soft * soft * 0.22;
+                float threshold = 0.96;
+                float soft = clamp((lum - threshold + 0.30) / 0.65, 0.0, 1.0);
+                float contrib = max(lum - threshold, 0.0) + soft * soft * 0.18;
                 vec3 outCol = c * (contrib / max(lum, 0.001));
-                fragColor = vec4(min(outCol, vec3(4.0)), 1.0);
+                fragColor = vec4(min(outCol, vec3(3.5)), 1.0);
             }
         """.trimIndent()
         programId = compileProgram(vs, fs)
@@ -775,15 +733,16 @@ class CompositeShader {
                 col = acesToneMap(col);
 
                 float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-                vec3 shadowTint = vec3(0.95, 0.98, 1.05);
-                vec3 highTint   = vec3(1.04, 1.01, 0.96);
-                col *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, luma));
+                vec3 shadowTint = vec3(0.89, 0.94, 1.03);
+                vec3 highTint   = vec3(1.06, 1.01, 0.92);
+                col *= mix(shadowTint, highTint, smoothstep(0.14, 0.82, luma));
 
-                col = clamp(mix(vec3(luma), col, 1.12), 0.0, 1.0);
+                col = clamp(mix(vec3(luma), col, 0.86), 0.0, 1.0);
+                col = mix(col, col * col * (3.0 - 2.0 * col), 0.16);
 
                 vec2 vig = vUv * (1.0 - vUv.yx);
-                float vMask = pow(clamp(vig.x * vig.y * 16.0, 0.0, 1.0), 0.14);
-                col *= mix(0.84, 1.0, vMask);
+                float vMask = pow(clamp(vig.x * vig.y * 16.0, 0.0, 1.0), 0.16);
+                col *= mix(0.76, 1.0, vMask);
 
                 col = pow(col, vec3(1.0 / 2.2));
                 fragColor = vec4(col, 1.0);

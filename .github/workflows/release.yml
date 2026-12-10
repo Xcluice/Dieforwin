@@ -23,11 +23,12 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Bake 3D weapon models & real firearm SFX
+      - name: Bake 3D weapon models, real firearm SFX, PBR textures & squircle icon
         run: |
           pip3 install --user trimesh numpy pillow
           python3 scripts/bake_models.py app/src/main/assets/models
-          ls -lh app/src/main/assets/models/*.dfm app/src/main/res/raw/*.ogg
+          python3 scripts/bake_pbr_and_icon.py app/src/main/assets/textures app/src/main/res
+          ls -lh app/src/main/assets/models/*.dfm app/src/main/assets/textures/*.webp app/src/main/res/raw/*.ogg
 
       - name: Run JVM unit tests
         run: gradle testDebugUnitTest --no-daemon
@@ -35,10 +36,16 @@ jobs:
       - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
 
-      - name: Copy & inspect APK size
+      - name: Copy & verify APK size (< 5 MB)
         run: |
           cp app/build/outputs/apk/release/*.apk Dieforwin-release.apk
           ls -lh Dieforwin-release.apk
+          SIZE_BYTES=$(stat -c%s Dieforwin-release.apk)
+          echo "Release APK size: $SIZE_BYTES bytes ($(awk "BEGIN{printf \"%.2f\", $SIZE_BYTES/1048576}") MB)"
+          if [ "$SIZE_BYTES" -gt 5242880 ]; then
+            echo "ERROR: APK exceeds 5 MB limit!" >&2
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -48,10 +55,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.22.3
-          name: Dieforwin v1.22.3 — Low-Latency LAN & True Fullscreen
+          tag_name: v1.23.0
+          name: Dieforwin v1.23.0 — COD PBR Graphics & Squircle Icon
           body: |
-            - True fullscreen: fixed status bar appearing on Android 11+ (WindowInsetsController, permanent shortEdges cutout, re-applied on resume)
-            - LAN lag & ping fix: replaced 24-frame snapshot queue with zero-backlog latest-only state delivery, added Wi-Fi Low-Latency Lock, tuned socket buffers, and added live RTT ping display
-            - LAN combat fixes: shots/grenades/reloads now flush immediately and are never dropped; fixed weapon swap overwriting pistol slot, ammo flicker, rubber-banding on slide/dash, and choppy remote movement on both host and client
+            - Real COD-style PBR graphics on Outpost & Nuketown: 16-layer WebP PBR texture arrays (albedo, per-pixel tangent-space normal maps, roughness, cavity AO & metallic) with mipmaps and 4x anisotropic filtering
+            - Gritty COD filmic lighting: desaturated military color grading, cool steel shadows, warm desert sun highlights, wall-base ground grime, macro weathering breakup, and sharper 1536x1536 soft PCF shadows
+            - Squircle app icon: crisp anti-aliased superellipse squircle icon with subtle gunmetal rim across mdpi–xxxhdpi
+            - Ultra-compact signed release APK kept strictly under 5 MB
           files: Dieforwin-release.apk

@@ -1,6 +1,8 @@
 package com.xcluice.dieforwin.engine
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -9,6 +11,7 @@ import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.SoldierEntity
 import com.xcluice.dieforwin.game.WeaponType
+import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
@@ -75,10 +78,16 @@ class GameRenderer(
     private val vmPointPos = FloatArray(16)
     private val vmPointCol = FloatArray(16)
 
-    private val shadowSize = 1024
+    private val shadowSize = 1536
     private var shadowFbo = 0
     private var shadowTex = 0
     private var shadowReady = false
+
+    private var pbrAlbedoTex = 0
+    private var pbrNormalTex = 0
+    private var pbrRmaTex = 0
+    private var hasAniso = false
+
     /** Set from MainActivity; edited live from Settings > Performance. */
     val gfx = GraphicsConfig()
     private var lastFrameEndNs = 0L
@@ -107,6 +116,7 @@ class GameRenderer(
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         shadowFbo = 0; shadowTex = 0; shadowReady = false
+        pbrAlbedoTex = 0; pbrNormalTex = 0; pbrRmaTex = 0
         sceneFbo = 0; sceneColorTex = 0; sceneDepthRbo = 0
         bloomFboA = 0; bloomTexA = 0; bloomFboB = 0; bloomTexB = 0
         postFboReady = false; emptyVao = 0
@@ -115,6 +125,7 @@ class GameRenderer(
         val hasFloatColorBuf = exts.contains("EXT_color_buffer_float") || exts.contains("EXT_color_buffer_half_float")
         val hasHalfLinear = exts.contains("OES_texture_half_float_linear") || exts.contains("EXT_color_buffer_float")
         hdrFloatLinearSupported = hasFloatColorBuf && hasHalfLinear
+        hasAniso = exts.contains("EXT_texture_filter_anisotropic")
 
         GLES30.glClearColor(0.10f, 0.14f, 0.22f, 1.0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -134,6 +145,9 @@ class GameRenderer(
         emptyVao = vaos[0]
 
         initShadowFbo()
+        pbrAlbedoTex = loadPbrTexArray("textures/pbr_albedo.webp")
+        pbrNormalTex = loadPbrTexArray("textures/pbr_normal.webp")
+        pbrRmaTex = loadPbrTexArray("textures/pbr_rma.webp")
 
         mapMesh = world.map.buildGpuMesh()
         builtMapVersion = world.map.mapVersion
@@ -156,6 +170,64 @@ class GameRenderer(
         cubeMesh = MeshLoader.buildUnitCube()
         lastTimeNs = System.nanoTime()
         ready = true
+    }
+
+    private fun loadPbrTexArray(assetPath: String): Int {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = false
+            inScaled = false
+        }
+        val bmp = context.assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: return 0
+        val grid = 4
+        val tileW = bmp.width / grid
+        val tileH = bmp.height / grid
+        val layers = grid * grid
+
+        val texs = IntArray(1)
+        GLES30.glGenTextures(1, texs, 0)
+        val texId = texs[0]
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, texId)
+        GLES30.glTexImage3D(
+            GLES30.GL_TEXTURE_2D_ARRAY, 0, GLES30.GL_RGBA8,
+            tileW, tileH, layers, 0,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+        )
+
+        val pixels = IntArray(tileW * tileH)
+        val buf = ByteBuffer.allocateDirect(tileW * tileH * 4)
+        for (layer in 0 until layers) {
+            val row = layer / grid
+            val col = layer % grid
+            bmp.getPixels(pixels, 0, tileW, col * tileW, row * tileH, tileW, tileH)
+            buf.clear()
+            for (p in pixels) {
+                buf.put(((p ushr 16) and 0xFF).toByte())
+                buf.put(((p ushr 8) and 0xFF).toByte())
+                buf.put((p and 0xFF).toByte())
+                buf.put(((p ushr 24) and 0xFF).toByte())
+            }
+            buf.flip()
+            GLES30.glTexSubImage3D(
+                GLES30.GL_TEXTURE_2D_ARRAY, 0,
+                0, 0, layer, tileW, tileH, 1,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
+            )
+        }
+        bmp.recycle()
+
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D_ARRAY)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
+        if (hasAniso) {
+            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D_ARRAY, 0x84FE, 4.0f)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, 0)
+        return texId
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -273,15 +345,12 @@ class GameRenderer(
         if (!ready) return
         val cap = gfx.fpsCap
         if (cap > 0) {
-            // Frame limiter: sleep off whatever is left of this frame's time slice (saves battery and heat).
             val target = 1_000_000_000L / cap
             val wait = target - (System.nanoTime() - lastFrameEndNs)
             if (wait > 1_500_000L) try { Thread.sleep(wait / 1_000_000L) } catch (_: InterruptedException) {}
         }
         lastFrameEndNs = System.nanoTime()
         val now = System.nanoTime()
-        // Real elapsed time (capped at 0.2 s) drives the simulation so the game keeps real-time speed on slow phones
-        // instead of crawling in slow motion; visuals keep the short 0.05 s step.
         val realDt = ((now - lastTimeNs) / 1_000_000_000.0f).coerceIn(0.001f, 0.2f)
         val dt = realDt.coerceAtMost(0.05f)
         lastTimeNs = now
@@ -340,7 +409,7 @@ class GameRenderer(
         val upTiltX = if (isFpsActive && world.camShake > 0.02f) sin(animTime * 52f) * world.camShake * 0.055f else 0f
         Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, upTiltX, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
-        world.hudViewProjection = vpMatrix.copyOf() // lets the HUD pin name tags to soldiers
+        world.hudViewProjection = vpMatrix.copyOf()
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0)
 
         drawSkyDome(arena, usePost)
@@ -352,6 +421,22 @@ class GameRenderer(
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
         }
         GLES30.glUniform1i(litShader.uShadowMap, 0)
+        GLES30.glUniform1f(litShader.uShadowTexel, 1.0f / shadowSize.toFloat())
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrAlbedoTex)
+        GLES30.glUniform1i(litShader.uAlbedoTex, 1)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrNormalTex)
+        GLES30.glUniform1i(litShader.uNormalTex, 2)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrRmaTex)
+        GLES30.glUniform1i(litShader.uRmaTex, 3)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
         GLES30.glUniformMatrix4fv(litShader.uLightSpace, 1, false, lightSpaceMatrix, 0)
         GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
         GLES30.glUniform3f(litShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
@@ -367,7 +452,7 @@ class GameRenderer(
 
         val shadowFlag = if (shadowReady && gfx.shadows) 1f else 0f
 
-        GLES30.glUniform4f(litShader.uMaterial, 0.08f, 0.78f, 0f, shadowFlag)
+        GLES30.glUniform4f(litShader.uMaterial, 0.06f, 0.80f, 0f, shadowFlag)
         Matrix.setIdentityM(modelMatrix, 0)
         drawLitMesh(mapMesh, 1f, 1f, 1f, 0f)
 
@@ -400,7 +485,6 @@ class GameRenderer(
         val hidePlayerBody = isFpsActive || (p.aiming && p.activeWeapon.type.isSniperScope)
         for (s in world.soldiers) {
             if (!s.alive) {
-                // Short fall-over animation instead of vanishing.
                 val since = animTime - deathStart.getOrPut(s.id) { animTime }
                 if (since < DEATH_ANIM_SEC && !s.isPlayer) drawSoldier(s, (since / 0.55f).coerceAtMost(1f), shadowFlag)
                 continue
@@ -461,7 +545,6 @@ class GameRenderer(
             drawFxMesh(sphereMesh, 2.40f * fxScale, 1.15f * fxScale, 0.32f * fxScale, alpha * 0.72f)
         }
 
-        // Soft translucent COD-style crimson impact mist puffs
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         for (bl in world.bloodFx) {
             val frac = (bl.life / bl.maxLife).coerceIn(0f, 1f)
@@ -621,7 +704,6 @@ class GameRenderer(
                 GLES30.glUniform2f(blurShader.uTexelDir, 0f, invH * (1f + pass * 0.7f))
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             }
-
         }
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -633,8 +715,8 @@ class GameRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
         GLES30.glUniform1i(compositeShader.uBloomTex, 1)
-        GLES30.glUniform1f(compositeShader.uBloomStrength, if (bloomOn) 0.42f else 0f)
-        GLES30.glUniform1f(compositeShader.uExposure, 1.12f)
+        GLES30.glUniform1f(compositeShader.uBloomStrength, if (bloomOn) 0.28f else 0f)
+        GLES30.glUniform1f(compositeShader.uExposure, 1.16f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -687,13 +769,11 @@ class GameRenderer(
         }
         val adsZ = hipZ + 0.08f
 
-        // Distinct per-gun reload choreography (position + pitch/yaw/roll)
         var relDx = 0f; var relDy = 0f; var relDz = 0f
         var relPitch = 0f; var relYaw = 0f; var relRoll = 0f
         if (isReloading) {
             when (wType) {
                 WeaponType.RIFLE -> {
-                    // AK-47: tactical cant left, mag pull dip, firm mag-slap jolt, then charging-handle rack
                     val magSlap = if (relProg in 0.56f..0.72f) sin(((relProg - 0.56f) / 0.16f) * Math.PI.toFloat()) else 0f
                     val boltRack = if (relProg in 0.78f..0.95f) sin(((relProg - 0.78f) / 0.17f) * Math.PI.toFloat()) else 0f
                     relDx = -0.055f * relEnv
@@ -704,7 +784,6 @@ class GameRenderer(
                     relRoll = 36f * relEnv - 14f * boltRack
                 }
                 WeaponType.SHOTGUN -> {
-                    // M870: barrel-up loading tilt, 4 rhythmic shell insertions, then crisp pump-forend rack
                     val shellPulse = if (relProg in 0.12f..0.76f) absSin(((relProg - 0.12f) / 0.64f) * 4f * Math.PI.toFloat()) else 0f
                     val pumpRack = if (relProg in 0.80f..0.96f) sin(((relProg - 0.80f) / 0.16f) * Math.PI.toFloat()) else 0f
                     relDx = -0.04f * relEnv
@@ -715,7 +794,6 @@ class GameRenderer(
                     relRoll = 28f * relEnv - 10f * pumpRack
                 }
                 WeaponType.SNIPER -> {
-                    // AWP: heavy cant, box mag swap dip, then dramatic bolt-handle lift/pull/push cycle
                     val boltCycle = if (relProg in 0.70f..0.94f) sin(((relProg - 0.70f) / 0.24f) * Math.PI.toFloat()) else 0f
                     relDx = -0.05f * relEnv + 0.025f * boltCycle
                     relDy = -0.105f * relEnv + 0.025f * boltCycle
@@ -725,7 +803,6 @@ class GameRenderer(
                     relRoll = 32f * relEnv - 18f * boltCycle
                 }
                 WeaponType.PISTOL -> {
-                    // USP-45: snappy wrist cant, quick mag insert slap, and crisp slide-release snap
                     val magSeat = if (relProg in 0.45f..0.68f) sin(((relProg - 0.45f) / 0.23f) * Math.PI.toFloat()) else 0f
                     val slideSnap = if (relProg in 0.78f..0.95f) sin(((relProg - 0.78f) / 0.17f) * Math.PI.toFloat()) else 0f
                     relDx = -0.045f * relEnv
@@ -847,12 +924,10 @@ class GameRenderer(
             anim.sprint += ((if (s.sprinting) 1f else 0f) - anim.sprint) * blend
             val scale = if (s.alive) (speed / 4.5f).coerceAtMost(1f) else 0f
             anim.forward += ((if (speed > 0.2f) (s.vel.x * fwdX + s.vel.z * fwdZ) / speed else 0f) * scale - anim.forward) * blend
-            // Model +X is the soldier's left.
             anim.side += ((if (speed > 0.2f) -(s.vel.x * rightX + s.vel.z * rightZ) / speed else 0f) * scale - anim.side) * blend
         }
     }
 
-    /** Fills [rigParts] and [soldierRoot] for one soldier; [fall] runs 0..1 while dying. */
     private fun poseSoldier(s: SoldierEntity, fall: Float) {
         val anim = anims.getOrPut(s.id) { Anim() }
         rigInput.crouch = anim.crouch
@@ -906,13 +981,12 @@ class GameRenderer(
         val wMesh = weaponMeshes[s.activeWeapon.type] ?: return
         GLES30.glUniform4f(litShader.uMaterial, 0.84f, 0.30f, 1f, shadowFlag)
         Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, rigParts[SoldierRig.WEAPON], 0)
-        Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f) // weapon meshes point along -Z
+        Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
         val ws = if (s.activeWeapon.type == WeaponType.PISTOL) 0.72f else 0.76f
         Matrix.scaleM(modelMatrix, 0, ws * 0.78f, ws, ws)
         drawLitMesh(wMesh, 0.80f, 0.80f, 0.82f, s.muzzleFlash * 0.45f)
     }
 
-    /** Gloved forearms from below the screen edge to the grip and fore-end. [modelMatrix] holds the gun transform. */
     private fun drawViewmodelArms(p: SoldierEntity, wType: WeaponType) {
         val pistol = wType == WeaponType.PISTOL
         val gripR = SoldierRig.point(modelMatrix, 0.01f, -0.085f, if (pistol) 0.10f else 0.17f)
@@ -971,7 +1045,6 @@ class GameRenderer(
 
     private companion object {
         const val DEATH_ANIM_SEC = 2.0f
-        /** Rig part to mesh pairs that cast shadows. */
         val SHADOW_PARTS = intArrayOf(
             SoldierRig.TORSO, SoldierRig.HEAD,
             SoldierRig.UPARM_R, SoldierRig.UPARM_R + 1, SoldierRig.FOREARM_R, SoldierRig.FOREARM_R + 1,

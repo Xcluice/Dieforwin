@@ -7,11 +7,12 @@ import com.xcluice.dieforwin.engine.StaticBatchBuilder
 import com.xcluice.dieforwin.engine.Surface
 import com.xcluice.dieforwin.engine.Vec3
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 enum class ArenaType(
@@ -36,14 +37,14 @@ enum class ArenaType(
         0.0034f
     ),
     NUKETOWN(
-        "NUKETOWN", "SUBURBAN HOUSES • BUS • YARD",
+        "NUKETOWN", "2-STORY HOUSES • BUS • TRUCK",
         0.70f, 0.72f, 0.68f,
         0.50f, 0.60f, 0.45f,
         1.75f, 1.50f, 1.15f,
         0.16f, 0.32f, 0.60f,
         0.78f, 0.77f, 0.68f,
         0.40f, 0.33f, 0.25f,
-        0.0021f
+        0.0020f
     )
 }
 
@@ -67,6 +68,7 @@ class OutpostMap {
     @Volatile var arenaType: ArenaType = ArenaType.OUTPOST
     @Volatile var mapVersion: Int = 1
     var halfSize = 30f
+    var halfSizeZ = 30f
 
     init {
         loadArena(ArenaType.OUTPOST)
@@ -98,30 +100,42 @@ class OutpostMap {
     @Synchronized
     fun buildGpuMesh(): GpuMesh = batch.build()
 
+    private fun addCollider(minX: Float, minY: Float, minZ: Float, maxX: Float, maxY: Float, maxZ: Float, tag: String = "wall") {
+        val x0 = min(minX, maxX); val x1 = max(minX, maxX)
+        val y0 = min(minY, maxY); val y1 = max(minY, maxY)
+        val z0 = min(minZ, maxZ); val z1 = max(minZ, maxZ)
+        if (x1 - x0 > 1e-4f && y1 - y0 > 1e-4f && z1 - z0 > 1e-4f) {
+            colliders.add(AABB(x0, y0, z0, x1, y1, z1, tag))
+        }
+    }
+
     private fun addSolidBox(
         minX: Float, minY: Float, minZ: Float,
         maxX: Float, maxY: Float, maxZ: Float,
         r: Float, g: Float, b: Float,
         tag: String = "wall"
     ) {
-        colliders.add(AABB(minX, minY, minZ, maxX, maxY, maxZ, tag))
+        addCollider(minX, minY, minZ, maxX, maxY, maxZ, tag)
         drawSolid(minX, minY, minZ, maxX, maxY, maxZ, r, g, b, tag)
     }
 
-    /** Direct surface-styled box for Nuketown (no Outpost concrete plinths or sandbags). */
-    private fun addSurfBox(
-        x0: Float, y0: Float, z0: Float,
-        x1: Float, y1: Float, z1: Float,
-        surface: Int,
-        r: Float, g: Float, b: Float,
-        collide: Boolean = true,
-        tag: String = "wall"
+    /** Direct surface-styled box (normalizes min/max so colliders are never inverted). */
+    private fun nk(
+        x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+        surf: Int, r: Float, g: Float, b: Float, collide: Boolean = true, tag: String = "wall"
     ) {
-        if (collide) colliders.add(AABB(x0, y0, z0, x1, y1, z1, tag))
-        batch.surface = surface
-        batch.addBox(x0, y0, z0, x1, y1, z1, r, g, b)
+        val ax0 = min(x0, x1); val ax1 = max(x0, x1)
+        val ay0 = min(y0, y1); val ay1 = max(y0, y1)
+        val az0 = min(z0, z1); val az1 = max(z0, z1)
+        if (ax1 - ax0 <= 1e-4f || ay1 - ay0 <= 1e-4f || az1 - az0 <= 1e-4f) return
+        if (collide) colliders.add(AABB(ax0, ay0, az0, ax1, ay1, az1, tag))
+        batch.surface = surf
+        batch.addBox(ax0, ay0, az0, ax1, ay1, az1, r, g, b)
         batch.surface = Surface.PLAIN
     }
+
+    private fun trimBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, collide: Boolean = false) =
+        nk(x0, y0, z0, x1, y1, z1, Surface.PLAIN, 0.88f, 0.87f, 0.83f, collide)
 
     /** Visuals only. Everything stays inside (or a few centimetres around) the collider. */
     private fun drawSolid(
@@ -141,17 +155,15 @@ class OutpostMap {
                 batch.surface = Surface.STEEL_DECK
                 batch.addBox(x0, y0, z0, x1, y1, z1, r, g, b)
             }
-            // Low, thin cover is built from sandbags.
             tag == "wall" && sy in 0.9f..1.5f && thin <= 0.9f && long >= 2f -> drawSandbags(x0, y0, z0, x1, y1, z1)
             else -> {
                 batch.surface = Surface.CONCRETE_WALL
                 batch.addBox(x0, y0, z0, x1, y1, z1, r * 1.30f, g * 1.28f, b * 1.22f)
                 if (sy >= 1.4f) {
-                    // Capstone and plinth break up the flat silhouette.
-                    val e = 0.05f
-                    batch.addBox(x0 - e, y1 - 0.14f, z0 - e, x1 + e, y1 + 0.02f, z1 + e, r * 1.05f, g * 1.03f, b * 0.98f)
+                    val e = 0.04f
+                    batch.addBox(x0 - e, y1 - 0.14f, z0 - e, x1 + e, y1 + 0.01f, z1 + e, r * 1.05f, g * 1.03f, b * 0.98f)
                     if (y0 >= -0.05f && y0 <= 0.05f) {
-                        batch.addBox(x0 - e, y0, z0 - e, x1 + e, y0 + 0.22f, z1 + e, r * 0.90f, g * 0.88f, b * 0.84f)
+                        batch.addBox(x0 - e, y0, z0 - e, x1 + e, y0 + 0.20f, z1 + e, r * 0.90f, g * 0.88f, b * 0.84f)
                     }
                 }
             }
@@ -241,11 +253,12 @@ class OutpostMap {
         crates.add(c)
         val half = 0.72f * c.scale
         val h = 0.84f * c.scale
-        colliders.add(AABB(c.x - half, c.y, c.z - half, c.x + half, c.y + h, c.z + half, "crate"))
+        addCollider(c.x - half, c.y, c.z - half, c.x + half, c.y + h, c.z + half, "crate")
     }
 
     private fun buildOutpostArena() {
         halfSize = 30f
+        halfSizeZ = 30f
         addSolidBox(-30f, -1.0f, -30f, 30f, 0f, 10f, 0.34f, 0.36f, 0.33f, "floor")
         addSolidBox(-30f, -1.0f, 15f, 30f, 0f, 30f, 0.33f, 0.35f, 0.32f, "floor")
         addSolidBox(-30f, -1.0f, 10f, -15f, 0f, 15f, 0.34f, 0.36f, 0.33f, "floor")
@@ -284,7 +297,8 @@ class OutpostMap {
         addSolidBox(6.5f, 3.4f, -5.5f, 7f, 4.45f, 5.5f, pr, pg, pb)
 
         addWalkableRamp(Ramp(-2.0f, 2.0f, -13.5f, -6.0f, 0f, 3.4f, 1), 0f, 0.28f, 0.28f, 0.27f)
-        addWalkableRamp(Ramp(-2.0f, 2.0f, 6.0f, 10.0f, 3.4f, 0f, 1), 0f, 0.28f, 0.28f, 0.27f)
+        // Lands flush on the tunnel bridge (z = 9.8, y = 0.35) with no lip snag.
+        addWalkableRamp(Ramp(-2.0f, 2.0f, 6.0f, 9.8f, 3.4f, 0.35f, 1), 0f, 0.28f, 0.28f, 0.27f)
 
         addSolidBox(-15.5f, -2.9f, 9.8f, 15.5f, -2.1f, 15.2f, 0.26f, 0.28f, 0.29f, "tunnel_floor")
         addSolidBox(-15.5f, -2.1f, 9.6f, 15.5f, 0f, 10.1f, 0.30f, 0.31f, 0.33f)
@@ -304,7 +318,8 @@ class OutpostMap {
         addSolidBox(-23f, 5.0f, -15.4f, -15f, 6.1f, -15f, 0.33f, 0.35f, 0.37f)
         addSolidBox(-15f, 2.2f, -23f, -11f, 2.5f, -18.5f, 0.38f, 0.39f, 0.40f)
         addWalkableRamp(Ramp(-14.8f, -11.2f, -18.5f, -11.5f, 2.5f, 0f, 1), 0f, 0.26f, 0.27f, 0.28f)
-        addWalkableRamp(Ramp(-15.0f, -11.0f, -22.8f, -19.0f, 5.0f, 2.5f, 0), 2.2f, 0.26f, 0.27f, 0.28f)
+        // Upper tower ramp clears the north parapet and joins deck cleanly at x = -15.0, y = 5.0.
+        addWalkableRamp(Ramp(-15.0f, -11.0f, -22.5f, -18.8f, 5.0f, 2.5f, 0), 2.2f, 0.26f, 0.27f, 0.28f)
 
         val br = 0.42f; val bg = 0.41f; val bb = 0.38f
         addSolidBox(14f, 0f, -16f, 24f, 2.6f, -15.2f, br, bg, bb)
@@ -318,7 +333,8 @@ class OutpostMap {
 
         addCrate(17.5f, 0f, -11.5f, 15f, 1.25f)
         addCrate(19.6f, 0f, -10.8f, -10f, 1.25f)
-        addCrate(18.5f, 0.85f, -11.2f, 5f, 1.15f)
+        // Flush on top of the 1.05m bottom crates (0.84 * 1.25 = 1.05).
+        addCrate(18.5f, 1.05f, -11.2f, 5f, 1.15f)
         addCrate(-18.5f, 0f, 4.5f, 30f, 1.25f)
         addCrate(19.0f, 0f, 4.5f, -25f, 1.25f)
         addCrate(0.0f, 3.4f, 0.0f, 45f, 1.20f)
@@ -343,410 +359,486 @@ class OutpostMap {
         ))
     }
 
-    /** One box of the suburb. Visual-only boxes (collide = false) add detail without touching gameplay. */
-    private fun nk(
-        x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
-        surf: Int, r: Float, g: Float, b: Float, collide: Boolean = true, tag: String = "wall"
-    ) {
-        if (collide) colliders.add(AABB(x0, y0, z0, x1, y1, z1, tag))
-        batch.surface = surf
-        batch.addBox(x0, y0, z0, x1, y1, z1, r, g, b)
-        batch.surface = Surface.PLAIN
-    }
-
-    private fun trimBox(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) =
-        nk(x0, y0, z0, x1, y1, z1, Surface.PLAIN, 0.84f, 0.83f, 0.80f, false)
-
-    /** A car that can be walked around and shot over: dark glass, wheels, lights, a painted body. */
+    /** 1950s sedan with accurate split colliders (lower chassis + upper cabin) so bullets fly cleanly over hood & trunk. */
     private fun nkCar(cx: Float, cz: Float, alongX: Boolean, r: Float, g: Float, b: Float) {
         fun box(u0: Float, u1: Float, y0: Float, y1: Float, v0: Float, v1: Float, cr: Float, cg: Float, cb: Float, surf: Int = Surface.VEHICLE_PAINT) {
             if (alongX) nk(cx + u0, y0, cz + v0, cx + u1, y1, cz + v1, surf, cr, cg, cb, false)
             else nk(cx + v0, y0, cz + u0, cx + v1, y1, cz + u1, surf, cr, cg, cb, false)
         }
-        if (alongX) colliders.add(AABB(cx - 2.2f, 0f, cz - 0.95f, cx + 2.2f, 1.5f, cz + 0.95f, "wall"))
-        else colliders.add(AABB(cx - 0.95f, 0f, cz - 2.2f, cx + 0.95f, 1.5f, cz + 2.2f, "wall"))
+        if (alongX) {
+            addCollider(cx - 2.2f, 0f, cz - 0.95f, cx + 2.2f, 0.94f, cz + 0.95f, "car")
+            addCollider(cx - 1.35f, 0.94f, cz - 0.82f, cx + 1.05f, 1.44f, cz + 0.82f, "car")
+        } else {
+            addCollider(cx - 0.95f, 0f, cz - 2.2f, cx + 0.95f, 0.94f, cz + 2.2f, "car")
+            addCollider(cx - 0.82f, 0.94f, cz - 1.35f, cx + 0.82f, 1.44f, cz + 1.05f, "car")
+        }
         val glass = Surface.GLASS
-        box(-2.1f, 2.1f, 0.32f, 0.88f, -0.9f, 0.9f, r, g, b)                      // lower body
-        box(-2.15f, 2.15f, 0.40f, 0.72f, -0.92f, 0.92f, r * 0.92f, g * 0.92f, b * 0.92f) // belt line swell
-        box(1.2f, 2.1f, 0.86f, 0.98f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f)    // bonnet
-        box(-2.1f, -1.35f, 0.86f, 0.96f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f) // boot lid
-        box(-1.3f, 1.0f, 0.88f, 1.30f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)           // glasshouse
-        box(-1.1f, 0.8f, 1.30f, 1.42f, -0.78f, 0.78f, 0.80f, 0.77f, 0.68f)                // two-tone roof
-        box(0.95f, 1.3f, 0.88f, 1.12f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)           // windscreen slope
-        box(-1.55f, -1.3f, 0.88f, 1.12f, -0.8f, 0.8f, 0.30f, 0.36f, 0.40f, glass)         // rear screen slope
+        box(-2.1f, 2.1f, 0.30f, 0.88f, -0.9f, 0.9f, r, g, b)
+        box(-2.15f, 2.15f, 0.40f, 0.72f, -0.92f, 0.92f, r * 0.92f, g * 0.92f, b * 0.92f)
+        box(1.15f, 2.1f, 0.86f, 0.96f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f)
+        box(-2.1f, -1.35f, 0.86f, 0.95f, -0.84f, 0.84f, r * 1.04f, g * 1.04f, b * 1.04f)
+        box(-1.3f, 1.0f, 0.88f, 1.32f, -0.8f, 0.8f, 0.24f, 0.30f, 0.35f, glass)
+        box(-1.15f, 0.85f, 1.32f, 1.44f, -0.78f, 0.78f, 0.86f, 0.83f, 0.76f)
+        box(0.95f, 1.3f, 0.88f, 1.14f, -0.8f, 0.8f, 0.24f, 0.30f, 0.35f, glass)
+        box(-1.55f, -1.3f, 0.88f, 1.14f, -0.8f, 0.8f, 0.24f, 0.30f, 0.35f, glass)
         for (u in floatArrayOf(-1.3f, -0.15f, 1.0f)) for (v in floatArrayOf(-0.82f, 0.74f))
-            box(u, u + 0.09f, 0.88f, 1.3f, v, v + 0.1f, r * 0.9f, g * 0.9f, b * 0.9f)    // pillars
+            box(u, u + 0.09f, 0.88f, 1.32f, v, v + 0.1f, r * 0.9f, g * 0.9f, b * 0.9f)
         for (u in floatArrayOf(-1.4f, 1.35f)) for (side in floatArrayOf(-1f, 1f)) {
             val v0 = if (side < 0) -0.99f else 0.74f
-            box(u - 0.42f, u + 0.42f, 0.66f, 0.92f, v0 - 0.02f, v0 + 0.27f, r * 0.95f, g * 0.95f, b * 0.95f) // fender
-            box(u - 0.36f, u + 0.36f, 0.1f, 0.6f, v0 + 0.02f, v0 + 0.23f, 0.04f, 0.04f, 0.045f, Surface.PLAIN)  // tyre
+            box(u - 0.42f, u + 0.42f, 0.66f, 0.92f, v0 - 0.02f, v0 + 0.27f, r * 0.95f, g * 0.95f, b * 0.95f)
+            box(u - 0.36f, u + 0.36f, 0.1f, 0.6f, v0 + 0.02f, v0 + 0.23f, 0.04f, 0.04f, 0.045f, Surface.PLAIN)
             box(u - 0.26f, u + 0.26f, 0f, 0.7f, v0 + 0.02f, v0 + 0.23f, 0.04f, 0.04f, 0.045f, Surface.PLAIN)
-            box(u - 0.2f, u + 0.2f, 0.16f, 0.54f, if (side < 0) -1.0f else 0.99f, if (side < 0) -0.97f else 1.02f, 0.72f, 0.73f, 0.74f, Surface.STEEL_DECK) // hubcap
+            box(u - 0.2f, u + 0.2f, 0.16f, 0.54f, if (side < 0) -1.0f else 0.99f, if (side < 0) -0.97f else 1.02f, 0.72f, 0.73f, 0.74f, Surface.STEEL_DECK)
         }
-        box(2.1f, 2.28f, 0.36f, 0.62f, -0.92f, 0.92f, 0.70f, 0.71f, 0.72f, Surface.STEEL_DECK)  // chrome bumper
-        box(-2.28f, -2.1f, 0.36f, 0.62f, -0.92f, 0.92f, 0.70f, 0.71f, 0.72f, Surface.STEEL_DECK)
-        box(-2.1f, 2.1f, 0.58f, 0.64f, -0.93f, 0.93f, 0.72f, 0.72f, 0.70f, Surface.STEEL_DECK)  // side chrome strip
+        box(2.1f, 2.28f, 0.36f, 0.62f, -0.92f, 0.92f, 0.72f, 0.73f, 0.74f, Surface.STEEL_DECK)
+        box(-2.28f, -2.1f, 0.36f, 0.62f, -0.92f, 0.92f, 0.72f, 0.73f, 0.74f, Surface.STEEL_DECK)
+        box(-2.1f, 2.1f, 0.58f, 0.64f, -0.93f, 0.93f, 0.74f, 0.74f, 0.72f, Surface.STEEL_DECK)
         for (v in floatArrayOf(-0.78f, 0.52f)) {
-            box(2.12f, 2.18f, 0.66f, 0.80f, v, v + 0.26f, 0.95f, 0.92f, 0.78f, Surface.PLAIN)   // headlights
-            box(-2.18f, -2.12f, 0.66f, 0.80f, v, v + 0.26f, 0.62f, 0.04f, 0.04f, Surface.PLAIN) // tail lights
+            box(2.12f, 2.18f, 0.66f, 0.80f, v, v + 0.26f, 0.95f, 0.92f, 0.78f, Surface.PLAIN)
+            box(-2.18f, -2.12f, 0.66f, 0.80f, v, v + 0.26f, 0.65f, 0.05f, 0.05f, Surface.PLAIN)
         }
     }
 
-    private fun nkBus(cx: Float, cz: Float) {
-        colliders.add(AABB(cx - 4.9f, 0f, cz - 1.3f, cx + 4.9f, 2.7f, cz + 1.3f, "wall"))
-        val y = 0.80f; val yr = 0.58f; val yg = 0.06f
-        nk(cx - 4.8f, 0.38f, cz - 1.25f, cx + 4.8f, 2.55f, cz + 1.25f, Surface.VEHICLE_PAINT, y, yr, yg, false)
-        nk(cx - 4.8f, 2.55f, cz - 1.15f, cx + 4.8f, 2.65f, cz + 1.15f, Surface.VEHICLE_PAINT, y * 0.97f, yr * 0.97f, yg, false)
-        nk(cx - 4.83f, 0.95f, cz - 1.27f, cx + 4.83f, 1.07f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
-        nk(cx - 4.83f, 0.40f, cz - 1.27f, cx + 4.83f, 0.50f, cz + 1.27f, Surface.PLAIN, 0.05f, 0.05f, 0.05f, false)
+    /**
+     * Iconic COD Nuketown Yellow School Bus — WALKABLE INSIDE along the Z-axis!
+     * Open front & rear doorways, shootable side windows, and solid roof/lower hull.
+     */
+    private fun nkWalkableBus(cx: Float, cz: Float) {
+        val hw = 1.35f
+        val hl = 4.6f
+        val yr = 0.86f; val yg = 0.62f; val yb = 0.07f
+        val wt = 0.16f
+
+        nk(cx - hw, 0.0f, cz - hl, cx + hw, 0.32f, cz + hl, Surface.STEEL_DECK, 0.20f, 0.20f, 0.21f, true, "floor")
+        nk(cx - hw, 0.32f, cz - hl, cx - hw + wt, 1.28f, cz + hl, Surface.VEHICLE_PAINT, yr, yg, yb)
+        nk(cx + hw - wt, 0.32f, cz - hl, cx + hw, 1.28f, cz + hl, Surface.VEHICLE_PAINT, yr, yg, yb)
+        nk(cx - hw - 0.02f, 0.96f, cz - hl, cx - hw, 1.08f, cz + hl, Surface.PLAIN, 0.06f, 0.06f, 0.06f, false)
+        nk(cx + hw, 0.96f, cz - hl, cx + hw + 0.02f, 1.08f, cz + hl, Surface.PLAIN, 0.06f, 0.06f, 0.06f, false)
+        nk(cx - hw, 2.42f, cz - hl, cx + hw, 2.70f, cz + hl, Surface.VEHICLE_PAINT, yr * 0.96f, yg * 0.96f, yb, true, "roof")
+        nk(cx - hw + 0.12f, 2.70f, cz - hl + 0.2f, cx + hw - 0.12f, 2.80f, cz + hl - 0.2f, Surface.VEHICLE_PAINT, yr * 0.92f, yg * 0.92f, yb, false)
+        for (pz in floatArrayOf(-4.5f, -2.7f, -0.9f, 0.9f, 2.7f, 4.4f)) {
+            nk(cx - hw, 1.28f, cz + pz - 0.08f, cx - hw + wt, 2.42f, cz + pz + 0.08f, Surface.VEHICLE_PAINT, yr, yg, yb)
+            nk(cx + hw - wt, 1.28f, cz + pz - 0.08f, cx + hw, 2.42f, cz + pz + 0.08f, Surface.VEHICLE_PAINT, yr, yg, yb)
+        }
+        for (ez in floatArrayOf(cz - hl, cz + hl - wt)) {
+            nk(cx - hw, 0.32f, ez, cx - 0.73f, 2.42f, ez + wt, Surface.VEHICLE_PAINT, yr, yg, yb)
+            nk(cx + 0.73f, 0.32f, ez, cx + hw, 2.42f, ez + wt, Surface.VEHICLE_PAINT, yr, yg, yb)
+        }
+        nk(cx - hw, 0.32f, cz - hl - 0.95f, cx - 0.65f, 1.32f, cz - hl, Surface.VEHICLE_PAINT, yr * 0.95f, yg * 0.95f, yb)
         for (side in floatArrayOf(-1f, 1f)) {
-            val zA = cz + side * 1.255f; val zB = cz + side * 1.30f
-            nk(cx - 4.2f, 1.55f, minOf(zA, zB), cx + 4.1f, 2.25f, maxOf(zA, zB), Surface.GLASS, 0.16f, 0.20f, 0.24f, false)
-            var x = cx - 4.2f
-            while (x <= cx + 4.0f) { nk(x, 1.55f, minOf(zA, zB), x + 0.09f, 2.25f, maxOf(zA, zB), Surface.PLAIN, y, yr, yg, false); x += 0.85f }
-            for (wx in floatArrayOf(cx - 2.9f, cx + 3.1f)) {
-                val z0 = if (side < 0) cz - 1.33f else cz + 1.1f
-                nk(wx - 0.52f, 0.14f, z0 - 0.02f, wx + 0.52f, 0.86f, z0 + 0.25f, Surface.PLAIN, 0.04f, 0.04f, 0.045f, false)
-                nk(wx - 0.38f, 0f, z0 - 0.02f, wx + 0.38f, 1.0f, z0 + 0.25f, Surface.PLAIN, 0.04f, 0.04f, 0.045f, false)
-                nk(wx - 0.2f, 0.28f, if (side < 0) cz - 1.36f else cz + 1.33f, wx + 0.2f, 0.66f, if (side < 0) cz - 1.33f else cz + 1.36f, Surface.STEEL_DECK, 0.62f, 0.63f, 0.64f, false)
+            val wx0 = if (side < 0f) cx - hw - 0.12f else cx + hw - 0.10f
+            for (wz in floatArrayOf(cz - 3.0f, cz + 3.0f)) {
+                nk(wx0, 0f, wz - 0.44f, wx0 + 0.22f, 0.88f, wz + 0.44f, Surface.PLAIN, 0.05f, 0.05f, 0.055f, false)
             }
         }
-        nk(cx + 4.78f, 1.4f, cz - 1.0f, cx + 4.84f, 2.3f, cz + 1.0f, Surface.PLAIN, 0.06f, 0.08f, 0.10f, false)
-        for (v in floatArrayOf(-0.95f, 0.65f)) nk(cx + 4.78f, 0.7f, cz + v, cx + 4.86f, 0.9f, cz + v + 0.3f, Surface.PLAIN, 0.95f, 0.92f, 0.78f, false)
-        for (v in floatArrayOf(-1.0f, 0.8f)) nk(cx - 4.86f, 0.7f, cz + v, cx - 4.78f, 1.5f, cz + v + 0.2f, Surface.PLAIN, 0.65f, 0.05f, 0.05f, false)
-        nk(cx - 0.5f, 2.65f, cz - 0.4f, cx + 0.5f, 2.78f, cz + 0.4f, Surface.PLAIN, 0.7f, 0.7f, 0.68f, false)
+        for (sz in floatArrayOf(-2.5f, 0.0f, 2.5f)) {
+            nk(cx - hw + wt, 0.32f, cz + sz - 0.35f, cx - hw + wt + 0.50f, 0.95f, cz + sz + 0.35f, Surface.PLAIN, 0.28f, 0.24f, 0.20f)
+        }
+    }
+
+    /**
+     * Iconic COD Nuketown Moving Truck / Semi-Trailer opposite the School Bus.
+     * Open rear cargo bay (+Z) with walkable ramp, solid steel trailer walls, and front cab (-Z).
+     */
+    private fun nkMovingTruck(cx: Float, cz: Float) {
+        val hw = 1.35f
+        val hl = 4.2f
+        val wt = 0.16f
+        nk(cx - hw, 0.0f, cz - hl + 1.8f, cx + hw, 0.40f, cz + hl, Surface.WOOD, 0.36f, 0.26f, 0.18f, true, "floor")
+        addWalkableRamp(Ramp(cx - hw + 0.2f, cx + hw - 0.2f, cz + hl, cz + hl + 1.2f, 0.40f, 0f, 1), 0f, 0.42f, 0.43f, 0.44f, Surface.STEEL_DECK)
+        nk(cx - hw, 0.40f, cz - hl + 1.8f, cx - hw + wt, 2.75f, cz - 0.4f, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        nk(cx - hw, 0.40f, cz + 1.4f, cx - hw + wt, 2.75f, cz + hl, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        nk(cx - hw, 2.35f, cz - 0.4f, cx - hw + wt, 2.75f, cz + 1.4f, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        nk(cx + hw - wt, 0.40f, cz - hl + 1.8f, cx + hw, 2.75f, cz + hl, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        nk(cx - hw - 0.02f, 1.35f, cz - hl + 1.8f, cx - hw, 1.72f, cz - 0.4f, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
+        nk(cx - hw - 0.02f, 1.35f, cz + 1.4f, cx - hw, 1.72f, cz + hl, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
+        nk(cx + hw, 1.35f, cz - hl + 1.8f, cx + hw + 0.02f, 1.72f, cz + hl, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
+        nk(cx - hw, 0.40f, cz - hl + 1.8f, cx + hw, 2.75f, cz - hl + 1.98f, Surface.CONTAINER, 0.80f, 0.80f, 0.78f)
+        nk(cx - hw, 2.75f, cz - hl + 1.8f, cx + hw, 2.95f, cz + hl, Surface.STEEL_DECK, 0.76f, 0.76f, 0.75f, true, "roof")
+        nk(cx - 1.15f, 0.35f, cz - hl, cx + 1.15f, 2.25f, cz - hl + 1.65f, Surface.VEHICLE_PAINT, 0.66f, 0.14f, 0.11f)
+        nk(cx - 1.05f, 1.40f, cz - hl - 0.03f, cx + 1.05f, 2.05f, cz - hl + 0.02f, Surface.GLASS, 0.18f, 0.24f, 0.28f, false)
+        nk(cx - 1.10f, 0.35f, cz - hl - 0.85f, cx + 1.10f, 1.25f, cz - hl, Surface.VEHICLE_PAINT, 0.62f, 0.13f, 0.10f)
+        for (side in floatArrayOf(-1f, 1f)) {
+            val wx0 = if (side < 0f) cx - hw - 0.10f else cx + hw - 0.12f
+            for (wz in floatArrayOf(cz - hl + 0.4f, cz + hl - 1.2f)) {
+                nk(wx0, 0f, wz - 0.46f, wx0 + 0.22f, 0.92f, wz + 0.46f, Surface.PLAIN, 0.05f, 0.05f, 0.055f, false)
+            }
+        }
     }
 
     private fun nkTree(x: Float, z: Float) {
         val rnd = java.util.Random((x * 131 + z * 17).toLong())
-        val h = 3.4f + rnd.nextFloat() * 1.2f
-        nk(x - 0.24f, 0f, z - 0.24f, x + 0.24f, h * 0.55f, z + 0.24f, Surface.WOOD, 0.26f, 0.19f, 0.13f)
-        nk(x - 0.17f, h * 0.55f, z - 0.17f, x + 0.17f, h, z + 0.17f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
-        nk(x - 0.9f, h * 0.7f, z - 0.07f, x, h * 0.7f + 0.14f, z + 0.07f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
-        nk(x, h * 0.8f, z - 0.07f, x + 0.9f, h * 0.8f + 0.12f, z + 0.07f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
-        for (i in 0 until 70) {
+        val h = 3.4f + rnd.nextFloat() * 1.1f
+        nk(x - 0.24f, 0f, z - 0.24f, x + 0.24f, h * 0.60f, z + 0.24f, Surface.WOOD, 0.26f, 0.19f, 0.13f)
+        nk(x - 0.17f, h * 0.60f, z - 0.17f, x + 0.17f, h, z + 0.17f, Surface.WOOD, 0.26f, 0.19f, 0.13f, false)
+        for (i in 0 until 55) {
             val a = rnd.nextFloat() * 6.2832f
-            val rr = sqrt(rnd.nextFloat()) * 2.3f
+            val rr = sqrt(rnd.nextFloat()) * 2.1f
             val cx = x + cos(a) * rr
             val cz = z + sin(a) * rr
-            val cy = h + 0.6f + (rnd.nextFloat() - 0.35f) * 1.9f * (1f - rr / 3.0f)
-            val sz = 0.28f + rnd.nextFloat() * 0.32f
+            val cy = h + 0.55f + (rnd.nextFloat() - 0.35f) * 1.8f * (1f - rr / 2.8f)
+            val sz = 0.28f + rnd.nextFloat() * 0.30f
             val t = 0.85f + rnd.nextFloat() * 0.3f
             nk(cx - sz, cy - sz * 0.7f, cz - sz, cx + sz, cy + sz * 0.7f, cz + sz, Surface.FOLIAGE, 0.20f * t, 0.27f * t, 0.12f * t, false)
         }
     }
 
     private fun nkHedge(x0: Float, z0: Float, x1: Float, z1: Float) {
-        nk(x0, 0f, z0, x1, 0.95f, z1, Surface.FOLIAGE, 0.18f, 0.26f, 0.12f)
+        nk(x0, 0f, z0, x1, 1.05f, z1, Surface.FOLIAGE, 0.18f, 0.27f, 0.12f)
     }
 
     private fun nkPicket(x0: Float, z0: Float, x1: Float, z1: Float) {
         val alongX = abs(x1 - x0) >= abs(z1 - z0)
         val lx = min(x0, x1); val hx = max(x0, x1); val lz = min(z0, z1); val hz = max(z0, z1)
-        colliders.add(AABB(lx - 0.05f, 0f, lz - 0.05f, hx + 0.05f, 1.05f, hz + 0.05f, "wall"))
+        addCollider(lx - 0.08f, 0f, lz - 0.08f, hx + 0.08f, 1.08f, hz + 0.08f, "wall")
         val len = if (alongX) hx - lx else hz - lz
         var d = 0f
         while (d <= len) {
             val px = if (alongX) lx + d else lx
             val pz = if (alongX) lz else lz + d
-            trimBox(px - 0.04f, 0f, pz - 0.04f, px + 0.04f, 1.0f, pz + 0.04f)
-            d += 0.22f
+            trimBox(px - 0.04f, 0f, pz - 0.04f, px + 0.04f, 1.05f, pz + 0.04f)
+            d += 0.24f
         }
         if (alongX) {
-            trimBox(lx, 0.25f, lz - 0.05f, hx, 0.35f, lz + 0.05f); trimBox(lx, 0.7f, lz - 0.05f, hx, 0.8f, lz + 0.05f)
+            trimBox(lx, 0.25f, lz - 0.05f, hx, 0.35f, lz + 0.05f)
+            trimBox(lx, 0.72f, lz - 0.05f, hx, 0.82f, lz + 0.05f)
         } else {
-            trimBox(lx - 0.05f, 0.25f, lz, lx + 0.05f, 0.35f, hz); trimBox(lx - 0.05f, 0.7f, lz, lx + 0.05f, 0.8f, hz)
+            trimBox(lx - 0.05f, 0.25f, lz, lx + 0.05f, 0.35f, hz)
+            trimBox(lx - 0.05f, 0.72f, lz, lx + 0.05f, 0.82f, hz)
         }
     }
 
     private fun nkLamp(x: Float, z: Float) {
-        nk(x - 0.07f, 0f, z - 0.07f, x + 0.07f, 4.4f, z + 0.07f, Surface.PLAIN, 0.09f, 0.10f, 0.10f)
-        nk(x - 0.5f, 4.35f, z - 0.05f, x + 0.1f, 4.45f, z + 0.05f, Surface.PLAIN, 0.09f, 0.10f, 0.10f, false)
-        nk(x - 0.6f, 4.25f, z - 0.12f, x - 0.3f, 4.35f, z + 0.12f, Surface.PLAIN, 0.95f, 0.88f, 0.70f, false)
+        nk(x - 0.09f, 0f, z - 0.09f, x + 0.09f, 4.5f, z + 0.09f, Surface.PLAIN, 0.10f, 0.11f, 0.12f)
+        nk(x - 0.5f, 4.45f, z - 0.05f, x + 0.1f, 4.55f, z + 0.05f, Surface.PLAIN, 0.10f, 0.11f, 0.12f, false)
+        nk(x - 0.6f, 4.35f, z - 0.12f, x - 0.3f, 4.45f, z + 0.12f, Surface.PLAIN, 0.95f, 0.88f, 0.70f, false)
     }
 
     private fun nkShed(x0: Float, z0: Float, x1: Float, z1: Float) {
         nk(x0, 0f, z0, x1, 2.5f, z1, Surface.SIDING, 0.46f, 0.52f, 0.55f)
-        nk(x0 - 0.3f, 2.5f, z0 - 0.3f, x1 + 0.3f, 2.65f, z1 + 0.3f, Surface.ROOF_SHINGLE, 0.20f, 0.19f, 0.19f, false)
-        val mx = (x0 + x1) * 0.5f
-        trimBox(mx - 0.5f, 0f, z0 - 0.03f, mx + 0.5f, 2.0f, z0 + 0.0f)
-        trimBox(mx - 0.5f, 0f, z1, mx + 0.5f, 2.0f, z1 + 0.03f)
+        nk(x0 - 0.25f, 2.5f, z0 - 0.25f, x1 + 0.25f, 2.68f, z1 + 0.25f, Surface.ROOF_SHINGLE, 0.20f, 0.19f, 0.19f, true, "roof")
     }
 
-    /** Suburban yard: a house at each end of a street, lawns, cars and a bus between them. */
     private fun buildNuketownArena() {
-        halfSize = 24f
-        val lawn = Surface.GRASS
-        // Ground. The collider is the lawn; the street and pavements are laid over it.
-        colliders.add(AABB(-24f, -1f, -24f, 24f, 0f, 24f, "floor"))
-        nk(-95f, -1f, -95f, 95f, -0.02f, 95f, Surface.DIRT, 0.36f, 0.33f, 0.28f, false)
-        nk(-24f, -1f, -24f, 24f, 0f, 24f, Surface.DIRT, 0.45f, 0.37f, 0.27f, false)
-        for (sz in floatArrayOf(-1f, 1f)) {
-            nk(-23.8f, 0f, min(sz * 4.7f, sz * 6.5f), 23.8f, 0.012f, max(sz * 4.7f, sz * 6.5f), lawn, 0.27f, 0.31f, 0.17f, false)
-            nk(-23.8f, 0f, min(sz * 6.5f, sz * 23.8f), -7.3f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.26f, 0.30f, 0.17f, false)
-            nk(7.3f, 0f, min(sz * 6.5f, sz * 23.8f), 23.8f, 0.012f, max(sz * 6.5f, sz * 23.8f), lawn, 0.28f, 0.31f, 0.17f, false)
-            nk(-7.3f, 0f, min(sz * 13.5f, sz * 23.8f), 7.3f, 0.012f, max(sz * 13.5f, sz * 23.8f), lawn, 0.27f, 0.30f, 0.17f, false)
+        halfSize = 26f
+        halfSizeZ = 17.5f
+
+        addCollider(-26f, -1f, -17.5f, 26f, 0f, 17.5f, "floor")
+        nk(-95f, -1f, -95f, 95f, -0.02f, 95f, Surface.DIRT, 0.42f, 0.36f, 0.28f, false)
+        nk(-25.9f, 0f, -17.4f, -6.4f, 0.015f, 17.4f, Surface.GRASS, 0.26f, 0.34f, 0.17f, false)
+        nk(6.4f, 0f, -17.4f, 25.9f, 0.015f, 17.4f, Surface.GRASS, 0.26f, 0.34f, 0.17f, false)
+
+        for (mm in listOf(
+            listOf(-65f, -72f, 28f, 8f, 15f), listOf(38f, -76f, 36f, 8f, 20f),
+            listOf(78f, 12f, 8f, 30f, 16f), listOf(-78f, 18f, 8f, 26f, 13f),
+            listOf(-8f, 75f, 42f, 8f, 17f)
+        )) {
+            nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.DIRT, 0.52f, 0.38f, 0.27f, false)
         }
-        // Distant desert mesas so the world does not end at the fence.
-        for (mm in listOf(listOf(-60f, -75f, 28f, 8f, 14f), listOf(35f, -80f, 36f, 8f, 20f), listOf(80f, 10f, 8f, 30f, 16f), listOf(-82f, 20f, 8f, 26f, 12f), listOf(-10f, 82f, 40f, 8f, 17f)))
-            nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.DIRT, 0.50f, 0.36f, 0.26f, false)
-        nk(-24f, 0f, -3.4f, 24f, 0.03f, 3.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
-        for (i in -11..11) nk(i * 2f - 0.5f, 0.03f, -0.06f, i * 2f + 0.5f, 0.04f, 0.06f, Surface.PLAIN, 0.78f, 0.66f, 0.22f, false)
+
+        nk(-5.2f, 0f, -17.4f, 5.2f, 0.03f, 17.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
+        for (i in -7..7) {
+            nk(-0.07f, 0.03f, i * 2.1f - 0.5f, 0.07f, 0.04f, i * 2.1f + 0.5f, Surface.PLAIN, 0.80f, 0.68f, 0.22f, false)
+        }
         for (side in floatArrayOf(-1f, 1f)) {
-            val a = side * 3.4f; val b = side * 4.7f
-            nk(-24f, 0f, min(a, b), 24f, 0.07f, max(a, b), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
-            nk(-24f, 0f, min(a, a + side * 0.12f), 24f, 0.09f, max(a, a + side * 0.12f), Surface.PLAIN, 0.60f, 0.59f, 0.56f, false)
+            val a = side * 5.2f; val b = side * 6.5f
+            nk(min(a, b), 0f, -17.4f, max(a, b), 0.06f, 17.4f, Surface.CONCRETE_SLAB, 0.56f, 0.55f, 0.52f, false)
         }
-        // Driveways and paths to the front doors.
-        nk(7.4f, 0f, 4.7f, 10.4f, 0.04f, 12.5f, Surface.CONCRETE_SLAB, 0.50f, 0.49f, 0.46f, false)
-        nk(-10.4f, 0f, -12.5f, -7.4f, 0.04f, -4.7f, Surface.CONCRETE_SLAB, 0.50f, 0.49f, 0.46f, false)
-        for (z in floatArrayOf(-1f, 1f)) {
-            nk(-4.2f, 0f, min(z * 4.7f, z * 6.5f), -3.0f, 0.04f, max(z * 4.7f, z * 6.5f), Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
-            nk(2.2f, 0f, min(z * 4.7f, z * 6.5f), 3.4f, 0.04f, max(z * 4.7f, z * 6.5f), Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
-        }
+        nk(-8.0f, 0f, 3.8f, -5.2f, 0.05f, 9.2f, Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
+        nk(5.2f, 0f, -9.2f, 8.0f, 0.05f, -3.8f, Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
 
-        // Boundary: a tall wooden privacy fence on brick piers.
-        val fr = 0.46f; val fg = 0.33f; val fb = 0.21f
-        nk(-24.3f, -1f, -24.3f, 24.3f, 3.4f, -24f, Surface.WOOD, fr, fg, fb)
-        nk(-24.3f, -1f, 24f, 24.3f, 3.4f, 24.3f, Surface.WOOD, fr, fg, fb)
-        nk(-24.3f, -1f, -24f, -24f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
-        nk(24f, -1f, -24f, 24.3f, 3.4f, 24f, Surface.WOOD, fr, fg, fb)
-        var p = -24f
-        while (p <= 24.1f) {
-            for (e in floatArrayOf(-24f, 24f)) {
-                nk(p - 0.28f, 0f, e - 0.28f, p + 0.28f, 3.7f, e + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
-                nk(e - 0.28f, 0f, p - 0.28f, e + 0.28f, 3.7f, p + 0.28f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
-            }
-            p += 6f
+        val fr = 0.48f; val fg = 0.35f; val fb = 0.22f
+        nk(-26.4f, -1f, -17.9f, 26.4f, 3.6f, -17.5f, Surface.WOOD, fr, fg, fb)
+        nk(-26.4f, -1f, 17.5f, 26.4f, 3.6f, 17.9f, Surface.WOOD, fr, fg, fb)
+        nk(-26.4f, -1f, -17.5f, -26.0f, 3.6f, 17.5f, Surface.WOOD, fr, fg, fb)
+        nk(26.0f, -1f, -17.5f, 26.4f, 3.6f, 17.5f, Surface.WOOD, fr, fg, fb)
+        var px = -26f
+        while (px <= 26.1f) {
+            nk(px - 0.26f, 0f, -17.85f, px + 0.26f, 3.85f, -17.35f, Surface.BRICK, 0.52f, 0.27f, 0.20f)
+            nk(px - 0.26f, 0f, 17.35f, px + 0.26f, 3.85f, 17.85f, Surface.BRICK, 0.52f, 0.27f, 0.20f)
+            px += 6.5f
         }
 
-        // [dir] is +1 when the back of the house lies at larger z than the front.
-        fun house(frontZ: Float, backZ: Float, surf: Int, r: Float, g: Float, b: Float, rr: Float, rg: Float, rb: Float) {
-            val h = 3.2f
-            val dir = if (backZ > frontZ) 1f else -1f
-            val z0 = min(frontZ, backZ); val z1 = max(frontZ, backZ)
-            val mid = (frontZ + backZ) * 0.5f
-            val t = 0.15f
-            fun zz(d: Float) = frontZ + dir * d
-            fun door(a: Float, b2: Float) = floatArrayOf(a, b2, 0f, 2.4f)
-            fun window(a: Float, b2: Float) = floatArrayOf(a, b2, 1.0f, 2.2f)
-
-            fun trimOnX(gp: FloatArray, z: Float) {
-                val a = gp[0]; val b2 = gp[1]; val sill = gp[2]; val top = gp[3]
-                trimBox(a, sill, z - 0.19f, a + 0.08f, top, z + 0.19f)
-                trimBox(b2 - 0.08f, sill, z - 0.19f, b2, top, z + 0.19f)
-                trimBox(a - 0.06f, top, z - 0.21f, b2 + 0.06f, top + 0.10f, z + 0.21f)
-                if (sill > 0f) {
-                    trimBox(a - 0.08f, sill - 0.07f, z - 0.26f, b2 + 0.08f, sill, z + 0.26f)
-                    val m = (a + b2) * 0.5f
-                    trimBox(m - 0.025f, sill, z - 0.05f, m + 0.025f, top, z + 0.05f)
-                    trimBox(a, (sill + top) * 0.5f - 0.025f, z - 0.05f, b2, (sill + top) * 0.5f + 0.025f, z + 0.05f)
-                }
-            }
-            fun trimOnZ(gp: FloatArray, x: Float) {
-                val a = gp[0]; val b2 = gp[1]; val sill = gp[2]; val top = gp[3]
-                trimBox(x - 0.19f, sill, a, x + 0.19f, top, a + 0.08f)
-                trimBox(x - 0.19f, sill, b2 - 0.08f, x + 0.19f, top, b2)
-                trimBox(x - 0.21f, top, a - 0.06f, x + 0.21f, top + 0.10f, b2 + 0.06f)
-                if (sill > 0f) {
-                    trimBox(x - 0.26f, sill - 0.07f, a - 0.08f, x + 0.26f, sill, b2 + 0.08f)
-                    val m = (a + b2) * 0.5f
-                    trimBox(x - 0.05f, sill, m - 0.025f, x + 0.05f, top, m + 0.025f)
-                    trimBox(x - 0.05f, (sill + top) * 0.5f - 0.025f, a, x + 0.05f, (sill + top) * 0.5f + 0.025f, b2)
-                }
-            }
-            fun wallX(x0: Float, x1: Float, z: Float, trim: Boolean, sr: Float, sg: Float, sb: Float, vararg gaps: FloatArray) {
-                var cur = x0
-                for (gp in gaps.sortedBy { it[0] }) {
-                    if (gp[0] > cur) nk(cur, 0f, z - t, gp[0], h, z + t, surf, sr, sg, sb)
-                    if (gp[2] > 0f) nk(gp[0], 0f, z - t, gp[1], gp[2], z + t, surf, sr, sg, sb)
-                    nk(gp[0], gp[3], z - t, gp[1], h, z + t, surf, sr, sg, sb)
-                    if (trim) trimOnX(gp, z)
-                    cur = gp[1]
-                }
-                if (cur < x1) nk(cur, 0f, z - t, x1, h, z + t, surf, sr, sg, sb)
-            }
-            fun wallZ(a0: Float, a1: Float, x: Float, sr: Float, sg: Float, sb: Float, vararg gaps: FloatArray) {
-                var cur = a0
-                for (gp in gaps.sortedBy { it[0] }) {
-                    if (gp[0] > cur) nk(x - t, 0f, cur, x + t, h, gp[0], surf, sr, sg, sb)
-                    if (gp[2] > 0f) nk(x - t, 0f, gp[0], x + t, gp[2], gp[1], surf, sr, sg, sb)
-                    nk(x - t, gp[3], gp[0], x + t, h, gp[1], surf, sr, sg, sb)
-                    trimOnZ(gp, x)
-                    cur = gp[1]
-                }
-                if (cur < a1) nk(x - t, 0f, cur, x + t, h, a1, surf, sr, sg, sb)
+        fun buildCodHouse(
+            side: Float,
+            wallSurf: Int, r: Float, g: Float, b: Float,
+            roofR: Float, roofG: Float, roofB: Float
+        ) {
+            val frontX = side * 8.0f
+            fun wx(lx: Float) = frontX + side * lx
+            fun wz(lz: Float) = -side * lz
+            fun hbox(
+                lx0: Float, y0: Float, lz0: Float,
+                lx1: Float, y1: Float, lz1: Float,
+                surf: Int, cr: Float, cg: Float, cb: Float,
+                collide: Boolean = true, tag: String = "wall"
+            ) {
+                nk(wx(lx0), y0, wz(lz0), wx(lx1), y1, wz(lz1), surf, cr, cg, cb, collide, tag)
             }
 
-            wallX(-7f, 7f, frontZ, true, r, g, b, door(-4.2f, -3.0f), window(-1.8f, -0.4f), door(2.2f, 3.4f), window(4.6f, 6.0f))
-            wallX(-7f, 7f, backZ, true, r, g, b, door(-0.6f, 0.6f), window(-5.5f, -4.1f), window(4.1f, 5.5f))
-            val win = floatArrayOf(mid - 0.7f, mid + 0.7f, 1.0f, 2.2f)
-            wallZ(z0, z1, -7f, r, g, b, win)
-            wallZ(z0, z1, 7f, r, g, b, win)
-            // Plastered partition with two doorways.
-            var cur = -7f
-            for (gp in listOf(door(-1.0f, 0.2f), door(4.0f, 5.2f))) {
-                if (gp[0] > cur) nk(cur, 0f, mid - 0.1f, gp[0], h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
-                nk(gp[0], gp[3], mid - 0.1f, gp[1], h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
-                cur = gp[1]
+            val t = 0.16f
+            val f1H = 3.10f
+            val f2Base = 3.10f
+            val f2Top = 6.00f
+
+            hbox(0.16f, 0f, -4.84f, 7.84f, 0.03f, 0.2f, Surface.WOOD, 0.46f, 0.31f, 0.19f, false)
+            hbox(0.16f, 0f, 0.2f, 7.84f, 0.03f, 4.84f, Surface.CHECKER_TILE, 0.78f, 0.78f, 0.75f, false)
+
+            hbox(-t, 0f, -5.0f, t, f1H, -4.0f, wallSurf, r, g, b)
+            hbox(-t, 0f, -4.0f, t, 1.0f, -2.0f, wallSurf, r, g, b)
+            hbox(-t, 2.25f, -4.0f, t, f1H, -2.0f, wallSurf, r, g, b)
+            hbox(-t, 0f, -2.0f, t, f1H, -1.2f, wallSurf, r, g, b)
+            hbox(-t, 2.35f, -1.2f, t, f1H, 0.4f, wallSurf, r, g, b)
+            hbox(-t, 0f, 0.4f, t, f1H, 1.8f, wallSurf, r, g, b)
+            hbox(-t, 0f, 1.8f, t, 1.0f, 3.6f, wallSurf, r, g, b)
+            hbox(-t, 2.25f, 1.8f, t, f1H, 3.6f, wallSurf, r, g, b)
+            hbox(-t, 0f, 3.6f, t, f1H, 5.0f, wallSurf, r, g, b)
+
+            hbox(8f - t, 0f, -5.0f, 8f + t, f1H, -4.0f, wallSurf, r, g, b)
+            hbox(8f - t, 0f, -4.0f, 8f + t, 1.0f, -2.2f, wallSurf, r, g, b)
+            hbox(8f - t, 2.25f, -4.0f, 8f + t, f1H, -2.2f, wallSurf, r, g, b)
+            hbox(8f - t, 0f, -2.2f, 8f + t, f1H, -0.6f, wallSurf, r, g, b)
+            hbox(8f - t, 2.35f, -0.6f, 8f + t, f1H, 1.0f, wallSurf, r, g, b)
+            hbox(8f - t, 0f, 1.0f, 8f + t, f1H, 5.0f, wallSurf, r, g, b)
+
+            hbox(0f, 0f, -5f - t, 2.6f, f1H, -5f + t, wallSurf, r, g, b)
+            hbox(2.6f, 0f, -5f - t, 4.8f, 1.0f, -5f + t, wallSurf, r, g, b)
+            hbox(2.6f, 2.25f, -5f - t, 4.8f, f1H, -5f + t, wallSurf, r, g, b)
+            hbox(4.8f, 0f, -5f - t, 8.0f, f1H, -5f + t, wallSurf, r, g, b)
+
+            hbox(0f, 0f, 5f - t, 4.2f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
+            hbox(4.2f, 2.35f, 5f - t, 5.8f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
+            hbox(5.8f, 0f, 5f - t, 8.0f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
+
+            hbox(1.8f, 0f, 2.2f, 3.8f, 0.95f, 3.0f, Surface.WOOD, 0.60f, 0.58f, 0.52f)
+            hbox(1.2f, 0f, -4.5f, 3.4f, 0.85f, -3.6f, Surface.PLAIN, 0.26f, 0.30f, 0.38f)
+
+            hbox(0.1f, 0f, 5.1f, 7.9f, 0.04f, 10.1f, Surface.CONCRETE_SLAB, 0.48f, 0.48f, 0.46f, false)
+            hbox(-t, 0f, 5.0f, t, f1H, 5.7f, wallSurf, r, g, b)
+            hbox(-t, 0f, 9.5f, t, f1H, 10.2f, wallSurf, r, g, b)
+            hbox(-t, 2.45f, 5.7f, t, f1H, 9.5f, wallSurf, r, g, b)
+            hbox(0f, 0f, 10.2f - t, 8.0f, f1H, 10.2f + t, wallSurf, r, g, b)
+            hbox(8f - t, 0f, 5.0f, 8f + t, f1H, 6.8f, wallSurf, r, g, b)
+            hbox(8f - t, 2.35f, 6.8f, 8f + t, f1H, 8.4f, wallSurf, r, g, b)
+            hbox(8f - t, 0f, 8.4f, 8f + t, f1H, 10.2f, wallSurf, r, g, b)
+            hbox(-0.25f, f1H, 4.9f, 8.25f, f1H + 0.30f, 10.45f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
+            hbox(1.6f, 0f, 9.1f, 4.6f, 0.95f, 9.95f, Surface.WOOD, 0.42f, 0.30f, 0.20f)
+
+            val rx0 = min(wx(5.4f), wx(7.6f)); val rx1 = max(wx(5.4f), wx(7.6f))
+            val rzStart = wz(4.4f); val rzEnd = wz(-1.4f)
+            val rampZ0 = min(rzStart, rzEnd); val rampZ1 = max(rzStart, rzEnd)
+            val yAtZ0 = if (rzStart < rzEnd) 0f else f2Base
+            val yAtZ1 = if (rzStart < rzEnd) f2Base else 0f
+            addWalkableRamp(Ramp(rx0, rx1, rampZ0, rampZ1, yAtZ0, yAtZ1, 1), 0f, 0.46f, 0.32f, 0.20f, Surface.WOOD)
+
+            hbox(0f, 2.86f, -5.0f, 5.4f, f2Base, 5.0f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
+            hbox(5.4f, 2.86f, -5.0f, 8.0f, f2Base, -1.4f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
+            hbox(5.22f, f2Base, -1.0f, 5.42f, f2Base + 1.0f, 4.4f, Surface.WOOD, 0.38f, 0.25f, 0.16f)
+
+            hbox(-2.2f, 2.86f, -4.8f, 0.0f, f2Base, 4.8f, Surface.WOOD, 0.48f, 0.34f, 0.22f, true, "floor")
+            hbox(-2.2f, f2Base, -4.8f, -2.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
+            hbox(-2.2f, f2Base, -4.8f, 0.0f, f2Base + 1.05f, -4.6f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
+            hbox(-2.2f, f2Base, 4.6f, 0.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
+            for (pz in floatArrayOf(-4.65f, -1.6f, 1.6f, 4.65f)) {
+                hbox(-2.15f, 0f, pz - 0.10f, -1.95f, 2.86f, pz + 0.10f, Surface.PLAIN, 0.86f, 0.85f, 0.82f)
             }
-            nk(cur, 0f, mid - 0.1f, 7f, h, mid + 0.1f, Surface.CONCRETE_WALL, 0.78f, 0.77f, 0.72f)
 
-            // Foundation, corner boards, ceiling and floor.
-            for (zf in floatArrayOf(z0, z1)) nk(-7.22f, 0f, zf - 0.2f, 7.22f, 0.35f, zf + 0.14f, Surface.CONCRETE_WALL, 0.52f, 0.51f, 0.48f, false)
-            for (xf in floatArrayOf(-7f, 7f)) nk(xf - 0.2f, 0f, z0, xf + 0.2f, 0.35f, z1, Surface.CONCRETE_WALL, 0.52f, 0.51f, 0.48f, false)
-            for (xf in floatArrayOf(-7f, 7f)) for (zf in floatArrayOf(z0, z1)) trimBox(xf - 0.19f, 0f, zf - 0.19f, xf + 0.19f, h, zf + 0.19f)
-            nk(-6.84f, 0f, z0 + 0.16f, 6.84f, 0.03f, z1 - 0.16f, Surface.WOOD, 0.46f, 0.31f, 0.19f, false)
-            nk(-6.85f, 3.08f, z0 + 0.15f, 6.85f, 3.2f, z1 - 0.15f, Surface.PLAIN, 0.80f, 0.79f, 0.75f, false)
+            hbox(-t, f2Base, -5.0f, t, f2Top, -3.4f, wallSurf, r, g, b)
+            hbox(-t, f2Base, -3.4f, t, f2Base + 1.0f, -0.6f, wallSurf, r, g, b)
+            hbox(-t, f2Base + 2.35f, -3.4f, t, f2Top, -0.6f, wallSurf, r, g, b)
+            hbox(-t, f2Base, -0.6f, t, f2Top, 1.2f, wallSurf, r, g, b)
+            hbox(-t, f2Base + 2.35f, 1.2f, t, f2Top, 2.8f, wallSurf, r, g, b)
+            hbox(-t, f2Base, 2.8f, t, f2Top, 5.0f, wallSurf, r, g, b)
 
-            // Pitched roof. The flat collider is what soldiers and bullets meet; the slopes are for the eye.
-            colliders.add(AABB(-7.4f, 3.2f, z0 - 0.4f, 7.4f, 3.45f, z1 + 0.4f, "roof"))
+            hbox(8f - t, f2Base, -5.0f, 8f + t, f2Top, -3.6f, wallSurf, r, g, b)
+            hbox(8f - t, f2Base, -3.6f, 8f + t, f2Base + 1.0f, -1.6f, wallSurf, r, g, b)
+            hbox(8f - t, f2Base + 2.35f, -3.6f, 8f + t, f2Top, -1.6f, wallSurf, r, g, b)
+            hbox(8f - t, f2Base, -1.6f, 8f + t, f2Top, 5.0f, wallSurf, r, g, b)
+
+            hbox(0f, f2Base, -5f - t, 8.0f, f2Top, -5f + t, wallSurf, r, g, b)
+            hbox(0f, f2Base, 5f - t, 8.0f, f2Top, 5f + t, wallSurf, r, g, b)
+
+            hbox(2.0f, f2Base, 2.8f, 4.4f, f2Base + 0.65f, 4.7f, Surface.PLAIN, 0.56f, 0.54f, 0.50f)
+
+            hbox(-0.5f, f2Top, -5.4f, 8.5f, f2Top + 0.30f, 5.4f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
+            val rMinX = min(wx(-0.6f), wx(8.6f)); val rMaxX = max(wx(-0.6f), wx(8.6f))
+            val rMidX = (rMinX + rMaxX) * 0.5f
+            val rMinZ = min(wz(-5.6f), wz(5.6f)); val rMaxZ = max(wz(-5.6f), wz(5.6f))
             batch.surface = Surface.ROOF_SHINGLE
-            batch.addRamp(Ramp(-7.6f, 7.6f, z0 - 0.7f, mid, 3.0f, 5.4f, 1), 3.0f, rr, rg, rb)
-            batch.addRamp(Ramp(-7.6f, 7.6f, mid, z1 + 0.7f, 5.4f, 3.0f, 1), 3.0f, rr, rg, rb)
+            batch.addRamp(Ramp(rMinX, rMidX, rMinZ, rMaxZ, f2Top, f2Top + 2.2f, 0), f2Top, roofR, roofG, roofB)
+            batch.addRamp(Ramp(rMidX, rMaxX, rMinZ, rMaxZ, f2Top + 2.2f, f2Top, 0), f2Top, roofR, roofG, roofB)
             batch.surface = Surface.PLAIN
-            nk(-7.6f, 5.38f, mid - 0.1f, 7.6f, 5.5f, mid + 0.1f, Surface.ROOF_SHINGLE, rr * 0.8f, rg * 0.8f, rb * 0.8f, false)
-            trimBox(-7.6f, 2.95f, z0 - 0.74f, 7.6f, 3.25f, z0 - 0.62f)
-            trimBox(-7.6f, 2.95f, z1 + 0.62f, 7.6f, 3.25f, z1 + 0.74f)
-            nk(4.3f, 3.2f, mid - 0.45f, 5.2f, 6.4f, mid + 0.45f, Surface.BRICK, 0.50f, 0.26f, 0.19f, false)
-            nk(4.2f, 6.4f, mid - 0.55f, 5.3f, 6.55f, mid + 0.55f, Surface.CONCRETE_WALL, 0.55f, 0.54f, 0.5f, false)
+            hbox(3.4f, f2Top, -4.6f, 4.5f, f2Top + 3.0f, -3.5f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
+        }
 
-            // Front steps and little roofs over each door.
-            for (dx in floatArrayOf(-3.6f, 2.8f)) {
-                val a = frontZ - dir * 0.15f; val c = frontZ - dir * 1.3f
-                nk(dx - 0.85f, 0f, min(a, c), dx + 0.85f, 0.14f, max(a, c), Surface.CONCRETE_SLAB, 0.55f, 0.54f, 0.51f, false)
-                val aa = frontZ - dir * 0.1f; val cc = frontZ - dir * 1.6f
-                nk(dx - 0.95f, 2.65f, min(aa, cc), dx + 0.95f, 2.76f, max(aa, cc), Surface.ROOF_SHINGLE, rr, rg, rb, false)
-                for (px in floatArrayOf(dx - 0.85f, dx + 0.75f)) trimBox(px, 0f, cc - 0.05f - 0.0f, px + 0.1f, 2.65f, cc + 0.05f)
-            }
+        buildCodHouse(-1f, Surface.SIDING, 0.52f, 0.72f, 0.64f, 0.22f, 0.23f, 0.25f)
+        buildCodHouse(+1f, Surface.SIDING, 0.86f, 0.75f, 0.36f, 0.28f, 0.22f, 0.19f)
 
-            // Furniture. Front room is the lounge, back room the kitchen and bedroom.
-            fun fbox(xa: Float, xb: Float, da: Float, db: Float, y0: Float, y1: Float, surf2: Int, fr2: Float, fg2: Float, fb2: Float) =
-                nk(xa, y0, min(zz(da), zz(db)), xb, y1, max(zz(da), zz(db)), surf2, fr2, fg2, fb2)
-            fbox(-6.85f, -5.85f, 0.8f, 2.9f, 0f, 0.55f, Surface.PLAIN, 0.22f, 0.27f, 0.36f)       // sofa seat
-            fbox(-6.85f, -6.4f, 0.8f, 2.9f, 0.55f, 1.0f, Surface.PLAIN, 0.20f, 0.25f, 0.33f)      // sofa back
-            fbox(-2.0f, -0.8f, 1.2f, 2.2f, 0f, 0.5f, Surface.WOOD, 0.38f, 0.26f, 0.16f)           // coffee table
-            fbox(5.4f, 6.8f, 0.5f, 1.2f, 0f, 1.1f, Surface.WOOD, 0.34f, 0.23f, 0.14f)             // cabinet
-            fbox(1.0f, 6.0f, 6.3f, 6.85f, 0f, 0.95f, Surface.WOOD, 0.62f, 0.60f, 0.55f)           // kitchen counter
-            fbox(1.5f, 4.5f, 4.7f, 5.3f, 0f, 0.95f, Surface.WOOD, 0.58f, 0.56f, 0.51f)            // island
-            fbox(-6.8f, -4.6f, 4.0f, 6.0f, 0f, 0.6f, Surface.PLAIN, 0.60f, 0.58f, 0.52f)          // bed
-            fbox(-3.6f, -2.4f, 6.3f, 6.85f, 0f, 2.0f, Surface.WOOD, 0.33f, 0.22f, 0.13f)          // wardrobe
-        }
-        house(-6.5f, -13.5f, Surface.SIDING, 0.80f, 0.74f, 0.55f, 0.24f, 0.21f, 0.20f)   // north: cream clapboard
-        house(6.5f, 13.5f, Surface.BRICK, 0.56f, 0.28f, 0.21f, 0.20f, 0.20f, 0.22f)      // south: red brick
+        nkWalkableBus(-2.1f, -0.8f)
+        nkMovingTruck(2.2f, 0.8f)
 
-        nkBus(-15f, -2.1f)
-        // Two low road barriers give the open middle of the street some cover without clogging it.
-        nk(-5.2f, 0f, 1.3f, -2.8f, 0.85f, 1.8f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
-        nk(2.8f, 0f, -1.8f, 5.2f, 0.85f, -1.3f, Surface.CONCRETE_WALL, 0.58f, 0.57f, 0.54f)
-        nkCar(15.5f, 2.3f, true, 0.30f, 0.50f, 0.48f)
-        nkCar(-19f, 2.3f, true, 0.74f, 0.68f, 0.54f)
-        nkCar(20.5f, -2.3f, true, 0.30f, 0.36f, 0.31f)
-        nkCar(8.9f, 8.6f, false, 0.52f, 0.55f, 0.58f)
-        nkCar(-8.9f, -8.6f, false, 0.20f, 0.20f, 0.22f)
+        nkCar(-2.0f, -11.8f, true, 0.24f, 0.52f, 0.56f)
+        nkCar(2.0f, 11.8f, true, 0.72f, 0.22f, 0.18f)
+        nkCar(-19.5f, 11.5f, false, 0.76f, 0.70f, 0.52f)
+        nkCar(19.5f, -11.5f, false, 0.28f, 0.34f, 0.42f)
 
-        nkHedge(-6.9f, 4.9f, -5.1f, 5.9f); nkHedge(4.4f, 4.9f, 6.9f, 5.9f)
-        nkHedge(-6.9f, -5.9f, -5.1f, -4.9f); nkHedge(4.4f, -5.9f, 6.9f, -4.9f)
-        nkPicket(10.5f, 8.4f, 15.5f, 8.4f); nkPicket(-15.5f, -8.4f, -10.5f, -8.4f)
-        nkPicket(-15.5f, 8.4f, -10.5f, 8.4f); nkPicket(10.5f, -8.4f, 15.5f, -8.4f)
-        for ((x0, z0) in listOf(-21f to -8.6f, 16f to 8.1f, -21f to 8.1f, 16f to -8.6f)) {
-            nk(x0, 0f, z0, x0 + 5f, 0.95f, z0 + 0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
-            nk(x0 - 0.05f, 0.95f, z0 - 0.05f, x0 + 5.05f, 1.03f, z0 + 0.55f, Surface.CONCRETE_WALL, 0.60f, 0.59f, 0.56f, false)
-        }
-        for ((x, z) in listOf(-14f to -14f, 14f to 14f, -15f to 13f, 15f to -13f, -21f to 8f, 21f to -8f, -4.5f to 18f, 4.5f to -18f)) nkTree(x, z)
-        // Street furniture: hydrants, mailboxes, bins, manholes, utility poles.
-        for ((hx, hz) in listOf(-14f to 4.95f, 14f to -4.95f)) {
-            nk(hx - 0.14f, 0f, hz - 0.14f, hx + 0.14f, 0.62f, hz + 0.14f, Surface.VEHICLE_PAINT, 0.62f, 0.14f, 0.10f, false)
-            nk(hx - 0.18f, 0.54f, hz - 0.18f, hx + 0.18f, 0.64f, hz + 0.18f, Surface.VEHICLE_PAINT, 0.58f, 0.13f, 0.09f, false)
-        }
-        for ((mx, mz) in listOf(-4.9f to 5.2f, 4.9f to -5.2f)) {
-            nk(mx - 0.04f, 0f, mz - 0.04f, mx + 0.04f, 1.0f, mz + 0.04f, Surface.WOOD, 0.30f, 0.22f, 0.15f, false)
-            nk(mx - 0.12f, 1.0f, mz - 0.20f, mx + 0.12f, 1.2f, mz + 0.20f, Surface.STEEL_DECK, 0.28f, 0.30f, 0.30f, false)
-        }
-        for ((bx, bz) in listOf(-7.6f to 8.4f, 7.6f to -8.4f, 7.9f to 11.0f, -7.9f to -11.0f)) {
-            nk(bx - 0.28f, 0f, bz - 0.28f, bx + 0.28f, 0.82f, bz + 0.28f, Surface.STEEL_DECK, 0.36f, 0.38f, 0.38f, false)
-            nk(bx - 0.31f, 0.82f, bz - 0.31f, bx + 0.31f, 0.9f, bz + 0.31f, Surface.STEEL_DECK, 0.32f, 0.34f, 0.34f, false)
-        }
-        for (mxx in floatArrayOf(-9.5f, 12.5f)) nk(mxx - 0.45f, 0.03f, -1.2f - 0.45f, mxx + 0.45f, 0.05f, -1.2f + 0.45f, Surface.STEEL_DECK, 0.16f, 0.16f, 0.17f, false)
-        for (px in floatArrayOf(-16f, 16f)) {
-            val pz = if (px < 0f) 4.95f else -4.95f
-            nk(px - 0.16f, 0f, pz - 0.16f, px + 0.16f, 7.2f, pz + 0.16f, Surface.WOOD, 0.24f, 0.18f, 0.12f)
-            nk(px - 1.1f, 6.7f, pz - 0.06f, px + 1.1f, 6.85f, pz + 0.06f, Surface.WOOD, 0.24f, 0.18f, 0.12f, false)
-        }
-        nkLamp(-12f, -4.9f); nkLamp(12f, 4.9f); nkLamp(-20f, 4.9f); nkLamp(20f, -4.9f)
-        nkShed(-22.6f, -16.1f, -19.4f, -12.9f); nkShed(19.4f, 12.9f, 22.6f, 16.1f)
+        nk(-1.55f, 0f, -15.6f, -1.35f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
+        nk(1.35f, 0f, -15.6f, 1.55f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
+        nk(-1.75f, 1.85f, -15.65f, 1.75f, 3.45f, -15.35f, Surface.CONCRETE_WALL, 0.82f, 0.78f, 0.66f)
+        nk(-1.60f, 2.00f, -15.35f, 1.60f, 3.30f, -15.31f, Surface.VEHICLE_PAINT, 0.18f, 0.38f, 0.54f, false)
 
-        addCrate(-14.5f, 0f, -16.5f, 15f); addCrate(14.5f, 0f, 16.5f, -25f)
-        addCrate(-16.5f, 0f, 16.0f, 40f); addCrate(16.5f, 0f, -16.0f, -10f)
+        nk(-1.8f, 0f, 14.5f, 1.8f, 0.95f, 15.1f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
+
+        nkPicket(-15.5f, -11.5f, -8.5f, -11.5f)
+        nkPicket(8.5f, 11.5f, 15.5f, 11.5f)
+        nkHedge(-7.5f, -7.2f, -6.7f, -5.2f)
+        nkHedge(6.7f, 5.2f, 7.5f, 7.2f)
+
+        nkShed(-24.8f, -15.8f, -21.4f, -12.4f)
+        nkShed(21.4f, 12.4f, 24.8f, 15.8f)
+        nk(-20.5f, 0f, -3.5f, -19.6f, 1.15f, -0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
+        nk(19.6f, 0f, 0.5f, 20.5f, 1.15f, 3.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
+        nk(-22.5f, 0f, 4.0f, -19.8f, 0.55f, 6.7f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
+        nk(19.8f, 0f, -6.7f, 22.5f, 0.55f, -4.0f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
+
+        nkLamp(-5.6f, -8.5f); nkLamp(5.6f, 8.5f)
+        nkLamp(-5.6f, 12.5f); nkLamp(5.6f, -12.5f)
+        for ((tx, tz) in listOf(
+            -23.5f to -6.5f, 23.5f to 6.5f,
+            -23.5f to 14.5f, 23.5f to -14.5f,
+            -11.5f to -15.2f, 11.5f to 15.2f
+        )) {
+            nkTree(tx, tz)
+        }
+
+        addCrate(-18.2f, 0f, -8.5f, 15f, 1.15f)
+        addCrate(18.2f, 0f, 8.5f, -20f, 1.15f)
 
         spawnPoints.addAll(listOf(
-            Vec3(-4f, 0.1f, -21f), Vec3(4f, 0.1f, -21f), Vec3(-17f, 0.1f, -18f), Vec3(17f, 0.1f, -18f),
-            Vec3(-4f, 0.1f, 21f), Vec3(4f, 0.1f, 21f), Vec3(-17f, 0.1f, 18f), Vec3(17f, 0.1f, 18f),
-            Vec3(-20f, 0.1f, -6f), Vec3(20f, 0.1f, 6f)
+            Vec3(-22.5f, 0.1f, -2.0f), Vec3(-22.5f, 0.1f, 2.0f),
+            Vec3(-18.0f, 0.1f, -14.0f), Vec3(-17.5f, 0.1f, 14.5f),
+            Vec3(22.5f, 0.1f, 2.0f), Vec3(22.5f, 0.1f, -2.0f),
+            Vec3(18.0f, 0.1f, 14.0f), Vec3(17.5f, 0.1f, -14.5f)
         ))
+
         waypoints.addAll(listOf(
-            Vec3(0f, 0.1f, -2.3f), Vec3(0f, 0.1f, 2.3f), Vec3(-8f, 0.1f, -2.3f), Vec3(8f, 0.1f, 2.3f),
-            Vec3(-8f, 0.1f, 2.3f), Vec3(8f, 0.1f, -2.3f), Vec3(-19f, 0.1f, 0f), Vec3(19f, 0.1f, 0f),
-            Vec3(-3.6f, 0.1f, -5.6f), Vec3(2.8f, 0.1f, -5.6f), Vec3(-3.6f, 0.1f, 5.6f), Vec3(2.8f, 0.1f, 5.6f),
-            Vec3(-3.6f, 0.1f, -8.4f), Vec3(2.8f, 0.1f, -8.4f), Vec3(-3.6f, 0.1f, 8.4f), Vec3(2.8f, 0.1f, 8.4f),
-            Vec3(-0.4f, 0.1f, -10f), Vec3(4.6f, 0.1f, -10f), Vec3(-0.4f, 0.1f, 10f), Vec3(4.6f, 0.1f, 10f),
-            Vec3(0f, 0.1f, -11.9f), Vec3(3f, 0.1f, -12.3f), Vec3(0f, 0.1f, 11.9f), Vec3(3f, 0.1f, 12.3f),
-            Vec3(-14f, 0.1f, -6.5f), Vec3(14f, 0.1f, 6.5f), Vec3(-14f, 0.1f, 6.5f), Vec3(14f, 0.1f, -6.5f),
-            Vec3(-12f, 0.1f, -17f), Vec3(12f, 0.1f, 17f), Vec3(-12f, 0.1f, 17f), Vec3(12f, 0.1f, -17f),
-            Vec3(0f, 0.1f, -19f), Vec3(0f, 0.1f, 19f)
+            Vec3(-2.1f, 0.4f, -0.8f), Vec3(-2.1f, 0.4f, -4.0f), Vec3(-2.1f, 0.4f, 3.2f),
+            Vec3(0.0f, 0.1f, 0.0f), Vec3(0.0f, 0.1f, -7.2f), Vec3(0.0f, 0.1f, 7.5f),
+            Vec3(2.2f, 0.5f, 2.2f),
+            Vec3(-5.8f, 0.1f, -13.5f), Vec3(5.8f, 0.1f, -13.5f),
+            Vec3(-5.8f, 0.1f, 13.5f), Vec3(5.8f, 0.1f, 13.5f),
+            Vec3(-11.5f, 0.1f, 0.5f), Vec3(-11.5f, 0.1f, -2.5f), Vec3(-11.5f, 0.1f, 7.2f),
+            Vec3(-11.0f, 3.2f, 1.5f), Vec3(-6.9f, 3.2f, 1.5f),
+            Vec3(11.5f, 0.1f, -0.5f), Vec3(11.5f, 0.1f, 2.5f), Vec3(11.5f, 0.1f, -7.2f),
+            Vec3(11.0f, 3.2f, -1.5f), Vec3(6.9f, 3.2f, -1.5f),
+            Vec3(-18.5f, 0.1f, 0.0f), Vec3(18.5f, 0.1f, 0.0f),
+            Vec3(-18.5f, 0.1f, -13.5f), Vec3(18.5f, 0.1f, 13.5f)
         ))
+
         pickups.addAll(listOf(
-            PickupSpawn(-20.5f, 0.65f, 0f, WeaponType.SNIPER),
-            PickupSpawn(-3f, 0.65f, -11.5f, WeaponType.SHOTGUN),
-            PickupSpawn(-3f, 0.65f, 11.5f, WeaponType.RIFLE),
-            PickupSpawn(20.5f, 0.65f, 0f, null),
-            PickupSpawn(6f, 0.65f, -19f, null),
-            PickupSpawn(-6f, 0.65f, 19f, null)
+            PickupSpawn(-10.5f, 3.75f, 2.0f, WeaponType.SNIPER),
+            PickupSpawn(-2.1f, 0.95f, -0.8f, WeaponType.SHOTGUN),
+            PickupSpawn(2.2f, 1.05f, 2.5f, WeaponType.RIFLE),
+            PickupSpawn(10.5f, 3.75f, -2.0f, null),
+            PickupSpawn(-18.5f, 0.65f, 1.5f, null),
+            PickupSpawn(18.5f, 0.65f, -1.5f, null)
         ))
+    }
+
+    /** Checks whether standing at (x, targetY, z) has vertical clearance for [height] without clipping into a ceiling. */
+    private fun hasHeadroom(x: Float, targetY: Float, z: Float, radius: Float, height: Float, ignore: AABB): Boolean {
+        val margin = radius * 0.65f
+        for (other in colliders) {
+            if (other === ignore) continue
+            if (!other.containsXZ(x, z, margin)) continue
+            if (other.minY < targetY + height - 0.05f && other.maxY > targetY + 0.08f) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Resolves a single XZ push-out against a box [minX..maxX, minZ..maxZ]. Returns true if pushed. */
+    private fun pushOutXZ(pos: Vec3, radius: Float, minX: Float, maxX: Float, minZ: Float, maxZ: Float): Boolean {
+        val closestX = pos.x.coerceIn(minX, maxX)
+        val closestZ = pos.z.coerceIn(minZ, maxZ)
+        val dx = pos.x - closestX
+        val dz = pos.z - closestZ
+        val distSq = dx * dx + dz * dz
+        if (distSq >= radius * radius) return false
+        if (distSq > 1e-6f) {
+            val dist = sqrt(distSq)
+            val push = radius - dist + 1e-4f
+            pos.x += (dx / dist) * push
+            pos.z += (dz / dist) * push
+        } else {
+            val left = abs(pos.x - minX)
+            val right = abs(maxX - pos.x)
+            val back = abs(pos.z - minZ)
+            val front = abs(maxZ - pos.z)
+            val m = min(min(left, right), min(back, front))
+            when (m) {
+                left -> pos.x = minX - radius - 1e-4f
+                right -> pos.x = maxX + radius + 1e-4f
+                back -> pos.z = minZ - radius - 1e-4f
+                else -> pos.z = maxZ + radius + 1e-4f
+            }
+        }
+        return true
     }
 
     fun moveAndCollide(pos: Vec3, vel: Vec3, radius: Float, height: Float, dt: Float): Boolean {
+        val horizDist = sqrt(vel.x * vel.x + vel.z * vel.z) * dt
+        val vertDist = abs(vel.y * dt)
+        val maxStep = max(radius * 0.5f, 0.14f)
+        val steps = max(1, min(6, ceil(max(horizDist, vertDist) / maxStep).toInt()))
+        val subDt = dt / steps
+        var onGround = false
+        for (s in 0 until steps) {
+            if (moveAndCollideStep(pos, vel, radius, height, subDt)) onGround = true
+        }
+        return onGround
+    }
+
+    private fun moveAndCollideStep(pos: Vec3, vel: Vec3, radius: Float, height: Float, dt: Float): Boolean {
+        val prevY = pos.y
         pos.x += vel.x * dt
         pos.z += vel.z * dt
 
-        pos.x = pos.x.coerceIn(-halfSize + radius, halfSize - radius)
-        pos.z = pos.z.coerceIn(-halfSize + radius, halfSize - radius)
+        val limX = halfSize - radius
+        val limZ = halfSizeZ - radius
+        pos.x = pos.x.coerceIn(-limX, limX)
+        pos.z = pos.z.coerceIn(-limZ, limZ)
+
+        val stepHeight = 0.55f
+
+        for (iter in 0 until 4) {
+            var pushed = false
+            for (b in colliders) {
+                if (pos.y + height <= b.minY + 0.05f) continue
+                if (pos.y >= b.maxY - 0.04f) continue
+                if (b.maxY <= pos.y + stepHeight && hasHeadroom(pos.x, b.maxY, pos.z, radius, height, b)) {
+                    continue
+                }
+                if (pushOutXZ(pos, radius, b.minX, b.maxX, b.minZ, b.maxZ)) pushed = true
+            }
+            for (r in ramps) {
+                val hy = r.heightAt(pos.x, pos.z, radius * 0.4f) ?: continue
+                val rampMinY = min(r.yStart, r.yEnd)
+                if (hy > prevY + 0.72f && prevY + height > rampMinY + 0.05f) {
+                    if (pushOutXZ(pos, radius, r.minX, r.maxX, r.minZ, r.maxZ)) pushed = true
+                }
+            }
+            pos.x = pos.x.coerceIn(-limX, limX)
+            pos.z = pos.z.coerceIn(-limZ, limZ)
+            if (!pushed) break
+        }
 
         var rampFloorY = Float.NEGATIVE_INFINITY
         for (r in ramps) {
             val hy = r.heightAt(pos.x, pos.z, radius * 0.4f)
-            if (hy != null && hy <= pos.y + 0.75f) {
+            if (hy != null && hy <= prevY + 0.72f) {
                 rampFloorY = max(rampFloorY, hy)
-            }
-        }
-
-        val stepHeight = 0.55f
-        for (b in colliders) {
-            if (pos.y + height <= b.minY + 0.05f || pos.y + stepHeight >= b.maxY) continue
-            val closestX = pos.x.coerceIn(b.minX, b.maxX)
-            val closestZ = pos.z.coerceIn(b.minZ, b.maxZ)
-            val dx = pos.x - closestX
-            val dz = pos.z - closestZ
-            val distSq = dx * dx + dz * dz
-            if (distSq < radius * radius) {
-                if (distSq > 1e-6f) {
-                    val dist = kotlin.math.sqrt(distSq)
-                    val push = radius - dist
-                    pos.x += (dx / dist) * push
-                    pos.z += (dz / dist) * push
-                } else {
-                    val left = abs(pos.x - b.minX)
-                    val right = abs(b.maxX - pos.x)
-                    val back = abs(pos.z - b.minZ)
-                    val front = abs(b.maxZ - pos.z)
-                    val m = min(min(left, right), min(back, front))
-                    when (m) {
-                        left -> pos.x = b.minX - radius
-                        right -> pos.x = b.maxX + radius
-                        back -> pos.z = b.minZ - radius
-                        else -> pos.z = b.maxZ + radius
-                    }
-                }
             }
         }
 
@@ -755,12 +847,12 @@ class OutpostMap {
 
         for (b in colliders) {
             if (!b.containsXZ(pos.x, pos.z, radius * 0.75f)) continue
-            if (b.maxY <= pos.y + stepHeight && b.maxY >= floorY) {
+            if (b.maxY <= prevY + stepHeight && b.maxY >= floorY) {
                 floorY = b.maxY
             }
-            if (vel.y > 0f && pos.y + height > b.minY && pos.y < b.minY) {
+            if (prevY + height <= b.minY + 0.08f && pos.y + height > b.minY) {
                 pos.y = b.minY - height
-                vel.y = 0f
+                if (vel.y > 0f) vel.y = 0f
             }
         }
 
@@ -778,10 +870,55 @@ class OutpostMap {
         return onGround
     }
 
+    /** Exact ray intersection against a solid ramp wedge so bullets, grenades, and camera never pass through stairs. */
+    private fun rayIntersectRamp(r: Ramp, orig: Vec3, dir: Vec3, maxDist: Float): Float {
+        val minY = min(r.yStart, r.yEnd) - 0.35f
+        val maxY = max(r.yStart, r.yEnd)
+        var tMin = 0f
+        var tMax = maxDist
+        fun clipAxis(o: Float, d: Float, lo: Float, hi: Float): Boolean {
+            if (abs(d) < 1e-6f) return o >= lo && o <= hi
+            val inv = 1f / d
+            var t1 = (lo - o) * inv
+            var t2 = (hi - o) * inv
+            if (t1 > t2) { val tmp = t1; t1 = t2; t2 = tmp }
+            tMin = max(tMin, t1)
+            tMax = min(tMax, t2)
+            return tMin <= tMax
+        }
+        if (!clipAxis(orig.x, dir.x, r.minX, r.maxX)) return -1f
+        if (!clipAxis(orig.y, dir.y, minY, maxY)) return -1f
+        if (!clipAxis(orig.z, dir.z, r.minZ, r.maxZ)) return -1f
+
+        val ex = orig.x + dir.x * tMin
+        val ey = orig.y + dir.y * tMin
+        val ez = orig.z + dir.z * tMin
+        val hEntry = r.heightAt(ex, ez, 0.02f)
+        if (hEntry != null && ey <= hEntry + 0.02f) return tMin
+
+        val span = if (r.axis == 0) (r.maxX - r.minX) else (r.maxZ - r.minZ)
+        if (span < 1e-5f) return -1f
+        val slope = (r.yEnd - r.yStart) / span
+        val denom = if (r.axis == 0) dir.y - slope * dir.x else dir.y - slope * dir.z
+        if (abs(denom) < 1e-6f) return -1f
+        val num = if (r.axis == 0) {
+            r.yStart + slope * (orig.x - r.minX) - orig.y
+        } else {
+            r.yStart + slope * (orig.z - r.minZ) - orig.y
+        }
+        val tPlane = num / denom
+        if (tPlane in tMin..tMax) return tPlane
+        return -1f
+    }
+
     fun raycast(orig: Vec3, dir: Vec3, maxDist: Float): Float {
         var best = maxDist
         for (b in colliders) {
             val t = b.rayIntersect(orig, dir, best)
+            if (t >= 0f && t < best) best = t
+        }
+        for (r in ramps) {
+            val t = rayIntersectRamp(r, orig, dir, best)
             if (t >= 0f && t < best) best = t
         }
         return best

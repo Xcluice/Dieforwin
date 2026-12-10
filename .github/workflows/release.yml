@@ -55,11 +55,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.23.2
-          name: Dieforwin v1.23.2 — Safe Startup Fullscreen Fix & Crash Diagnostics
+          tag_name: v1.24.0
+          name: Dieforwin v1.24.0 — Solid Map Colliders, COD Nuketown, Multiplayer Fixes & In-App Updater
           body: |
-            - Fixed instant launch crash on Android 11–14: removed hideSystemUi() / WindowInsetsController call before setContentView(), deferred API 30+ insets hiding to decorView.post with try/catch
-            - Added defensive try/catch guards around GameRenderer GL lifecycle and Activity lifecycle callbacks
-            - Added built-in on-screen crash report dialog (with Copy) so any device-specific error surfaces cleanly instead of closing silently
+            - Fixed map colliders in both Outpost and Nuketown: added sub-stepping + 4-pass corner push-out, swept floor landing, headroom checks, solid ramp/stair raycasting & side collision, and split car colliders so bullets fly cleanly over hoods
+            - Rebuilt Nuketown to match the authentic 2-story COD layout: West Mint-Green House & East Yellow House with attached garages, interior staircases, 2nd-floor sniper windows, front balconies, walkable Yellow School Bus, walkable Moving Truck, Welcome sign, and fenced backyards
+            - Fixed critical LAN multiplayer bugs: kept host snapshot loop alive across transient errors, eliminated truncated-packet disconnects, fixed pre-recoil client aim sync so shots land on crosshair, blocked post-respawn rubber-banding, enabled 1v1/PvP team split in 0-bot TDM, and preferred Wi-Fi/Hotspot IPv4
+            - Added one-tap in-app APK download with live progress bar and native PackageInstaller launch (Xcluice-style, zero bloat)
             - Keeps full COD-style PBR graphics, squircle icon, and < 5 MB release APK
           files: Dieforwin-release.apk

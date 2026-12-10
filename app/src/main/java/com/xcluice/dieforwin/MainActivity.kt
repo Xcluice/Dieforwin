@@ -1960,7 +1960,76 @@ class MainActivity : Activity() {
         scroll.addView(logTv)
         col.addView(scroll, LinearLayout.LayoutParams(dp(400), dp(110)).apply { bottomMargin = dp(14) })
 
-        col.addView(ghostButton("DOWNLOAD APK ▸", 14f, colGold, colGold) {
+        val statusTv = cleanText("", 11f, colMuted, false).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(8))
+        }
+        col.addView(statusTv, LinearLayout.LayoutParams(dp(400), -2))
+
+        val barTrack = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#2A3544"))
+            visibility = View.GONE
+        }
+        val barFill = View(this).apply {
+            setBackgroundColor(colGold)
+        }
+        barTrack.addView(barFill, FrameLayout.LayoutParams(0, dp(6)))
+        col.addView(barTrack, LinearLayout.LayoutParams(dp(400), dp(6)).apply { bottomMargin = dp(12) })
+
+        var readyToInstall = false
+        lateinit var actionBtn: TextView
+        actionBtn = ghostButton("UPDATE NOW ▸", 14f, colGold, colGold) {
+            if (readyToInstall) {
+                UpdateChecker.installDownloadedApk(this@MainActivity) { err ->
+                    statusTv.visibility = View.VISIBLE
+                    statusTv.setTextColor(colCrimson)
+                    statusTv.text = err
+                }
+                return@ghostButton
+            }
+            actionBtn.isEnabled = false
+            actionBtn.text = "DOWNLOADING..."
+            barTrack.visibility = View.VISIBLE
+            statusTv.visibility = View.VISIBLE
+            statusTv.setTextColor(colMuted)
+            statusTv.text = "Connecting to GitHub..."
+            UpdateChecker.downloadAndInstall(
+                this@MainActivity,
+                info.downloadUrl,
+                onProgress = { frac, got, total ->
+                    val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                    actionBtn.text = "DOWNLOADING $pct%..."
+                    val lp = barFill.layoutParams
+                    lp.width = (dp(400) * frac.coerceIn(0f, 1f)).toInt()
+                    barFill.layoutParams = lp
+                    statusTv.setTextColor(colMuted)
+                    statusTv.text = if (total > 0L) {
+                        String.format(java.util.Locale.US, "%.2f / %.2f MB", got / 1048576f, total / 1048576f)
+                    } else {
+                        String.format(java.util.Locale.US, "Downloaded %.2f MB...", got / 1048576f)
+                    }
+                },
+                onReady = {
+                    readyToInstall = true
+                    actionBtn.isEnabled = true
+                    actionBtn.text = "INSTALL APK ▸"
+                    statusTv.setTextColor(colGold)
+                    statusTv.text = "Download complete — opening Android installer..."
+                },
+                onError = { err ->
+                    readyToInstall = false
+                    actionBtn.isEnabled = true
+                    actionBtn.text = "UPDATE NOW ▸"
+                    statusTv.visibility = View.VISIBLE
+                    statusTv.setTextColor(colCrimson)
+                    statusTv.text = err
+                }
+            )
+        }
+        col.addView(actionBtn, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
+
+        col.addView(ghostButton("OPEN IN BROWSER", 10.5f, colMuted, null) {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
             } catch (_: android.content.ActivityNotFoundException) {

@@ -55,9 +55,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.23.1
-          name: Dieforwin v1.23.1 — Launch Crash Fix + COD PBR Graphics & Squircle Icon
+          tag_name: v1.23.2
+          name: Dieforwin v1.23.2 — Safe Startup Fullscreen Fix & Crash Diagnostics
           body: |
-            - Fixed instant crash on launch caused by GL_TEXTURE_2D_ARRAY / glTexImage3D and non-power-of-two shadow map on Android GPUs: switched PBR atlases to universal GL_TEXTURE_2D + GLUtils.texImage2D with safe fallback and power-of-two 1024x1024 shadow map
-            - Keeps full COD-style PBR normal-mapped graphics, desaturated filmic lighting, squircle app icon, and < 5 MB release APK
+            - Fixed instant launch crash on Android 11–14: removed hideSystemUi() / WindowInsetsController call before setContentView(), deferred API 30+ insets hiding to decorView.post with try/catch
+            - Added defensive try/catch guards around GameRenderer GL lifecycle and Activity lifecycle callbacks
+            - Added built-in on-screen crash report dialog (with Copy) so any device-specific error surfaces cleanly instead of closing silently
+            - Keeps full COD-style PBR graphics, squircle icon, and < 5 MB release APK
           files: Dieforwin-release.apk

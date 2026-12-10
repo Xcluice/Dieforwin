@@ -116,6 +116,15 @@ class GameRenderer(
     private var builtMapVersion = -1
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        try {
+            onSurfaceCreatedInternal()
+        } catch (t: Throwable) {
+            Log.e("DieforwinGfx", "onSurfaceCreated failed", t)
+            ready = false
+        }
+    }
+
+    private fun onSurfaceCreatedInternal() {
         shadowFbo = 0; shadowTex = 0; shadowReady = false
         pbrAlbedoTex = 0; pbrNormalTex = 0; pbrRmaTex = 0; pbrReady = false
         sceneFbo = 0; sceneColorTex = 0; sceneDepthRbo = 0
@@ -202,11 +211,16 @@ class GameRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        screenW = width.coerceAtLeast(1)
-        screenH = height.coerceAtLeast(1)
-        GLES30.glViewport(0, 0, screenW, screenH)
-        aspect = screenW.toFloat() / screenH.toFloat()
-        initPostFbos(screenW, screenH)
+        try {
+            screenW = width.coerceAtLeast(1)
+            screenH = height.coerceAtLeast(1)
+            GLES30.glViewport(0, 0, screenW, screenH)
+            aspect = screenW.toFloat() / screenH.toFloat()
+            initPostFbos(screenW, screenH)
+        } catch (t: Throwable) {
+            Log.e("DieforwinGfx", "onSurfaceChanged failed", t)
+            postFboReady = false
+        }
     }
 
     private fun initShadowFbo() {
@@ -313,6 +327,14 @@ class GameRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        try {
+            onDrawFrameInternal()
+        } catch (t: Throwable) {
+            Log.e("DieforwinGfx", "onDrawFrame failed", t)
+        }
+    }
+
+    private fun onDrawFrameInternal() {
         if (!ready) return
         val cap = gfx.fpsCap
         if (cap > 0) {

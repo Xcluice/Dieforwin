@@ -196,13 +196,34 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val trace = android.util.Log.getStackTraceString(throwable)
+                getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_crash_trace", "Thread: ${thread.name}\n$trace")
+                    .commit()
+            } catch (_: Throwable) {}
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+        try {
+            onCreateInternal()
+        } catch (t: Throwable) {
+            android.util.Log.e("DieforwinCrash", "Fatal error in onCreate", t)
+            showCrashScreen("onCreate", t)
+        }
+    }
+
+    private fun onCreateInternal() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (android.os.Build.VERSION.SDK_INT >= 28) {
-            val lp = window.attributes
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            window.attributes = lp
+            try {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
+            } catch (_: Throwable) {}
         }
-        hideSystemUi()
 
         prefs = getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
         // v1.20.0 starts a fresh progression for everyone: rank, coins, unlocks and daily challenges.
@@ -361,6 +382,11 @@ class MainActivity : Activity() {
         refreshDynamicLabels()
         syncOverlays()
 
+        prefs.getString("last_crash_trace", null)?.let { trace ->
+            prefs.edit().remove("last_crash_trace").apply()
+            uiHandler.post { if (!isFinishing && !isDestroyed) showSavedCrashDialog(trace) }
+        }
+
         UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME) { updateInfo ->
             if (updateInfo != null) {
                 runOnUiThread {
@@ -368,6 +394,68 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showCrashScreen(where: String, t: Throwable) {
+        val trace = "Dieforwin v${BuildConfig.VERSION_NAME} ($where)\n" +
+            "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})\n\n" +
+            android.util.Log.getStackTraceString(t)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#10141B"))
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        val title = TextView(this).apply {
+            text = "STARTUP ERROR — TAP COPY & SHARE"
+            textSize = 15f
+            setTextColor(colGold)
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val copyBtn = TextView(this).apply {
+            text = "COPY ERROR"
+            textSize = 13f
+            setTextColor(colDarkInk)
+            setBackgroundColor(colGold)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Dieforwin Crash", trace))
+                android.widget.Toast.makeText(this@MainActivity, "Copied crash log", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(copyBtn, LinearLayout.LayoutParams(-2, -2))
+        }
+        val scroll = ScrollView(this)
+        val body = TextView(this).apply {
+            text = trace
+            textSize = 10.5f
+            setTextColor(colText)
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        scroll.addView(body)
+        root.addView(hdr, LinearLayout.LayoutParams(-1, -2))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun showSavedCrashDialog(trace: String) {
+        val full = "Dieforwin v${BuildConfig.VERSION_NAME} (Android ${android.os.Build.VERSION.RELEASE} / API ${android.os.Build.VERSION.SDK_INT})\n\n$trace"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Previous Crash Log")
+            .setMessage(full.take(2500))
+            .setPositiveButton("COPY") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Dieforwin Crash", full))
+                android.widget.Toast.makeText(this, "Copied crash log", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("OK", null)
+            .show()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -1952,28 +2040,35 @@ class MainActivity : Activity() {
     }
 
     private fun hideSystemUi() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { ic ->
-                ic.hide(
-                    android.view.WindowInsets.Type.statusBars()
-                        or android.view.WindowInsets.Type.navigationBars()
-                )
-                ic.systemBarsBehavior =
-                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false)
+                window.decorView.post {
+                    try {
+                        window.insetsController?.let { ic ->
+                            ic.hide(
+                                android.view.WindowInsets.Type.statusBars()
+                                    or android.view.WindowInsets.Type.navigationBars()
+                            )
+                            ic.systemBarsBehavior =
+                                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        }
+                    } catch (_: Throwable) {}
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    )
             }
-        } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                )
-        }
+        } catch (_: Throwable) {}
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1983,6 +2078,10 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (!::world.isInitialized) {
+            super.onBackPressed()
+            return
+        }
         when {
             customizeHudOpen -> {
                 hudView.importLayoutString(savedLayoutBackup)
@@ -2053,19 +2152,19 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         hideSystemUi()
-        glView.onResume()
+        if (::glView.isInitialized) glView.onResume()
     }
 
     override fun onPause() {
         super.onPause()
-        hudView.clearAllInputs()
-        if (world.phase == MatchPhase.PLAYING && lan.role == NetRole.OFFLINE) {
+        if (::hudView.isInitialized) hudView.clearAllInputs()
+        if (::world.isInitialized && ::lan.isInitialized && world.phase == MatchPhase.PLAYING && lan.role == NetRole.OFFLINE) {
             pendingTargetPhase = null
             world.phase = MatchPhase.PAUSED
             lastObservedPhase = MatchPhase.PAUSED
             syncOverlays()
         }
-        glView.onPause()
+        if (::glView.isInitialized) glView.onPause()
     }
 
     override fun onDestroy() {

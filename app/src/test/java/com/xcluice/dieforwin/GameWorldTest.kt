@@ -153,7 +153,7 @@ class GameWorldTest {
         val bob = w.soldiers.first { it.id == 101 }
         val startX = bob.pos.x
         val startZ = bob.pos.z
-        w.applyRemoteClientState(101, 29f, 0f, 29f, 0f, 0f, false, false, 0, false, false, false)
+        w.applyRemoteClientState(101, 29f, 0f, 29f, 0f, 0f, false, false, 0, 0, 0, 0)
         w.update(0.016f)
         val moved = Math.hypot((bob.pos.x - startX).toDouble(), (bob.pos.z - startZ).toDouble())
         assertTrue("moved $moved in one tick", moved < 1.5)
@@ -161,7 +161,7 @@ class GameWorldTest {
         // After MATCH_OVER, remote firing must not consume ammo or fire
         w.phase = MatchPhase.MATCH_OVER
         val ammoBefore = bob.activeWeapon.ammoInMag
-        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, true, false, false)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, 1, 0, 0)
         w.update(0.016f)
         assertEquals(ammoBefore, bob.activeWeapon.ammoInMag)
     }
@@ -172,10 +172,10 @@ class GameWorldTest {
         w.addRemotePlayer(101, "BOB")
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
-        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.SNIPER.id, false, false, false)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.SNIPER.id, 0, 0, 0)
         w.update(0.016f)
         assertTrue(bob.slots.none { it.type == WeaponType.SNIPER })
-        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.PISTOL.id, false, false, false)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.PISTOL.id, 0, 0, 0)
         w.update(0.016f)
         assertEquals(WeaponType.PISTOL, bob.activeWeapon.type)
     }
@@ -186,7 +186,7 @@ class GameWorldTest {
         w.addRemotePlayer(101, "BOB")
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
-        w.applyRemoteClientState(101, Float.NaN, 0f, 0f, 0f, 0f, false, false, 0, false, false, false)
+        w.applyRemoteClientState(101, Float.NaN, 0f, 0f, 0f, 0f, false, false, 0, 0, 0, 0)
         w.update(0.016f)
         assertTrue(bob.pos.x.isFinite() && bob.pos.z.isFinite())
         assertNotNull(bob)
@@ -303,7 +303,7 @@ class GameWorldTest {
         w.update(0.016f)
         val bob = w.soldiers.first { it.id == 101 }
         bob.activeWeapon.ammoInMag = 3
-        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, false, false, false, reload = true, slot = 0)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, 0, 0, 0, 0, reloadSeq = 1, slot = 0)
         step(w, 2.0f)
         assertEquals(WeaponType.RIFLE.magSize, bob.activeWeapon.ammoInMag)
     }
@@ -316,7 +316,7 @@ class GameWorldTest {
         val bob = w.soldiers.first { it.id == 101 }
         val gun = w.map.pickups.first { it.weaponType == WeaponType.SNIPER }
         bob.pos.set(gun.x, gun.y - 0.5f, gun.z)
-        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.SNIPER.id, false, false, false, pickup = true, slot = 0)
+        w.applyRemoteClientState(101, bob.pos.x, bob.pos.y, bob.pos.z, 0f, 0f, false, false, WeaponType.SNIPER.id, 0, 0, 0, pickupSeq = 1, slot = 0)
         w.update(0.016f)
         assertEquals(WeaponType.SNIPER, bob.activeWeapon.type)
     }

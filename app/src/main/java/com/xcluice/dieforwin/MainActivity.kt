@@ -13,12 +13,15 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.DecelerateInterpolator
@@ -29,8 +32,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.xcluice.dieforwin.engine.GameRenderer
-import com.xcluice.dieforwin.engine.GfxPreset
-import com.xcluice.dieforwin.engine.GraphicsConfig
 import com.xcluice.dieforwin.engine.SoundEngine
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.CoinEconomy
@@ -84,10 +85,8 @@ class MainActivity : Activity() {
     private lateinit var pauseOverlay: FrameLayout
     private lateinit var matchOverOverlay: FrameLayout
 
-    private lateinit var menuShell: LinearLayout
-    private var cutoutMenuMode = false
-    private lateinit var menuAudioBtn: android.widget.ImageView
-    private lateinit var menuViewBtn: android.widget.ImageView
+    private lateinit var menuAudioBtn: TextView
+    private lateinit var menuViewBtn: TextView
     private lateinit var menuModeValue: TextView
     private lateinit var menuMapValue: TextView
     private lateinit var menuLoadoutValue: TextView
@@ -163,7 +162,6 @@ class MainActivity : Activity() {
     private var operatorMenuOpen = false
     private var abilitiesMenuOpen = false
     private var settingsMenuOpen = false
-    private val PROGRESS_EPOCH = 2
     private var playerCoins = 0
     private var selectedSkin = OperatorSkin.RANGER
     private var selectedAbility = TacticalAbility.UAV_RECON
@@ -197,20 +195,20 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                or WindowManager.LayoutParams.FLAG_FULLSCREEN
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         hideSystemUi()
 
         prefs = getSharedPreferences("dieforwin_prefs", Context.MODE_PRIVATE)
-        // v1.20.0 starts a fresh progression for everyone: rank, coins, unlocks and daily challenges.
-        if (prefs.getInt("progress_epoch", 0) < PROGRESS_EPOCH) {
-            prefs.edit()
-                .remove("career_exp").remove("career_kills").remove("career_wins").remove("career_best_streak")
-                .remove("player_coins").remove("unlocked_skins").remove("unlocked_abilities")
-                .remove("equipped_skin").remove("equipped_ability")
-                .remove("daily_day").remove("daily_prog").remove("daily_done")
-                .putInt("progress_epoch", PROGRESS_EPOCH)
-                .apply()
-        }
         sound = SoundEngine(this)
         selectedDifficulty = Difficulty.values().firstOrNull { it.name == prefs.getString("bot_skill", null) } ?: Difficulty.AUTO
         selectedDurationSec = prefs.getInt("match_sec", 180)
@@ -283,8 +281,6 @@ class MainActivity : Activity() {
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        loadGraphics()
-        glView.post { applyRenderResolution() }
 
         hudView = HudView(
             context = this,
@@ -344,15 +340,7 @@ class MainActivity : Activity() {
         rootLayout.addView(matchOverOverlay, FrameLayout.LayoutParams(-1, -1))
 
         setContentView(rootLayout)
-        // In menus the picture runs under the camera notch; content is pushed back into the safe area.
-        rootLayout.setOnApplyWindowInsetsListener { _, insets ->
-            var l = 0; var r = 0
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                insets.displayCutout?.let { l = it.safeInsetLeft; r = it.safeInsetRight }
-            }
-            applyCutoutInsets(l, r)
-            insets
-        }
+        hideSystemUi()
         refreshDynamicLabels()
         syncOverlays()
 
@@ -404,26 +392,6 @@ class MainActivity : Activity() {
             animate().alpha(1f).setDuration(110).start()
         }
     }
-
-    private fun tintedIcon(res: Int, color: Int): android.graphics.drawable.Drawable =
-        resources.getDrawable(res, theme).mutate().apply { setTint(color) }
-
-    private fun sizedIcon(res: Int, color: Int, sizeDp: Int): android.graphics.drawable.Drawable =
-        tintedIcon(res, color).apply { setBounds(0, 0, dp(sizeDp), dp(sizeDp)) }
-
-    /** Square tappable icon (no letters) with the same soft press feedback as the text buttons. */
-    private fun iconButton(res: Int, color: Int, sizeDp: Int = 38, onClick: () -> Unit): android.widget.ImageView =
-        android.widget.ImageView(this).apply {
-            setImageDrawable(tintedIcon(res, color))
-            setPadding(dp(9), dp(9), dp(9), dp(9))
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setOnClickListener {
-                onClick()
-                animate().cancel()
-                scaleX = 0.82f; scaleY = 0.82f
-                animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-            }
-        }
 
     private fun hairlineH(color: Int = colHairline): View = View(this).apply { setBackgroundColor(color) }
 
@@ -704,36 +672,6 @@ class MainActivity : Activity() {
         syncOverlays()
     }
 
-    private fun autoGfxPreset(): GfxPreset {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        return GraphicsConfig.autoPreset(am.isLowRamDevice, am.memoryClass, Runtime.getRuntime().availableProcessors())
-    }
-
-    /** First launch: pick settings that suit this phone. Later launches: restore what the player chose. */
-    private fun loadGraphics() {
-        val g = renderer.gfx
-        val saved = prefs.getString("gfx_preset", null)?.let { n -> GfxPreset.values().firstOrNull { it.name == n } }
-        if (saved == null) {
-            g.apply(GfxPreset.AUTO, autoGfxPreset())
-        } else {
-            g.preset = saved
-            g.shadows = prefs.getBoolean("gfx_shadows", true)
-            g.bloom = prefs.getBoolean("gfx_bloom", true)
-            g.resolution = prefs.getFloat("gfx_res", 1f).coerceIn(0.5f, 1f)
-            g.fpsCap = prefs.getInt("gfx_fps", 60)
-        }
-    }
-
-    /** Draws the 3D scene at a fraction of the screen size; Android scales it up while the HUD stays crisp. */
-    private fun applyRenderResolution() {
-        val w = glView.width
-        val h = glView.height
-        if (w <= 0 || h <= 0) { glView.post { applyRenderResolution() }; return }
-        val s = renderer.gfx.resolution
-        if (s >= 0.99f) glView.holder.setSizeFromLayout()
-        else glView.holder.setFixedSize((w * s).toInt().coerceAtLeast(320), (h * s).toInt().coerceAtLeast(180))
-    }
-
     private fun refreshDynamicLabels() {
         val fpsLabel = if (::renderer.isInitialized && renderer.firstPerson) "1P FPS" else "3P OTS"
         if (::camTogglePill.isInitialized) {
@@ -741,10 +679,11 @@ class MainActivity : Activity() {
             camTogglePill.setTextColor(if (renderer.firstPerson) colGold else colText)
         }
         if (::menuAudioBtn.isInitialized) {
-            menuAudioBtn.setImageDrawable(tintedIcon(if (sound.muted) R.drawable.ic_m_speaker_off else R.drawable.ic_m_speaker_on, if (sound.muted) colMuted else colGold))
+            menuAudioBtn.text = if (sound.muted) "SFX OFF" else "SFX ON"
+            menuAudioBtn.setTextColor(if (sound.muted) colMuted else colGold)
         }
         if (::menuViewBtn.isInitialized) {
-            menuViewBtn.setImageDrawable(tintedIcon(if (renderer.firstPerson) R.drawable.ic_m_eye else R.drawable.ic_m_person, if (renderer.firstPerson) colGold else colText))
+            menuViewBtn.text = fpsLabel
         }
         if (::menuModeValue.isInitialized) {
             menuModeValue.text = if (selectedGameMode == GameMode.TDM) "TEAM DEATHMATCH · 3V3 SQUAD" else "FREE FOR ALL · SOLO"
@@ -763,7 +702,7 @@ class MainActivity : Activity() {
             menuAbilitiesValue.text = "${selectedAbility.displayName} · ${selectedAbility.chargeSec.toInt()}S"
         }
         if (::menuCoinsBadge.isInitialized) {
-            menuCoinsBadge.text = "$playerCoins"
+            menuCoinsBadge.text = "$playerCoins C"
         }
         if (::menuRulesValue.isInitialized) {
             menuRulesValue.text = "${clockLabel()} TIMED · BOTS ${botSkillLabel()}"
@@ -799,15 +738,11 @@ class MainActivity : Activity() {
     private fun buildBorderlessLobby(): FrameLayout {
         val wrap = FrameLayout(this).apply { setBackgroundColor(colDarkInk); isClickable = true }
 
-        // Dark blurred copy fills the whole screen; the sharp picture sits on top at full height, so nothing is cropped.
-        wrap.addView(ImageView(this).apply {
-            setImageResource(R.drawable.menu_bg_fill)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }, FrameLayout.LayoutParams(-1, -1))
-        wrap.addView(ImageView(this).apply {
+        val bg = ImageView(this).apply {
             setImageResource(R.drawable.menu_bg_cod)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, FrameLayout.LayoutParams(-1, -1))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        wrap.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
         wrap.addView(View(this).apply {
             background = GradientDrawable(
@@ -827,7 +762,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(12))
         }
-        menuShell = shell
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -856,28 +790,36 @@ class MainActivity : Activity() {
         topLeft.addView(idCol)
 
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        menuCoinsBadge = cleanText("0", 12.5f, colGold, true).apply {
-            letterSpacing = 0.04f
-            setPadding(dp(8), dp(6), dp(10), dp(6))
-            compoundDrawablePadding = dp(6)
-            gravity = Gravity.CENTER_VERTICAL
-            setCompoundDrawablesRelative(sizedIcon(R.drawable.ic_m_coin, colGold, 20), null, null, null)
+        menuCoinsBadge = cleanText("0 C", 11.5f, colGold, true).apply {
+            letterSpacing = 0.06f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener {
                 abilitiesMenuOpen = true
                 syncOverlays()
             }
         }
-        menuViewBtn = iconButton(R.drawable.ic_m_eye, colGold) { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
-        menuAudioBtn = iconButton(R.drawable.ic_m_speaker_on, colGold) { sound.muted = !sound.muted; refreshDynamicLabels() }
-        val menuSettingsBtn = iconButton(R.drawable.ic_m_gear, colText) {
+        menuViewBtn = cleanText("1P FPS", 11f, colText, true).apply {
+            letterSpacing = 0.05f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { renderer.firstPerson = !renderer.firstPerson; refreshDynamicLabels() }
+        }
+        menuAudioBtn = cleanText("SFX ON", 11f, colGold, true).apply {
+            letterSpacing = 0.05f
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { sound.muted = !sound.muted; refreshDynamicLabels() }
+        }
+        val menuSettingsBtn = ghostButton("SETTINGS", 11f, colText, colGold) {
             settingsMenuOpen = true
             refreshDynamicLabels()
             syncOverlays()
         }
         topRight.addView(menuCoinsBadge)
-        topRight.addView(menuViewBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
-        topRight.addView(menuAudioBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
-        topRight.addView(menuSettingsBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
+        topRight.addView(cleanText("·", 11f, colMuted, false))
+        topRight.addView(menuViewBtn)
+        topRight.addView(cleanText("·", 11f, colMuted, false))
+        topRight.addView(menuAudioBtn)
+        topRight.addView(cleanText("·", 11f, colMuted, false).apply { setPadding(0, 0, dp(6), 0) })
+        topRight.addView(menuSettingsBtn, LinearLayout.LayoutParams(-2, -2))
 
         topBar.addView(topLeft, LinearLayout.LayoutParams(0, -2, 1f))
         topBar.addView(topRight, LinearLayout.LayoutParams(-2, -2))
@@ -890,7 +832,7 @@ class MainActivity : Activity() {
 
         menuLeftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        fun leftMenuItem(icon: Int, tag: String, value: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        fun leftMenuItem(tag: String, value: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(5), dp(12), dp(5))
@@ -901,31 +843,27 @@ class MainActivity : Activity() {
                     animate().alpha(1f).setDuration(110).start()
                 }
             }
-            val tagRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            tagRow.addView(android.widget.ImageView(this).apply { setImageDrawable(tintedIcon(icon, colGold)) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) })
-            tagRow.addView(cleanText(tag, 12.5f, colText, true).apply { letterSpacing = 0.08f })
-            item.addView(tagRow, LinearLayout.LayoutParams(-2, -2))
+            item.addView(cleanText(tag, 12.5f, colText, true).apply { letterSpacing = 0.08f })
             val valTv = cleanText(value, 9.5f, colMuted, false).apply {
                 letterSpacing = 0.03f
                 setPadding(0, dp(1), 0, 0)
             }
-            valTv.setPadding(dp(26), dp(1), 0, 0)
-            item.addView(valTv, LinearLayout.LayoutParams(-2, -2))
+            item.addView(valTv)
             return Pair(item, valTv)
         }
 
-        val (modeItem, modeVal) = leftMenuItem(R.drawable.ic_m_team, "MODE", "TEAM DEATHMATCH · 3V3 SQUAD") { cycleMode() }
-        val (mapItem, mapVal) = leftMenuItem(R.drawable.ic_m_map, "MAP", "${selectedArena.displayName} · ${selectedArena.subtitle}") { cycleArena() }
-        val (loadoutItem, loadoutVal) = leftMenuItem(R.drawable.ic_m_rifle, "LOADOUT", "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}") {
+        val (modeItem, modeVal) = leftMenuItem("MODE", "TEAM DEATHMATCH · 3V3 SQUAD") { cycleMode() }
+        val (mapItem, mapVal) = leftMenuItem("MAP", "${selectedArena.displayName} · ${selectedArena.subtitle}") { cycleArena() }
+        val (loadoutItem, loadoutVal) = leftMenuItem("LOADOUT", "${selectedPrimary.shortName} + ${WeaponType.PISTOL.shortName}") {
             loadoutMenuOpen = true
             loadoutRefresh?.invoke()
             syncOverlays()
         }
-        val (abilitiesItem, abilitiesVal) = leftMenuItem(R.drawable.ic_m_bolt, "ABILITIES", "${selectedAbility.displayName}") {
+        val (abilitiesItem, abilitiesVal) = leftMenuItem("ABILITIES", "${selectedAbility.displayName}") {
             abilitiesMenuOpen = true
             syncOverlays()
         }
-        val (rulesItem, rulesVal) = leftMenuItem(R.drawable.ic_m_clock, "MATCH LENGTH", "${clockLabel()} TIMED") { cycleRules() }
+        val (rulesItem, rulesVal) = leftMenuItem("MATCH LENGTH", "${clockLabel()} TIMED") { cycleRules() }
         menuModeValue = modeVal
         menuMapValue = mapVal
         menuLoadoutValue = loadoutVal
@@ -947,7 +885,7 @@ class MainActivity : Activity() {
             gravity = Gravity.END
         }
 
-        fun rightModeItem(icon: Int, title: String, sub: String, highlightGold: Boolean, onClick: () -> Unit): LinearLayout {
+        fun rightModeItem(title: String, sub: String, highlightGold: Boolean, onClick: () -> Unit): LinearLayout {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
@@ -961,22 +899,22 @@ class MainActivity : Activity() {
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(cleanText(title, 13.5f, if (highlightGold) colGold else colText, true).apply { letterSpacing = 0.08f })
-            row.addView(android.widget.ImageView(this).apply {
-                setImageDrawable(tintedIcon(icon, if (highlightGold) colGold else colText))
-            }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(8) })
+            row.addView(View(this).apply {
+                setBackgroundColor(if (highlightGold) colGold else Color.parseColor("#88FFFFFF"))
+            }, LinearLayout.LayoutParams(dp(3), dp(14)).apply { leftMargin = dp(8) })
             item.addView(row, LinearLayout.LayoutParams(-2, -2))
             item.addView(cleanText(sub, 8.5f, colMuted, false).apply {
                 letterSpacing = 0.04f
                 setPadding(0, dp(1), dp(11), 0)
-            }, LinearLayout.LayoutParams(-2, -2))
+            })
             return item
         }
 
-        menuRightCol.addView(rightModeItem(R.drawable.ic_m_host, "HOST LAN", "CREATE WI-FI ROOM", true) { openHostLanScreen() }, LinearLayout.LayoutParams(-2, -2))
+        menuRightCol.addView(rightModeItem("HOST LAN", "CREATE WI-FI ROOM", true) { openHostLanScreen() }, LinearLayout.LayoutParams(-2, -2))
         menuRightCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(125), dp(1)))
-        menuRightCol.addView(rightModeItem(R.drawable.ic_m_join, "JOIN LAN", "FIND NEARBY HOST", true) { openJoinLanScreen() }, LinearLayout.LayoutParams(-2, -2))
+        menuRightCol.addView(rightModeItem("JOIN LAN", "FIND NEARBY HOST", true) { openJoinLanScreen() }, LinearLayout.LayoutParams(-2, -2))
         menuRightCol.addView(hairlineH(), LinearLayout.LayoutParams(dp(125), dp(1)))
-        menuRightCol.addView(rightModeItem(R.drawable.ic_m_crosshair, "SKIRMISH", "OFFLINE BOTS", false) { launchOfflineMatch() }, LinearLayout.LayoutParams(-2, -2))
+        menuRightCol.addView(rightModeItem("SKIRMISH", "OFFLINE BOTS", false) { launchOfflineMatch() }, LinearLayout.LayoutParams(-2, -2))
 
         midRow.addView(menuLeftCol, LinearLayout.LayoutParams(-2, -2))
         midRow.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f))
@@ -992,11 +930,7 @@ class MainActivity : Activity() {
             10f, colMuted, true
         ).apply { letterSpacing = 0.06f }
 
-        val playTrigger = ghostButton("DEPLOY", 16f, colGold, colGold) { launchOfflineMatch() }.apply {
-            compoundDrawablePadding = dp(8)
-            setCompoundDrawablesRelative(null, null, sizedIcon(R.drawable.ic_m_play, colGold, 18), null)
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val playTrigger = ghostButton("DEPLOY ▸", 16f, colGold, colGold) { launchOfflineMatch() }
 
         menuBottomRow.addView(menuDeployMeta, LinearLayout.LayoutParams(0, -2, 1f))
         menuBottomRow.addView(playTrigger, LinearLayout.LayoutParams(-2, -2))
@@ -1113,18 +1047,6 @@ class MainActivity : Activity() {
             override var muted: Boolean
                 get() = sound.muted
                 set(value) { sound.muted = value; refreshDynamicLabels() }
-            override val gfx get() = renderer.gfx
-            override val autoGfxLabel: String get() = autoGfxPreset().label
-            override fun setGfxPreset(p: GfxPreset) {
-                renderer.gfx.apply(p, autoGfxPreset())
-                gfxChanged()
-            }
-            override fun gfxChanged() {
-                val g = renderer.gfx
-                prefs.edit().putString("gfx_preset", g.preset.name).putBoolean("gfx_shadows", g.shadows)
-                    .putBoolean("gfx_bloom", g.bloom).putFloat("gfx_res", g.resolution).putInt("gfx_fps", g.fpsCap).apply()
-                applyRenderResolution()
-            }
             override var sprintLockEnabled: Boolean
                 get() = hudView.sprintLockEnabled
                 set(value) {
@@ -1881,24 +1803,8 @@ class MainActivity : Activity() {
         wrap.animate().alpha(1f).setDuration(220).start()
     }
 
-    private fun applyCutoutInsets(l: Int, r: Int) {
-        for (v in listOf(loadoutOverlay, operatorOverlay, abilitiesOverlay, settingsOverlay, customizeOverlay, lanOverlay, ranksOverlay)) v.setPadding(l, 0, r, 0)
-        if (::menuShell.isInitialized) menuShell.setPadding(dp(24) + l, dp(12), dp(24) + r, dp(12))
-    }
-
-    /** Menus draw into the camera-notch area (no black strip); the match itself keeps the safe layout. */
-    private fun setMenuCutoutMode(menu: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT < 28 || menu == cutoutMenuMode) return
-        cutoutMenuMode = menu
-        val lp = window.attributes
-        lp.layoutInDisplayCutoutMode = if (menu) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-        window.attributes = lp
-    }
-
     private fun syncOverlays() {
         val activePhase = pendingTargetPhase ?: world.phase
-        setMenuCutoutMode(activePhase == MatchPhase.MENU)
         val showMain = activePhase == MatchPhase.MENU && !lanMenuOpen && !loadoutMenuOpen && !operatorMenuOpen && !abilitiesMenuOpen && !settingsMenuOpen && !customizeHudOpen && !ranksMenuOpen
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
@@ -1958,15 +1864,24 @@ class MainActivity : Activity() {
     }
 
     private fun hideSystemUi() {
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -2045,6 +1960,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        hideSystemUi()
         glView.onResume()
     }
 

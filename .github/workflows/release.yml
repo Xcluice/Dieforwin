@@ -48,9 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.22.2
-          name: Dieforwin v1.22.2 — Menu Picture and Label Fixes
+          tag_name: v1.18.3
+          name: Dieforwin v1.18.3 — Low-Latency LAN & True Fullscreen
           body: |
-            - Fixed menu labels being cut off (TEAM DE..., NUKE...)
-            - Menu picture: nothing cropped any more, sharper (2x), calmer less-orange colours, corner watermark removed, fills the camera-notch strip
+            - Fixed LAN lag & ping spikes: added a 50 Hz UDP fast-path for live movement/snapshots (eliminating TCP head-of-line blocking), replaced the 24-frame TCP backlog queue with latest-only delivery, acquired Android low-latency WifiLock, and added live RTT ping display
+            - Fixed status bar showing in-game: upgraded immersive mode to Android 11+ WindowInsetsController, enabled display cutout shortEdges mode for punch-hole/notch screens, and re-applied fullscreen on resume
           files: Dieforwin-release.apk

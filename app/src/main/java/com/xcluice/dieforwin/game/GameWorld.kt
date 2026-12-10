@@ -377,6 +377,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var preferredPrimary: WeaponType = WeaponType.RIFLE
     @Volatile var lanLobbyHumans: Int = 1
     @Volatile private var netFireFlag = false
+    @Volatile var netFireYaw = 0f
+    @Volatile var netFirePitch = 0f
     @Volatile private var netMeleeFlag = false
     @Volatile private var netGrenadeFlag = false
     @Volatile private var netReloadFlag = false
@@ -538,15 +540,32 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     fun restartLanHostMatch(hostName: String, botCount: Int, diff: Difficulty, durationSec: Int = 180) {
+        drainNetwork()
         isLanClientMode = false
         isLanHostMode = true
         difficulty = diff
         matchDurationSec = durationSec.coerceAtLeast(60).toFloat()
         input.clearAll()
+        remoteLastNs.clear()
         val existingHumans = soldiers.filter { it.isRemoteHuman }
         val next = buildBaseRoster(hostName, botCount)
+        if (gameMode == GameMode.TDM && botCount == 0) {
+            // 1v1 / PvP TDM with 0 bots: split humans evenly across Alpha (0) and Bravo (1) so they can fight!
+            existingHumans.forEachIndexed { idx, h ->
+                val tm = if (idx % 2 == 0) 1 else 0
+                h.team = tm
+                val (r, g, b) = teamTint(tm, h.id)
+                h.tintR = r; h.tintG = g; h.tintB = b
+            }
+        } else if (gameMode == GameMode.TDM) {
+            for (h in existingHumans) {
+                h.team = 0
+                val (r, g, b) = teamTint(0, h.id)
+                h.tintR = r; h.tintG = g; h.tintB = b
+            }
+        }
         next.addAll(existingHumans)
-        if (gameMode == GameMode.TDM) {
+        if (gameMode == GameMode.TDM && botCount > 0) {
             // Humans already fill Alpha seats, so friendly bots give them up (Alpha holds three).
             while (next.count { it.team == 0 } > ALPHA_SEATS) {
                 val extra = next.lastOrNull { !it.isPlayer && !it.isRemoteHuman && it.team == 0 } ?: break
@@ -696,12 +715,19 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (soldiers.any { it.id == remoteId }) return
         val safePrimary = if (primary == WeaponType.PISTOL) WeaponType.RIFLE else primary
         val isTdm = gameMode == GameMode.TDM
-        if (isTdm) {
-            // Jetstrike-style: a joining human takes an Alpha seat from a friendly bot if one exists.
-            val friendlyBot = soldiers.firstOrNull { !it.isPlayer && !it.isRemoteHuman && it.team == 0 }
-            if (friendlyBot != null) soldiers.remove(friendlyBot)
+        val hasBots = soldiers.any { !it.isPlayer && !it.isRemoteHuman }
+        val assignedTeam = if (isTdm && !hasBots) {
+            val alphaCount = soldiers.count { it.team == 0 }
+            val bravoCount = soldiers.count { it.team == 1 }
+            if (bravoCount < alphaCount) 1 else 0
+        } else {
+            if (isTdm) {
+                val friendlyBot = soldiers.firstOrNull { !it.isPlayer && !it.isRemoteHuman && it.team == 0 }
+                if (friendlyBot != null) soldiers.remove(friendlyBot)
+            }
+            0
         }
-        val (r, g, b) = if (isTdm) teamTint(0, remoteId) else Triple(0.60f, 0.52f, 0.24f)
+        val (r, g, b) = if (isTdm) teamTint(assignedTeam, remoteId) else Triple(0.60f, 0.52f, 0.24f)
         val s = SoldierEntity(
             id = remoteId,
             name = name,
@@ -711,7 +737,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             tintG = g,
             tintB = b,
             chosenPrimary = safePrimary,
-            team = 0
+            team = assignedTeam
         )
         respawnSoldier(s)
         soldiers.add(s)
@@ -760,12 +786,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         val dt = ((now - (remoteLastNs[remoteId] ?: (now - 25_000_000L))) / 1_000_000_000f).coerceIn(0.016f, 0.5f)
         remoteLastNs[remoteId] = now
 
-        val lim = (map.halfSize - 0.5f).coerceAtLeast(10f)
-        var tx = x.coerceIn(-lim, lim)
+        val limX = (map.halfSize - 0.5f).coerceAtLeast(10f)
+        val limZ = (map.halfSizeZ - 0.5f).coerceAtLeast(10f)
+        var tx = x.coerceIn(-limX, limX)
         var ty = y.coerceIn(-3f, 10f)
-        var tz = z.coerceIn(-lim, lim)
+        var tz = z.coerceIn(-limZ, limZ)
         var dx = tx - s.pos.x
         var dz = tz - s.pos.z
+        // Ignore stale in-flight client positions right after a host respawn so the player doesn't rubber-band back to death spot.
+        if (s.spawnProtectTimer > 1.55f && (dx * dx + dz * dz) > 12.25f) {
+            return
+        }
         // Generous cap so sliding, Overdrive, and Blink Dash never rubber-band over Wi-Fi jitter
         // while still preventing single-tick teleports.
         val maxHoriz = 16f * dt + 0.9f
@@ -1127,8 +1158,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     /** How far a point lies towards a team's home end of the arena (negative = enemy half). */
     fun teamSide(point: Vec3, team: Int): Float {
-        // All arenas are laid out north to south.
-        val towardsBravo = -point.z
+        // Nuketown is laid out West (Alpha) to East (Bravo); Outpost is North to South.
+        val towardsBravo = if (map.arenaType == ArenaType.NUKETOWN) point.x else -point.z
         return if (team == 0) -towardsBravo else towardsBravo
     }
 
@@ -1601,6 +1632,8 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     p.muzzleFlash = 1.0f
                     p.revealTimer = 1.6f
                     ammoSyncHoldoff = 0.22f
+                    netFireYaw = p.yaw
+                    netFirePitch = p.pitch
                     netFireFlag = true
                     onClientNetAction?.invoke()
                     pRecoil(p, w.recoilPitch)

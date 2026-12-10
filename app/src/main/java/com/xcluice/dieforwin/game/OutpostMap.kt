@@ -404,33 +404,42 @@ class OutpostMap {
      * Open front & rear doorways, shootable side windows, and solid roof/lower hull.
      */
     private fun nkWalkableBus(cx: Float, cz: Float) {
-        val hw = 1.35f
-        val hl = 4.6f
+        val hw = 1.35f // X half-width (2.7m wide -> 2.3m interior aisle)
+        val hl = 4.6f  // Z half-length (9.2m long)
         val yr = 0.86f; val yg = 0.62f; val yb = 0.07f
         val wt = 0.16f
 
+        // Chassis / walkable floor (step height 0.32m so players walk right in)
         nk(cx - hw, 0.0f, cz - hl, cx + hw, 0.32f, cz + hl, Surface.STEEL_DECK, 0.20f, 0.20f, 0.21f, true, "floor")
+        // Lower side walls below windows (0.32..1.28)
         nk(cx - hw, 0.32f, cz - hl, cx - hw + wt, 1.28f, cz + hl, Surface.VEHICLE_PAINT, yr, yg, yb)
         nk(cx + hw - wt, 0.32f, cz - hl, cx + hw, 1.28f, cz + hl, Surface.VEHICLE_PAINT, yr, yg, yb)
+        // Black rub-rails along both flanks
         nk(cx - hw - 0.02f, 0.96f, cz - hl, cx - hw, 1.08f, cz + hl, Surface.PLAIN, 0.06f, 0.06f, 0.06f, false)
         nk(cx + hw, 0.96f, cz - hl, cx + hw + 0.02f, 1.08f, cz + hl, Surface.PLAIN, 0.06f, 0.06f, 0.06f, false)
+        // Upper roof slab (2.42..2.70) — full headroom (2.10m inside)
         nk(cx - hw, 2.42f, cz - hl, cx + hw, 2.70f, cz + hl, Surface.VEHICLE_PAINT, yr * 0.96f, yg * 0.96f, yb, true, "roof")
         nk(cx - hw + 0.12f, 2.70f, cz - hl + 0.2f, cx + hw - 0.12f, 2.80f, cz + hl - 0.2f, Surface.VEHICLE_PAINT, yr * 0.92f, yg * 0.92f, yb, false)
+        // Side window pillars (shoot cleanly between them!)
         for (pz in floatArrayOf(-4.5f, -2.7f, -0.9f, 0.9f, 2.7f, 4.4f)) {
             nk(cx - hw, 1.28f, cz + pz - 0.08f, cx - hw + wt, 2.42f, cz + pz + 0.08f, Surface.VEHICLE_PAINT, yr, yg, yb)
             nk(cx + hw - wt, 1.28f, cz + pz - 0.08f, cx + hw, 2.42f, cz + pz + 0.08f, Surface.VEHICLE_PAINT, yr, yg, yb)
         }
+        // Front (-Z) and Rear (+Z) end walls with wide walkable center doors (1.46m wide: -0.73..+0.73)
         for (ez in floatArrayOf(cz - hl, cz + hl - wt)) {
             nk(cx - hw, 0.32f, ez, cx - 0.73f, 2.42f, ez + wt, Surface.VEHICLE_PAINT, yr, yg, yb)
             nk(cx + 0.73f, 0.32f, ez, cx + hw, 2.42f, ez + wt, Surface.VEHICLE_PAINT, yr, yg, yb)
         }
+        // Engine nose hood sticking out at North (-Z) side corner (offset so door stays wide open)
         nk(cx - hw, 0.32f, cz - hl - 0.95f, cx - 0.65f, 1.32f, cz - hl, Surface.VEHICLE_PAINT, yr * 0.95f, yg * 0.95f, yb)
+        // Wheels (visual, flush with outer hull)
         for (side in floatArrayOf(-1f, 1f)) {
             val wx0 = if (side < 0f) cx - hw - 0.12f else cx + hw - 0.10f
             for (wz in floatArrayOf(cz - 3.0f, cz + 3.0f)) {
                 nk(wx0, 0f, wz - 0.44f, wx0 + 0.22f, 0.88f, wz + 0.44f, Surface.PLAIN, 0.05f, 0.05f, 0.055f, false)
             }
         }
+        // Low interior bench seats along one side (low cover, aisle remains wide)
         for (sz in floatArrayOf(-2.5f, 0.0f, 2.5f)) {
             nk(cx - hw + wt, 0.32f, cz + sz - 0.35f, cx - hw + wt + 0.50f, 0.95f, cz + sz + 0.35f, Surface.PLAIN, 0.28f, 0.24f, 0.20f)
         }
@@ -444,20 +453,28 @@ class OutpostMap {
         val hw = 1.35f
         val hl = 4.2f
         val wt = 0.16f
+        // Trailer floor (y = 0..0.40) — steppable from the open rear
         nk(cx - hw, 0.0f, cz - hl + 1.8f, cx + hw, 0.40f, cz + hl, Surface.WOOD, 0.36f, 0.26f, 0.18f, true, "floor")
+        // Rear loading ramp at +Z
         addWalkableRamp(Ramp(cx - hw + 0.2f, cx + hw - 0.2f, cz + hl, cz + hl + 1.2f, 0.40f, 0f, 1), 0f, 0.42f, 0.43f, 0.44f, Surface.STEEL_DECK)
+        // Left & right trailer walls (white/red livery) with side mid-opening on the bus-facing side (-X)
         nk(cx - hw, 0.40f, cz - hl + 1.8f, cx - hw + wt, 2.75f, cz - 0.4f, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
         nk(cx - hw, 0.40f, cz + 1.4f, cx - hw + wt, 2.75f, cz + hl, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
         nk(cx - hw, 2.35f, cz - 0.4f, cx - hw + wt, 2.75f, cz + 1.4f, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        // East (+X) solid trailer wall
         nk(cx + hw - wt, 0.40f, cz - hl + 1.8f, cx + hw, 2.75f, cz + hl, Surface.CONTAINER, 0.84f, 0.84f, 0.82f)
+        // Red horizontal stripe along trailer flanks
         nk(cx - hw - 0.02f, 1.35f, cz - hl + 1.8f, cx - hw, 1.72f, cz - 0.4f, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
         nk(cx - hw - 0.02f, 1.35f, cz + 1.4f, cx - hw, 1.72f, cz + hl, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
         nk(cx + hw, 1.35f, cz - hl + 1.8f, cx + hw + 0.02f, 1.72f, cz + hl, Surface.VEHICLE_PAINT, 0.68f, 0.12f, 0.10f, false)
+        // Front bulkhead of trailer + roof
         nk(cx - hw, 0.40f, cz - hl + 1.8f, cx + hw, 2.75f, cz - hl + 1.98f, Surface.CONTAINER, 0.80f, 0.80f, 0.78f)
         nk(cx - hw, 2.75f, cz - hl + 1.8f, cx + hw, 2.95f, cz + hl, Surface.STEEL_DECK, 0.76f, 0.76f, 0.75f, true, "roof")
+        // Front red truck cab (-Z)
         nk(cx - 1.15f, 0.35f, cz - hl, cx + 1.15f, 2.25f, cz - hl + 1.65f, Surface.VEHICLE_PAINT, 0.66f, 0.14f, 0.11f)
         nk(cx - 1.05f, 1.40f, cz - hl - 0.03f, cx + 1.05f, 2.05f, cz - hl + 0.02f, Surface.GLASS, 0.18f, 0.24f, 0.28f, false)
         nk(cx - 1.10f, 0.35f, cz - hl - 0.85f, cx + 1.10f, 1.25f, cz - hl, Surface.VEHICLE_PAINT, 0.62f, 0.13f, 0.10f)
+        // Wheels
         for (side in floatArrayOf(-1f, 1f)) {
             val wx0 = if (side < 0f) cx - hw - 0.10f else cx + hw - 0.12f
             for (wz in floatArrayOf(cz - hl + 0.4f, cz + hl - 1.2f)) {
@@ -519,15 +536,25 @@ class OutpostMap {
         nk(x0 - 0.25f, 2.5f, z0 - 0.25f, x1 + 0.25f, 2.68f, z1 + 0.25f, Surface.ROOF_SHINGLE, 0.20f, 0.19f, 0.19f, true, "roof")
     }
 
+    /**
+     * Exact Call of Duty Nuketown layout:
+     * - Two opposing 2-story suburban houses (West Mint-Green House & East Yellow House) with rotational symmetry
+     * - Attached open garages, interior staircases, 2nd-floor sniper windows & front balconies overlooking mid
+     * - Center cul-de-sac street with walkable Yellow School Bus + walkable Red/White Moving Truck forming Mid B-lane
+     * - Side lanes with 1950s sedans (split colliders so you can shoot over the hood), Welcome sign, and fenced backyards
+     */
     private fun buildNuketownArena() {
         halfSize = 26f
         halfSizeZ = 17.5f
 
+        // Ground collider + desert surround
         addCollider(-26f, -1f, -17.5f, 26f, 0f, 17.5f, "floor")
         nk(-95f, -1f, -95f, 95f, -0.02f, 95f, Surface.DIRT, 0.42f, 0.36f, 0.28f, false)
+        // Green suburban lawns across West and East yards
         nk(-25.9f, 0f, -17.4f, -6.4f, 0.015f, 17.4f, Surface.GRASS, 0.26f, 0.34f, 0.17f, false)
         nk(6.4f, 0f, -17.4f, 25.9f, 0.015f, 17.4f, Surface.GRASS, 0.26f, 0.34f, 0.17f, false)
 
+        // Distant Nevada test-site desert mesas
         for (mm in listOf(
             listOf(-65f, -72f, 28f, 8f, 15f), listOf(38f, -76f, 36f, 8f, 20f),
             listOf(78f, 12f, 8f, 30f, 16f), listOf(-78f, 18f, 8f, 26f, 13f),
@@ -536,22 +563,27 @@ class OutpostMap {
             nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.DIRT, 0.52f, 0.38f, 0.27f, false)
         }
 
+        // Center cul-de-sac asphalt road running North-South (x in -5.2..+5.2)
         nk(-5.2f, 0f, -17.4f, 5.2f, 0.03f, 17.4f, Surface.ASPHALT, 0.17f, 0.17f, 0.18f, false)
         for (i in -7..7) {
             nk(-0.07f, 0.03f, i * 2.1f - 0.5f, 0.07f, 0.04f, i * 2.1f + 0.5f, Surface.PLAIN, 0.80f, 0.68f, 0.22f, false)
         }
+        // Concrete sidewalks flanking both sides of the street (x = ±5.2..±6.5)
         for (side in floatArrayOf(-1f, 1f)) {
             val a = side * 5.2f; val b = side * 6.5f
             nk(min(a, b), 0f, -17.4f, max(a, b), 0.06f, 17.4f, Surface.CONCRETE_SLAB, 0.56f, 0.55f, 0.52f, false)
         }
+        // Concrete driveways into the two garages
         nk(-8.0f, 0f, 3.8f, -5.2f, 0.05f, 9.2f, Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
         nk(5.2f, 0f, -9.2f, 8.0f, 0.05f, -3.8f, Surface.CONCRETE_SLAB, 0.52f, 0.51f, 0.48f, false)
 
+        // Tall perimeter privacy fence enclosing the entire Nuketown lot (x = ±26, z = ±17.5)
         val fr = 0.48f; val fg = 0.35f; val fb = 0.22f
         nk(-26.4f, -1f, -17.9f, 26.4f, 3.6f, -17.5f, Surface.WOOD, fr, fg, fb)
         nk(-26.4f, -1f, 17.5f, 26.4f, 3.6f, 17.9f, Surface.WOOD, fr, fg, fb)
         nk(-26.4f, -1f, -17.5f, -26.0f, 3.6f, 17.5f, Surface.WOOD, fr, fg, fb)
         nk(26.0f, -1f, -17.5f, 26.4f, 3.6f, 17.5f, Surface.WOOD, fr, fg, fb)
+        // Brick fence piers (flush with fence, solid colliders)
         var px = -26f
         while (px <= 26.1f) {
             nk(px - 0.26f, 0f, -17.85f, px + 0.26f, 3.85f, -17.35f, Surface.BRICK, 0.52f, 0.27f, 0.20f)
@@ -559,11 +591,17 @@ class OutpostMap {
             px += 6.5f
         }
 
+        // Helper to build one authentic 2-story COD Nuketown House + Attached Garage with rotational symmetry!
+        // side = -1 -> West Mint-Green House (front faces +X, garage on +Z side)
+        // side = +1 -> East Yellow House (front faces -X, garage on -Z side)
         fun buildCodHouse(
             side: Float,
             wallSurf: Int, r: Float, g: Float, b: Float,
             roofR: Float, roofG: Float, roofB: Float
         ) {
+            // Map local coordinates (lx, lz) into world coordinates:
+            // lx: 0 = front wall facing mid-street (at x = side * 8.0), +8.0 = back wall (at x = side * 16.0)
+            // lz: -5.0..+5.0 = main house width (10m), +5.0..+10.2 = attached garage (5.2m wide)
             val frontX = side * 8.0f
             fun wx(lx: Float) = frontX + side * lx
             fun wz(lz: Float) = -side * lz
@@ -581,9 +619,15 @@ class OutpostMap {
             val f2Base = 3.10f
             val f2Top = 6.00f
 
+            // Ground floor interior (living room wood + kitchen checker tile)
             hbox(0.16f, 0f, -4.84f, 7.84f, 0.03f, 0.2f, Surface.WOOD, 0.46f, 0.31f, 0.19f, false)
             hbox(0.16f, 0f, 0.2f, 7.84f, 0.03f, 4.84f, Surface.CHECKER_TILE, 0.78f, 0.78f, 0.75f, false)
 
+            // === GROUND FLOOR WALLS (y = 0..3.10) ===
+            // Front wall (lx = 0) facing mid-street:
+            //   Front door at lz in [-1.2, +0.4] (1.6m wide, 2.35m tall)
+            //   Wide front bay window at lz in [-4.0, -2.0] (sill 1.0, top 2.25)
+            //   Kitchen front window at lz in [+1.8, +3.6] (sill 1.0, top 2.25)
             hbox(-t, 0f, -5.0f, t, f1H, -4.0f, wallSurf, r, g, b)
             hbox(-t, 0f, -4.0f, t, 1.0f, -2.0f, wallSurf, r, g, b)
             hbox(-t, 2.25f, -4.0f, t, f1H, -2.0f, wallSurf, r, g, b)
@@ -594,6 +638,9 @@ class OutpostMap {
             hbox(-t, 2.25f, 1.8f, t, f1H, 3.6f, wallSurf, r, g, b)
             hbox(-t, 0f, 3.6f, t, f1H, 5.0f, wallSurf, r, g, b)
 
+            // Back wall (lx = 8.0) facing backyard spawn:
+            //   Back door at lz in [-0.6, +1.0] (1.6m wide, 2.35m tall)
+            //   Back window at lz in [-4.0, -2.2]
             hbox(8f - t, 0f, -5.0f, 8f + t, f1H, -4.0f, wallSurf, r, g, b)
             hbox(8f - t, 0f, -4.0f, 8f + t, 1.0f, -2.2f, wallSurf, r, g, b)
             hbox(8f - t, 2.25f, -4.0f, 8f + t, f1H, -2.2f, wallSurf, r, g, b)
@@ -601,29 +648,43 @@ class OutpostMap {
             hbox(8f - t, 2.35f, -0.6f, 8f + t, f1H, 1.0f, wallSurf, r, g, b)
             hbox(8f - t, 0f, 1.0f, 8f + t, f1H, 5.0f, wallSurf, r, g, b)
 
+            // Outer side wall (lz = -5.0) facing the car side-lane:
+            //   Side window at lx in [2.6, 4.8]
             hbox(0f, 0f, -5f - t, 2.6f, f1H, -5f + t, wallSurf, r, g, b)
             hbox(2.6f, 0f, -5f - t, 4.8f, 1.0f, -5f + t, wallSurf, r, g, b)
             hbox(2.6f, 2.25f, -5f - t, 4.8f, f1H, -5f + t, wallSurf, r, g, b)
             hbox(4.8f, 0f, -5f - t, 8.0f, f1H, -5f + t, wallSurf, r, g, b)
 
+            // Shared house-to-garage wall (lz = +5.0) with interior doorway at lx in [4.2, 5.8]
             hbox(0f, 0f, 5f - t, 4.2f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
             hbox(4.2f, 2.35f, 5f - t, 5.8f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
             hbox(5.8f, 0f, 5f - t, 8.0f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
 
+            // Kitchen island / counter cover inside ground floor
             hbox(1.8f, 0f, 2.2f, 3.8f, 0.95f, 3.0f, Surface.WOOD, 0.60f, 0.58f, 0.52f)
+            // Living room couch cover
             hbox(1.2f, 0f, -4.5f, 3.4f, 0.85f, -3.6f, Surface.PLAIN, 0.26f, 0.30f, 0.38f)
 
+            // === ATTACHED GARAGE (lz in +5.0..+10.2, lx in 0..8.0) ===
+            // Concrete garage floor
             hbox(0.1f, 0f, 5.1f, 7.9f, 0.04f, 10.1f, Surface.CONCRETE_SLAB, 0.48f, 0.48f, 0.46f, false)
+            // Open front garage bay (lx = 0): side jambs + top header
             hbox(-t, 0f, 5.0f, t, f1H, 5.7f, wallSurf, r, g, b)
             hbox(-t, 0f, 9.5f, t, f1H, 10.2f, wallSurf, r, g, b)
             hbox(-t, 2.45f, 5.7f, t, f1H, 9.5f, wallSurf, r, g, b)
+            // Garage outer wall (lz = +10.2)
             hbox(0f, 0f, 10.2f - t, 8.0f, f1H, 10.2f + t, wallSurf, r, g, b)
+            // Garage back wall (lx = 8.0) with wide back doorway into backyard (lz in [6.8, 8.4])
             hbox(8f - t, 0f, 5.0f, 8f + t, f1H, 6.8f, wallSurf, r, g, b)
             hbox(8f - t, 2.35f, 6.8f, 8f + t, f1H, 8.4f, wallSurf, r, g, b)
             hbox(8f - t, 0f, 8.4f, 8f + t, f1H, 10.2f, wallSurf, r, g, b)
+            // Garage roof slab
             hbox(-0.25f, f1H, 4.9f, 8.25f, f1H + 0.30f, 10.45f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
+            // Garage workbench cover
             hbox(1.6f, 0f, 9.1f, 4.6f, 0.95f, 9.95f, Surface.WOOD, 0.42f, 0.30f, 0.20f)
 
+            // === INTERIOR STAIRCASE (along back-south corner: lx in [5.4, 7.6], lz going from +4.4 to -1.4) ===
+            // Smooth walkable ramp rising from y=0 at lz=+4.4 up to y=3.10 at lz=-1.4 (5.8m run, 2.2m wide)
             val rx0 = min(wx(5.4f), wx(7.6f)); val rx1 = max(wx(5.4f), wx(7.6f))
             val rzStart = wz(4.4f); val rzEnd = wz(-1.4f)
             val rampZ0 = min(rzStart, rzEnd); val rampZ1 = max(rzStart, rzEnd)
@@ -631,18 +692,29 @@ class OutpostMap {
             val yAtZ1 = if (rzStart < rzEnd) f2Base else 0f
             addWalkableRamp(Ramp(rx0, rx1, rampZ0, rampZ1, yAtZ0, yAtZ1, 1), 0f, 0.46f, 0.32f, 0.20f, Surface.WOOD)
 
+            // === SECOND FLOOR SLAB (y = 2.86..3.10) WITH STAIRWELL CUTOUT ===
+            // Front portion (lx in 0..5.4, full width lz in -5.0..+5.0)
             hbox(0f, 2.86f, -5.0f, 5.4f, f2Base, 5.0f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
+            // Back-north landing at top of stairs (lx in 5.4..8.0, lz in -5.0..-1.4)
             hbox(5.4f, 2.86f, -5.0f, 8.0f, f2Base, -1.4f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
+            // Low stair safety railing along inner stairwell edge (lx = 5.25..5.4, lz in -1.2..+4.4)
             hbox(5.22f, f2Base, -1.0f, 5.42f, f2Base + 1.0f, 4.4f, Surface.WOOD, 0.38f, 0.25f, 0.16f)
 
+            // === ICONIC FRONT BALCONY (sticking out over front porch: lx in [-2.2, 0.0], lz in [-4.8, +4.8]) ===
             hbox(-2.2f, 2.86f, -4.8f, 0.0f, f2Base, 4.8f, Surface.WOOD, 0.48f, 0.34f, 0.22f, true, "floor")
+            // Balcony waist-high railing (head-glitch cover overlooking mid-street!)
             hbox(-2.2f, f2Base, -4.8f, -2.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
             hbox(-2.2f, f2Base, -4.8f, 0.0f, f2Base + 1.05f, -4.6f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
             hbox(-2.2f, f2Base, 4.6f, 0.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
+            // Balcony support posts down to ground (solid colliders)
             for (pz in floatArrayOf(-4.65f, -1.6f, 1.6f, 4.65f)) {
                 hbox(-2.15f, 0f, pz - 0.10f, -1.95f, 2.86f, pz + 0.10f, Surface.PLAIN, 0.86f, 0.85f, 0.82f)
             }
 
+            // === SECOND FLOOR WALLS (y = 3.10..6.00) ===
+            // Front wall (lx = 0) with:
+            //   - Iconic wide SNIPER WINDOW at lz in [-3.4, -0.6] (2.8m wide, sill 4.10, top 5.45)
+            //   - Walkable BALCONY DOOR at lz in [+1.2, +2.8] (1.6m wide, 2.35m tall)
             hbox(-t, f2Base, -5.0f, t, f2Top, -3.4f, wallSurf, r, g, b)
             hbox(-t, f2Base, -3.4f, t, f2Base + 1.0f, -0.6f, wallSurf, r, g, b)
             hbox(-t, f2Base + 2.35f, -3.4f, t, f2Top, -0.6f, wallSurf, r, g, b)
@@ -650,16 +722,20 @@ class OutpostMap {
             hbox(-t, f2Base + 2.35f, 1.2f, t, f2Top, 2.8f, wallSurf, r, g, b)
             hbox(-t, f2Base, 2.8f, t, f2Top, 5.0f, wallSurf, r, g, b)
 
+            // Back wall (lx = 8.0) with sniper window overlooking backyard at lz in [-3.6, -1.6]
             hbox(8f - t, f2Base, -5.0f, 8f + t, f2Top, -3.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base, -3.6f, 8f + t, f2Base + 1.0f, -1.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base + 2.35f, -3.6f, 8f + t, f2Top, -1.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base, -1.6f, 8f + t, f2Top, 5.0f, wallSurf, r, g, b)
 
+            // Side walls (lz = -5.0 and lz = +5.0)
             hbox(0f, f2Base, -5f - t, 8.0f, f2Top, -5f + t, wallSurf, r, g, b)
             hbox(0f, f2Base, 5f - t, 8.0f, f2Top, 5f + t, wallSurf, r, g, b)
 
+            // Bedroom low cover (bed) on 2nd floor
             hbox(2.0f, f2Base, 2.8f, 4.4f, f2Base + 0.65f, 4.7f, Surface.PLAIN, 0.56f, 0.54f, 0.50f)
 
+            // === PITCHED ROOF ABOVE 2ND FLOOR (y = 6.00..8.20) ===
             hbox(-0.5f, f2Top, -5.4f, 8.5f, f2Top + 0.30f, 5.4f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
             val rMinX = min(wx(-0.6f), wx(8.6f)); val rMaxX = max(wx(-0.6f), wx(8.6f))
             val rMidX = (rMinX + rMaxX) * 0.5f
@@ -668,39 +744,52 @@ class OutpostMap {
             batch.addRamp(Ramp(rMinX, rMidX, rMinZ, rMaxZ, f2Top, f2Top + 2.2f, 0), f2Top, roofR, roofG, roofB)
             batch.addRamp(Ramp(rMidX, rMaxX, rMinZ, rMaxZ, f2Top + 2.2f, f2Top, 0), f2Top, roofR, roofG, roofB)
             batch.surface = Surface.PLAIN
+            // Brick chimney
             hbox(3.4f, f2Top, -4.6f, 4.5f, f2Top + 3.0f, -3.5f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
         }
 
+        // West House: Classic Nuketown Mint-Green/Teal Siding + dark slate roof
         buildCodHouse(-1f, Surface.SIDING, 0.52f, 0.72f, 0.64f, 0.22f, 0.23f, 0.25f)
+        // East House: Classic Nuketown Yellow Clapboard Siding + brown shingle roof
         buildCodHouse(+1f, Surface.SIDING, 0.86f, 0.75f, 0.36f, 0.28f, 0.22f, 0.19f)
 
+        // === CENTER STREET: ICONIC WALKABLE YELLOW SCHOOL BUS + MOVING TRUCK ===
         nkWalkableBus(-2.1f, -0.8f)
         nkMovingTruck(2.2f, 0.8f)
 
-        nkCar(-2.0f, -11.8f, true, 0.24f, 0.52f, 0.56f)
-        nkCar(2.0f, 11.8f, true, 0.72f, 0.22f, 0.18f)
-        nkCar(-19.5f, 11.5f, false, 0.76f, 0.70f, 0.52f)
-        nkCar(19.5f, -11.5f, false, 0.28f, 0.34f, 0.42f)
+        // Side-lane 1950s sedans (split colliders so bullets fly cleanly over hood & trunk!)
+        nkCar(-2.0f, -11.8f, true, 0.24f, 0.52f, 0.56f)   // North turquoise sedan
+        nkCar(2.0f, 11.8f, true, 0.72f, 0.22f, 0.18f)    // South red sedan
+        // Backyard/driveway parked cars
+        nkCar(-19.5f, 11.5f, false, 0.76f, 0.70f, 0.52f) // West backyard cream sedan
+        nkCar(19.5f, -11.5f, false, 0.28f, 0.34f, 0.42f) // East backyard blue-grey sedan
 
+        // Iconic "WELCOME TO NUKETOWN" Population Sign at North Cul-de-sac edge
         nk(-1.55f, 0f, -15.6f, -1.35f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
         nk(1.35f, 0f, -15.6f, 1.55f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
         nk(-1.75f, 1.85f, -15.65f, 1.75f, 3.45f, -15.35f, Surface.CONCRETE_WALL, 0.82f, 0.78f, 0.66f)
         nk(-1.60f, 2.00f, -15.35f, 1.60f, 3.30f, -15.31f, Surface.VEHICLE_PAINT, 0.18f, 0.38f, 0.54f, false)
 
+        // Low mid-street concrete planters / sandbag cover near street ends
         nk(-1.8f, 0f, 14.5f, 1.8f, 0.95f, 15.1f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
 
+        // Side-lane picket fences & hedges (classic Nuketown flank dividers)
         nkPicket(-15.5f, -11.5f, -8.5f, -11.5f)
         nkPicket(8.5f, 11.5f, 15.5f, 11.5f)
         nkHedge(-7.5f, -7.2f, -6.7f, -5.2f)
         nkHedge(6.7f, 5.2f, 7.5f, 7.2f)
 
+        // Backyard sheds, BBQ grills, sandboxes, and tactical crates (West & East spawns)
         nkShed(-24.8f, -15.8f, -21.4f, -12.4f)
         nkShed(21.4f, 12.4f, 24.8f, 15.8f)
+        // Classic backyard brick BBQ / patio wall cover
         nk(-20.5f, 0f, -3.5f, -19.6f, 1.15f, -0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
         nk(19.6f, 0f, 0.5f, 20.5f, 1.15f, 3.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
+        // Backyard wooden sandboxes / low cover
         nk(-22.5f, 0f, 4.0f, -19.8f, 0.55f, 6.7f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
         nk(19.8f, 0f, -6.7f, 22.5f, 0.55f, -4.0f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
 
+        // Street lamps & trees
         nkLamp(-5.6f, -8.5f); nkLamp(5.6f, 8.5f)
         nkLamp(-5.6f, 12.5f); nkLamp(5.6f, -12.5f)
         for ((tx, tz) in listOf(
@@ -711,9 +800,11 @@ class OutpostMap {
             nkTree(tx, tz)
         }
 
+        // Tactical crates in backyards & side lanes
         addCrate(-18.2f, 0f, -8.5f, 15f, 1.15f)
         addCrate(18.2f, 0f, 8.5f, -20f, 1.15f)
 
+        // Spawn points (West backyard & East backyard, clear of all colliders)
         spawnPoints.addAll(listOf(
             Vec3(-22.5f, 0.1f, -2.0f), Vec3(-22.5f, 0.1f, 2.0f),
             Vec3(-18.0f, 0.1f, -14.0f), Vec3(-17.5f, 0.1f, 14.5f),
@@ -721,20 +812,27 @@ class OutpostMap {
             Vec3(18.0f, 0.1f, 14.0f), Vec3(17.5f, 0.1f, -14.5f)
         ))
 
+        // Waypoints covering all 3 lanes, both houses (1F + 2F + balconies), garages, bus interior, and truck alley
         waypoints.addAll(listOf(
+            // Mid street, inside bus, mid B-alley, truck cargo
             Vec3(-2.1f, 0.4f, -0.8f), Vec3(-2.1f, 0.4f, -4.0f), Vec3(-2.1f, 0.4f, 3.2f),
             Vec3(0.0f, 0.1f, 0.0f), Vec3(0.0f, 0.1f, -7.2f), Vec3(0.0f, 0.1f, 7.5f),
             Vec3(2.2f, 0.5f, 2.2f),
+            // North & South flank lanes
             Vec3(-5.8f, 0.1f, -13.5f), Vec3(5.8f, 0.1f, -13.5f),
             Vec3(-5.8f, 0.1f, 13.5f), Vec3(5.8f, 0.1f, 13.5f),
+            // West house 1F, garage, 2F & balcony
             Vec3(-11.5f, 0.1f, 0.5f), Vec3(-11.5f, 0.1f, -2.5f), Vec3(-11.5f, 0.1f, 7.2f),
             Vec3(-11.0f, 3.2f, 1.5f), Vec3(-6.9f, 3.2f, 1.5f),
+            // East house 1F, garage, 2F & balcony
             Vec3(11.5f, 0.1f, -0.5f), Vec3(11.5f, 0.1f, 2.5f), Vec3(11.5f, 0.1f, -7.2f),
             Vec3(11.0f, 3.2f, -1.5f), Vec3(6.9f, 3.2f, -1.5f),
+            // Backyards
             Vec3(-18.5f, 0.1f, 0.0f), Vec3(18.5f, 0.1f, 0.0f),
             Vec3(-18.5f, 0.1f, -13.5f), Vec3(18.5f, 0.1f, 13.5f)
         ))
 
+        // Pickups (sniper on 2nd-floor window, shotgun in school bus, rifle in mid truck, health in backyards)
         pickups.addAll(listOf(
             PickupSpawn(-10.5f, 3.75f, 2.0f, WeaponType.SNIPER),
             PickupSpawn(-2.1f, 0.95f, -0.8f, WeaponType.SHOTGUN),
@@ -788,6 +886,7 @@ class OutpostMap {
     }
 
     fun moveAndCollide(pos: Vec3, vel: Vec3, radius: Float, height: Float, dt: Float): Boolean {
+        // Sub-step large displacements (dashes, grenades, frame spikes) so entities never tunnel through thin walls.
         val horizDist = sqrt(vel.x * vel.x + vel.z * vel.z) * dt
         val vertDist = abs(vel.y * dt)
         val maxStep = max(radius * 0.5f, 0.14f)
@@ -812,6 +911,7 @@ class OutpostMap {
 
         val stepHeight = 0.55f
 
+        // Iterative multi-pass XZ push-out prevents inner-corner wall clipping.
         for (iter in 0 until 4) {
             var pushed = false
             for (b in colliders) {
@@ -822,6 +922,7 @@ class OutpostMap {
                 }
                 if (pushOutXZ(pos, radius, b.minX, b.maxX, b.minZ, b.maxZ)) pushed = true
             }
+            // Block walking sideways into the tall underside/side of a ramp.
             for (r in ramps) {
                 val hy = r.heightAt(pos.x, pos.z, radius * 0.4f) ?: continue
                 val rampMinY = min(r.yStart, r.yEnd)
@@ -834,6 +935,7 @@ class OutpostMap {
             if (!pushed) break
         }
 
+        // Compute ramp floor AFTER XZ resolution so it matches the final (x, z).
         var rampFloorY = Float.NEGATIVE_INFINITY
         for (r in ramps) {
             val hy = r.heightAt(pos.x, pos.z, radius * 0.4f)
@@ -847,9 +949,11 @@ class OutpostMap {
 
         for (b in colliders) {
             if (!b.containsXZ(pos.x, pos.z, radius * 0.75f)) continue
+            // Swept check against prevY prevents tunneling through thin 2nd-floor slabs & roofs.
             if (b.maxY <= prevY + stepHeight && b.maxY >= floorY) {
                 floorY = b.maxY
             }
+            // Ceiling check prevents jumping or stepping up into overhead slabs.
             if (prevY + height <= b.minY + 0.08f && pos.y + height > b.minY) {
                 pos.y = b.minY - height
                 if (vel.y > 0f) vel.y = 0f
@@ -874,6 +978,7 @@ class OutpostMap {
     private fun rayIntersectRamp(r: Ramp, orig: Vec3, dir: Vec3, maxDist: Float): Float {
         val minY = min(r.yStart, r.yEnd) - 0.35f
         val maxY = max(r.yStart, r.yEnd)
+        // First clip ray against the ramp's bounding AABB
         var tMin = 0f
         var tMax = maxDist
         fun clipAxis(o: Float, d: Float, lo: Float, hi: Float): Boolean {
@@ -890,12 +995,14 @@ class OutpostMap {
         if (!clipAxis(orig.y, dir.y, minY, maxY)) return -1f
         if (!clipAxis(orig.z, dir.z, r.minZ, r.maxZ)) return -1f
 
+        // Check if entry point is already below the ramp slope (hit side/end face of ramp)
         val ex = orig.x + dir.x * tMin
         val ey = orig.y + dir.y * tMin
         val ez = orig.z + dir.z * tMin
         val hEntry = r.heightAt(ex, ez, 0.02f)
         if (hEntry != null && ey <= hEntry + 0.02f) return tMin
 
+        // Otherwise intersect the sloped top plane: y = yStart + slope * (coord - coordMin)
         val span = if (r.axis == 0) (r.maxX - r.minX) else (r.maxZ - r.minZ)
         if (span < 1e-5f) return -1f
         val slope = (r.yEnd - r.yStart) / span

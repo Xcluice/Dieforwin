@@ -104,7 +104,22 @@ class LanMultiplayer(
                     // Always overwrite with the freshest snapshot/state so queue latency stays 0-1 frames.
                     latestDroppable = frame
                 } else {
-                    if (reliableQ.size < 64) reliableQ.addLast(frame)
+                    // Cap queued combat actions so Wi-Fi hiccups never build head-of-line ping lag.
+                    if (frame.isNotEmpty() && (frame[0].toInt() and 0xFF) == PKT_CLIENT_STATE) {
+                        var stateCount = 0
+                        for (q in reliableQ) if (q.isNotEmpty() && (q[0].toInt() and 0xFF) == PKT_CLIENT_STATE) stateCount++
+                        if (stateCount >= 2) {
+                            val it = reliableQ.iterator()
+                            while (it.hasNext()) {
+                                val q = it.next()
+                                if (q.isNotEmpty() && (q[0].toInt() and 0xFF) == PKT_CLIENT_STATE) {
+                                    it.remove()
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (reliableQ.size < 32) reliableQ.addLast(frame)
                 }
                 qCond.signalAll()
             }
@@ -216,20 +231,26 @@ class LanMultiplayer(
     fun activeHumanCount(): Int = if (role == NetRole.HOST) 1 + clients.count { it.alive } else world.lanLobbyHumans
 
     fun getLocalIpAddress(): String {
+        var fallback: String? = null
         try {
             val ifaces = NetworkInterface.getNetworkInterfaces()
             while (ifaces != null && ifaces.hasMoreElements()) {
                 val nif = ifaces.nextElement()
                 if (!nif.isUp || nif.isLoopback) continue
+                val n = nif.name.lowercase()
+                val isWifiOrAp = n.startsWith("wlan") || n.startsWith("ap") || n.startsWith("swlan") || n.startsWith("wifi")
+                val isVpnOrCell = n.startsWith("tun") || n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("pdp")
                 for (ia in nif.interfaceAddresses) {
                     val addr = ia.address
                     if (addr is Inet4Address && addr.isSiteLocalAddress) {
-                        return addr.hostAddress ?: continue
+                        val ip = addr.hostAddress ?: continue
+                        if (isWifiOrAp) return ip
+                        if (fallback == null && !isVpnOrCell) fallback = ip
                     }
                 }
             }
         } catch (_: Throwable) {}
-        return "127.0.0.1"
+        return fallback ?: "127.0.0.1"
     }
 
     private fun broadcastTargets(): List<InetAddress> {
@@ -382,18 +403,25 @@ class LanMultiplayer(
         }, "dfw-beacon-$gen").also { it.isDaemon = true; it.start() }
 
         Thread({
-            try {
-                while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
-                    val inCombat = world.phase == MatchPhase.PLAYING || world.phase == MatchPhase.PAUSED
+            while (running.get() && sessionGen.get() == gen && role == NetRole.HOST) {
+                var inCombat = false
+                try {
+                    inCombat = world.phase == MatchPhase.PLAYING || world.phase == MatchPhase.PAUSED
                     if (clients.isNotEmpty()) {
                         val snap = encodeSnapshot()
                         for (c in clients) {
                             if (c.alive) c.send(snap, droppable = true)
                         }
                     }
-                    Thread.sleep(if (inCombat) 25 else 180)
+                } catch (_: Throwable) {
+                    // Never allow a single snapshot glitch to kill the host broadcast loop.
                 }
-            } catch (_: Throwable) {}
+                try {
+                    Thread.sleep(if (inCombat) 25 else 160)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
         }, "dfw-snap-loop-$gen").also { it.isDaemon = true; it.start() }
     }
 
@@ -469,6 +497,7 @@ class LanMultiplayer(
                 val d = DataInputStream(ByteArrayInputStream(b, 1, b.size - 1))
                 when (type) {
                     PKT_CLIENT_STATE -> {
+                        if (b.size < 27) continue
                         if (d.readInt() != sessionToken) break
                         val x = d.readFloat()
                         val y = d.readFloat()
@@ -564,9 +593,12 @@ class LanMultiplayer(
                     try {
                         while (running.get() && sessionGen.get() == gen && role == NetRole.CLIENT && c.alive) {
                             if (localAssignedId >= 0 && clientToken != 0) {
-                                val (pkt, hasAction) = encodeClientState()
-                                // Combat actions go on the reliable lane so shots/grenades/reloads are never dropped.
-                                c.send(pkt, droppable = !hasAction)
+                                val encoded = encodeClientState()
+                                if (encoded != null) {
+                                    val (pkt, hasAction) = encoded
+                                    // Combat actions go on the reliable lane so shots/grenades/reloads are never dropped.
+                                    c.send(pkt, droppable = !hasAction)
+                                }
                                 val nowNs = System.nanoTime()
                                 if (nowNs - lastPingNs >= 1_000_000_000L) {
                                     lastPingNs = nowNs
@@ -644,20 +676,23 @@ class LanMultiplayer(
         releaseWifiLock()
     }
 
-    private fun encodeClientState(): Pair<ByteArray, Boolean> {
+    private fun encodeClientState(): Pair<ByteArray, Boolean>? {
+        val p = world.playerOrNull ?: return null
         var hasAction = false
+        val fired = world.consumeNetFireFlag()
+        val sendYaw = if (fired) world.netFireYaw else p.yaw
+        val sendPitch = if (fired) world.netFirePitch else p.pitch
         val bytes = frame(PKT_CLIENT_STATE) { dos ->
-            val p = world.playerOrNull ?: return@frame
             dos.writeInt(clientToken)
             dos.writeFloat(p.pos.x)
             dos.writeFloat(p.pos.y)
             dos.writeFloat(p.pos.z)
-            dos.writeFloat(p.yaw)
-            dos.writeFloat(p.pitch)
+            dos.writeFloat(sendYaw)
+            dos.writeFloat(sendPitch)
             var flags = 0
             if (p.crouching) flags = flags or 1
             if (p.aiming) flags = flags or 2
-            if (world.consumeNetFireFlag()) { flags = flags or 4; hasAction = true }
+            if (fired) { flags = flags or 4; hasAction = true }
             if (world.consumeNetMeleeFlag()) { flags = flags or 8; hasAction = true }
             if (world.consumeNetGrenadeFlag()) { flags = flags or 16; hasAction = true }
             if (world.consumeNetReloadFlag()) { flags = flags or 32; hasAction = true }
@@ -751,7 +786,7 @@ class LanMultiplayer(
         dos.writeByte(soldiersOut.size)
         for (s in soldiersOut) dos.writeByte(if (s.strikeReady) 1 else 0)
         // Which weapon pickups are on cooldown, in map order.
-        val pickups = world.map.pickups
+        val pickups = ArrayList(world.map.pickups)
         dos.writeByte(pickups.size.coerceAtMost(16))
         for (pk in pickups.take(16)) dos.writeByte(if (pk.cooldown > 0f) 1 else 0)
     }

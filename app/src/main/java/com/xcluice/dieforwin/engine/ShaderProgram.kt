@@ -193,6 +193,7 @@ class LitShader {
     val uAlbedoTex: Int
     val uNormalTex: Int
     val uRmaTex: Int
+    val uHasPbr: Int
     val uPointLightPos: Int
     val uPointLightCol: Int
     val uToneMapDirect: Int
@@ -231,7 +232,6 @@ class LitShader {
         val fs = """
             #version 300 es
             precision highp float;
-            precision highp sampler2DArray;
 
             in vec3 vWorldPos;
             in vec3 vNormal;
@@ -255,9 +255,10 @@ class LitShader {
 
             uniform sampler2D uShadowMap;
             uniform float uShadowTexel;
-            uniform sampler2DArray uAlbedoTex;
-            uniform sampler2DArray uNormalTex;
-            uniform sampler2DArray uRmaTex;
+            uniform sampler2D uAlbedoTex;
+            uniform sampler2D uNormalTex;
+            uniform sampler2D uRmaTex;
+            uniform float uHasPbr;
 
             uniform vec4 uPointLightPos[4];
             uniform vec4 uPointLightCol[4];
@@ -354,12 +355,12 @@ class LitShader {
                 if (proj.z > 1.0 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) {
                     return 1.0;
                 }
-                float bias = max(0.0024 * (1.0 - nDotL), 0.00075);
+                float bias = max(0.0026 * (1.0 - nDotL), 0.0008);
                 vec2 texelSize = vec2(uShadowTexel);
                 float litSum = 0.0;
                 for (int x = -1; x <= 1; x++) {
                     for (int y = -1; y <= 1; y++) {
-                        float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize * 1.15).r;
+                        float closest = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texelSize).r;
                         litSum += (proj.z - bias <= closest) ? 1.0 : 0.0;
                     }
                 }
@@ -414,30 +415,30 @@ class LitShader {
                 int m = int(vMat + 0.5);
                 vec3 info = pbrLayerInfo(m);
 
-                if (info.x >= 0.0) {
+                if (info.x >= 0.0 && uHasPbr > 0.5) {
                     vec3 an = abs(geomN);
                     vec2 uv;
                     vec3 T;
-                    vec3 B;
                     if (an.y > 0.6) {
                         uv = vWorldPos.xz / info.y;
                         T = vec3(1.0, 0.0, 0.0);
-                        B = vec3(0.0, 0.0, 1.0);
                     } else if (an.x > an.z) {
                         uv = vec2(vWorldPos.z, -vWorldPos.y) / info.y;
                         T = vec3(0.0, 0.0, 1.0);
-                        B = vec3(0.0, -1.0, 0.0);
                     } else {
                         uv = vec2(vWorldPos.x, -vWorldPos.y) / info.y;
                         T = vec3(1.0, 0.0, 0.0);
-                        B = vec3(0.0, -1.0, 0.0);
                     }
                     T = normalize(T - geomN * dot(geomN, T));
-                    B = normalize(cross(geomN, T));
+                    vec3 B = normalize(cross(geomN, T));
 
-                    vec3 texAlb = texture(uAlbedoTex, vec3(uv, info.x)).rgb;
-                    vec3 texNrm = texture(uNormalTex, vec3(uv, info.x)).rgb * 2.0 - 1.0;
-                    vec3 texRma = texture(uRmaTex, vec3(uv, info.x)).rgb;
+                    float col = mod(info.x, 4.0);
+                    float row = floor(info.x * 0.25);
+                    vec2 tileUv = (vec2(col, row) + clamp(fract(uv), 0.004, 0.996)) * 0.25;
+
+                    vec3 texAlb = texture(uAlbedoTex, tileUv).rgb;
+                    vec3 texNrm = texture(uNormalTex, tileUv).rgb * 2.0 - 1.0;
+                    vec3 texRma = texture(uRmaTex, tileUv).rgb;
 
                     float macroA = noise(vWorldPos.xz * 0.14 + vWorldPos.y * 0.22);
                     float macroB = noise(vWorldPos.xz * 0.45 - vWorldPos.y * 0.35 + 11.7);
@@ -603,6 +604,7 @@ class LitShader {
         uAlbedoTex = GLES30.glGetUniformLocation(programId, "uAlbedoTex")
         uNormalTex = GLES30.glGetUniformLocation(programId, "uNormalTex")
         uRmaTex = GLES30.glGetUniformLocation(programId, "uRmaTex")
+        uHasPbr = GLES30.glGetUniformLocation(programId, "uHasPbr")
         uPointLightPos = GLES30.glGetUniformLocation(programId, "uPointLightPos")
         uPointLightCol = GLES30.glGetUniformLocation(programId, "uPointLightCol")
         uToneMapDirect = GLES30.glGetUniformLocation(programId, "uToneMapDirect")

@@ -5,13 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.util.Log
 import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.GameWorld
 import com.xcluice.dieforwin.game.MatchPhase
 import com.xcluice.dieforwin.game.SoldierEntity
 import com.xcluice.dieforwin.game.WeaponType
-import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
@@ -78,7 +79,7 @@ class GameRenderer(
     private val vmPointPos = FloatArray(16)
     private val vmPointCol = FloatArray(16)
 
-    private val shadowSize = 1536
+    private val shadowSize = 1024
     private var shadowFbo = 0
     private var shadowTex = 0
     private var shadowReady = false
@@ -86,7 +87,7 @@ class GameRenderer(
     private var pbrAlbedoTex = 0
     private var pbrNormalTex = 0
     private var pbrRmaTex = 0
-    private var hasAniso = false
+    private var pbrReady = false
 
     /** Set from MainActivity; edited live from Settings > Performance. */
     val gfx = GraphicsConfig()
@@ -116,7 +117,7 @@ class GameRenderer(
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         shadowFbo = 0; shadowTex = 0; shadowReady = false
-        pbrAlbedoTex = 0; pbrNormalTex = 0; pbrRmaTex = 0
+        pbrAlbedoTex = 0; pbrNormalTex = 0; pbrRmaTex = 0; pbrReady = false
         sceneFbo = 0; sceneColorTex = 0; sceneDepthRbo = 0
         bloomFboA = 0; bloomTexA = 0; bloomFboB = 0; bloomTexB = 0
         postFboReady = false; emptyVao = 0
@@ -125,7 +126,6 @@ class GameRenderer(
         val hasFloatColorBuf = exts.contains("EXT_color_buffer_float") || exts.contains("EXT_color_buffer_half_float")
         val hasHalfLinear = exts.contains("OES_texture_half_float_linear") || exts.contains("EXT_color_buffer_float")
         hdrFloatLinearSupported = hasFloatColorBuf && hasHalfLinear
-        hasAniso = exts.contains("EXT_texture_filter_anisotropic")
 
         GLES30.glClearColor(0.10f, 0.14f, 0.22f, 1.0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -145,9 +145,10 @@ class GameRenderer(
         emptyVao = vaos[0]
 
         initShadowFbo()
-        pbrAlbedoTex = loadPbrTexArray("textures/pbr_albedo.webp")
-        pbrNormalTex = loadPbrTexArray("textures/pbr_normal.webp")
-        pbrRmaTex = loadPbrTexArray("textures/pbr_rma.webp")
+        pbrAlbedoTex = loadPbrTex2D("textures/pbr_albedo.webp")
+        pbrNormalTex = loadPbrTex2D("textures/pbr_normal.webp")
+        pbrRmaTex = loadPbrTex2D("textures/pbr_rma.webp")
+        pbrReady = pbrAlbedoTex != 0 && pbrNormalTex != 0 && pbrRmaTex != 0
 
         mapMesh = world.map.buildGpuMesh()
         builtMapVersion = world.map.mapVersion
@@ -172,62 +173,32 @@ class GameRenderer(
         ready = true
     }
 
-    private fun loadPbrTexArray(assetPath: String): Int {
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inPremultiplied = false
-            inScaled = false
-        }
-        val bmp = context.assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, opts) }
-            ?: return 0
-        val grid = 4
-        val tileW = bmp.width / grid
-        val tileH = bmp.height / grid
-        val layers = grid * grid
-
-        val texs = IntArray(1)
-        GLES30.glGenTextures(1, texs, 0)
-        val texId = texs[0]
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, texId)
-        GLES30.glTexImage3D(
-            GLES30.GL_TEXTURE_2D_ARRAY, 0, GLES30.GL_RGBA8,
-            tileW, tileH, layers, 0,
-            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
-        )
-
-        val pixels = IntArray(tileW * tileH)
-        val buf = ByteBuffer.allocateDirect(tileW * tileH * 4)
-        for (layer in 0 until layers) {
-            val row = layer / grid
-            val col = layer % grid
-            bmp.getPixels(pixels, 0, tileW, col * tileW, row * tileH, tileW, tileH)
-            buf.clear()
-            for (p in pixels) {
-                buf.put(((p ushr 16) and 0xFF).toByte())
-                buf.put(((p ushr 8) and 0xFF).toByte())
-                buf.put((p and 0xFF).toByte())
-                buf.put(((p ushr 24) and 0xFF).toByte())
+    /** Uploads a 4x4 WebP PBR atlas via standard GL_TEXTURE_2D + GLUtils.texImage2D (universal Oreo+ compatibility). */
+    private fun loadPbrTex2D(assetPath: String): Int {
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
             }
-            buf.flip()
-            GLES30.glTexSubImage3D(
-                GLES30.GL_TEXTURE_2D_ARRAY, 0,
-                0, 0, layer, tileW, tileH, 1,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
-            )
+            val bmp = context.assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return 0
+            val texs = IntArray(1)
+            GLES30.glGenTextures(1, texs, 0)
+            val texId = texs[0]
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
+            bmp.recycle()
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            texId
+        } catch (t: Throwable) {
+            Log.e("DieforwinGfx", "Failed to load PBR atlas $assetPath", t)
+            0
         }
-        bmp.recycle()
-
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D_ARRAY)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
-        if (hasAniso) {
-            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D_ARRAY, 0x84FE, 4.0f)
-        }
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, 0)
-        return texId
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -422,20 +393,23 @@ class GameRenderer(
         }
         GLES30.glUniform1i(litShader.uShadowMap, 0)
         GLES30.glUniform1f(litShader.uShadowTexel, 1.0f / shadowSize.toFloat())
+        GLES30.glUniform1f(litShader.uHasPbr, if (pbrReady) 1f else 0f)
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrAlbedoTex)
-        GLES30.glUniform1i(litShader.uAlbedoTex, 1)
+        if (pbrReady) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrAlbedoTex)
+            GLES30.glUniform1i(litShader.uAlbedoTex, 1)
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrNormalTex)
-        GLES30.glUniform1i(litShader.uNormalTex, 2)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrNormalTex)
+            GLES30.glUniform1i(litShader.uNormalTex, 2)
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, pbrRmaTex)
-        GLES30.glUniform1i(litShader.uRmaTex, 3)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrRmaTex)
+            GLES30.glUniform1i(litShader.uRmaTex, 3)
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        }
 
         GLES30.glUniformMatrix4fv(litShader.uLightSpace, 1, false, lightSpaceMatrix, 0)
         GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)

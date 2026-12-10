@@ -55,11 +55,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.23.0
-          name: Dieforwin v1.23.0 — COD PBR Graphics & Squircle Icon
+          tag_name: v1.23.1
+          name: Dieforwin v1.23.1 — Launch Crash Fix + COD PBR Graphics & Squircle Icon
           body: |
-            - Real COD-style PBR graphics on Outpost & Nuketown: 16-layer WebP PBR texture arrays (albedo, per-pixel tangent-space normal maps, roughness, cavity AO & metallic) with mipmaps and 4x anisotropic filtering
-            - Gritty COD filmic lighting: desaturated military color grading, cool steel shadows, warm desert sun highlights, wall-base ground grime, macro weathering breakup, and sharper 1536x1536 soft PCF shadows
-            - Squircle app icon: crisp anti-aliased superellipse squircle icon with subtle gunmetal rim across mdpi–xxxhdpi
-            - Ultra-compact signed release APK kept strictly under 5 MB
+            - Fixed instant crash on launch caused by GL_TEXTURE_2D_ARRAY / glTexImage3D and non-power-of-two shadow map on Android GPUs: switched PBR atlases to universal GL_TEXTURE_2D + GLUtils.texImage2D with safe fallback and power-of-two 1024x1024 shadow map
+            - Keeps full COD-style PBR normal-mapped graphics, desaturated filmic lighting, squircle app icon, and < 5 MB release APK
           files: Dieforwin-release.apk

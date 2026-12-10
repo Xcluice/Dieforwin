@@ -48,9 +48,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.18.3
-          name: Dieforwin v1.18.3 — Low-Latency LAN & True Fullscreen
+          tag_name: v1.22.3
+          name: Dieforwin v1.22.3 — Low-Latency LAN & True Fullscreen
           body: |
             - Fixed LAN lag & ping spikes: added a 50 Hz UDP fast-path for live movement/snapshots (eliminating TCP head-of-line blocking), replaced the 24-frame TCP backlog queue with latest-only delivery, acquired Android low-latency WifiLock, and added live RTT ping display
-            - Fixed status bar showing in-game: upgraded immersive mode to Android 11+ WindowInsetsController, enabled display cutout shortEdges mode for punch-hole/notch screens, and re-applied fullscreen on resume
+            - Fixed status bar showing in-game: upgraded immersive mode to Android 11+ WindowInsetsController, kept display cutout shortEdges mode active in both menus and gameplay, and re-applied fullscreen on resume
           files: Dieforwin-release.apk

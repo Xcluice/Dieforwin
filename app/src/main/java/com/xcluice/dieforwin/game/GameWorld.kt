@@ -95,9 +95,18 @@ data class SoldierEntity(
     var aiCoverWp: Int = -1,
     var aiCoverTimer: Float = 0f,
     val netPos: Vec3 = Vec3(),
+    var netVelX: Float = 0f,
+    var netVelZ: Float = 0f,
+    var netExtrapTimer: Float = 0f,
     var netYaw: Float = 0f,
     var netPitch: Float = 0f,
     var netPosInit: Boolean = false,
+    var lastFireSeq: Int = 0,
+    var lastMeleeSeq: Int = 0,
+    var lastGrenadeSeq: Int = 0,
+    var lastReloadSeq: Int = 0,
+    var lastPickupSeq: Int = 0,
+    var lastStrikeSeq: Int = 0,
     var spawnProtectTimer: Float = 0f,
     var aiStuckTimer: Float = 0f,
     var aiLastX: Float = 0f,
@@ -159,9 +168,9 @@ private class PendingRemote(
     val yaw: Float, val pitch: Float,
     val crouching: Boolean, val aiming: Boolean,
     val weaponId: Int,
-    val firing: Boolean, val melee: Boolean, val grenade: Boolean,
-    val reload: Boolean, val pickup: Boolean, val slot: Int,
-    val strike: Boolean
+    val fireSeq: Int, val meleeSeq: Int, val grenadeSeq: Int,
+    val reloadSeq: Int, val pickupSeq: Int, val slot: Int,
+    val strikeSeq: Int
 )
 
 data class LiveGrenade(
@@ -335,8 +344,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var isLanClientMode: Boolean = false
     @Volatile var isLanHostMode: Boolean = false
     @Volatile var lanBannerText: String = ""
+    val netLock = Any()
     @Volatile var nearbyWeaponPickup: PickupSpawn? = null
     @Volatile var onClientNetAction: (() -> Unit)? = null
+    @Volatile var onHostNetTick: ((Float) -> Unit)? = null
+    @Volatile var onClientNetTick: ((Float) -> Unit)? = null
 
     @Volatile var currentStreak: Int = 0
     @Volatile var bestStreak: Int = 0
@@ -376,14 +388,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     @Volatile var preferredPrimary: WeaponType = WeaponType.RIFLE
     @Volatile var lanLobbyHumans: Int = 1
-    @Volatile private var netFireFlag = false
+    @Volatile var netFireSeq = 0
     @Volatile var netFireYaw = 0f
     @Volatile var netFirePitch = 0f
-    @Volatile private var netMeleeFlag = false
-    @Volatile private var netGrenadeFlag = false
-    @Volatile private var netReloadFlag = false
-    @Volatile private var netPickupFlag = false
-    @Volatile private var netStrikeFlag = false
+    @Volatile var netMeleeSeq = 0
+    @Volatile var netGrenadeSeq = 0
+    @Volatile var netReloadSeq = 0
+    @Volatile var netPickupSeq = 0
+    @Volatile var netStrikeSeq = 0
     /** Client: ignore the host's "strike ready" briefly after asking for one. */
     private var strikeRequestHoldoff = 0f
     /** Client: prevent in-flight pre-swap snapshots from overwriting the newly selected slot. */
@@ -548,6 +560,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         input.clearAll()
         remoteLastNs.clear()
         val existingHumans = soldiers.filter { it.isRemoteHuman }
+        for (h in existingHumans) {
+            h.lastFireSeq = 0
+            h.lastMeleeSeq = 0
+            h.lastGrenadeSeq = 0
+            h.lastReloadSeq = 0
+            h.lastPickupSeq = 0
+            h.lastStrikeSeq = 0
+        }
         val next = buildBaseRoster(hostName, botCount)
         if (gameMode == GameMode.TDM && botCount == 0) {
             // 1v1 / PvP TDM with 0 bots: split humans evenly across Alpha (0) and Bravo (1) so they can fight!
@@ -614,18 +634,18 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         pendingSnapshot.set(null)
         synchronized(pendingRemote) { pendingRemote.clear() }
         remoteLastNs.clear()
-        netFireFlag = false
-        netMeleeFlag = false
-        netGrenadeFlag = false
-        netReloadFlag = false
-        netPickupFlag = false
-        netStrikeFlag = false
+        netFireSeq = 0
+        netMeleeSeq = 0
+        netGrenadeSeq = 0
+        netReloadSeq = 0
+        netPickupSeq = 0
+        netStrikeSeq = 0
         weaponSwapHoldoff = 0f
         ammoSyncHoldoff = 0f
     }
 
-    fun hasPendingNetAction(): Boolean =
-        netFireFlag || netMeleeFlag || netGrenadeFlag || netReloadFlag || netPickupFlag || netStrikeFlag
+    fun actionSeqSum(): Int =
+        netFireSeq + netMeleeSeq + netGrenadeSeq + netReloadSeq + netPickupSeq + netStrikeSeq
 
     fun addRemotePlayer(remoteId: Int, name: String, loadout: WeaponType = WeaponType.RIFLE) {
         pendingOps.add { doAddRemotePlayer(remoteId, name, loadout) }
@@ -641,21 +661,14 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         yaw: Float, pitch: Float,
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
-        firing: Boolean, melee: Boolean, grenade: Boolean,
-        reload: Boolean = false, pickup: Boolean = false, slot: Int = -1,
-        strike: Boolean = false
+        fireSeq: Int, meleeSeq: Int, grenadeSeq: Int,
+        reloadSeq: Int = 0, pickupSeq: Int = 0, slot: Int = -1,
+        strikeSeq: Int = 0
     ) {
         synchronized(pendingRemote) {
-            val prev = pendingRemote[remoteId]
             pendingRemote[remoteId] = PendingRemote(
                 x, y, z, yaw, pitch, crouching, aiming, weaponId,
-                firing || (prev?.firing == true),
-                melee || (prev?.melee == true),
-                grenade || (prev?.grenade == true),
-                reload || (prev?.reload == true),
-                pickup || (prev?.pickup == true),
-                slot,
-                strike || (prev?.strike == true)
+                fireSeq, meleeSeq, grenadeSeq, reloadSeq, pickupSeq, slot, strikeSeq
             )
         }
     }
@@ -699,13 +712,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             doApplyRemoteClientState(
                 id, st.x, st.y, st.z, st.yaw, st.pitch, st.crouching, st.aiming,
                 st.weaponId,
-                allowCombat && st.firing,
-                allowCombat && st.melee,
-                allowCombat && st.grenade,
-                allowCombat && st.reload,
-                allowCombat && st.pickup,
-                st.slot,
-                allowCombat && st.strike
+                st.fireSeq, st.meleeSeq, st.grenadeSeq,
+                st.reloadSeq, st.pickupSeq, st.slot, st.strikeSeq,
+                allowCombat
             )
         }
         pendingSnapshot.getAndSet(null)?.invoke()
@@ -772,10 +781,25 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         yaw: Float, pitch: Float,
         crouching: Boolean, aiming: Boolean,
         weaponId: Int,
-        firing: Boolean, melee: Boolean, grenade: Boolean,
-        reload: Boolean, pickup: Boolean, slot: Int, strike: Boolean
+        fireSeq: Int, meleeSeq: Int, grenadeSeq: Int,
+        reloadSeq: Int, pickupSeq: Int, slot: Int, strikeSeq: Int,
+        allowCombat: Boolean
     ) {
         val s = soldiers.firstOrNull { it.id == remoteId } ?: return
+        // Jetstrike-style monotonic counters: never lose an action on droppable frames and never replay stale ones.
+        val fireDelta = if (fireSeq < s.lastFireSeq) 0 else (fireSeq - s.lastFireSeq)
+        val meleeTriggered = meleeSeq > s.lastMeleeSeq
+        val grenadeTriggered = grenadeSeq > s.lastGrenadeSeq
+        val reloadTriggered = reloadSeq > s.lastReloadSeq
+        val pickupTriggered = pickupSeq > s.lastPickupSeq
+        val strikeTriggered = strikeSeq > s.lastStrikeSeq
+        s.lastFireSeq = fireSeq
+        s.lastMeleeSeq = meleeSeq
+        s.lastGrenadeSeq = grenadeSeq
+        s.lastReloadSeq = reloadSeq
+        s.lastPickupSeq = pickupSeq
+        s.lastStrikeSeq = strikeSeq
+
         if (!s.alive) {
             remoteLastNs[remoteId] = System.nanoTime()
             return
@@ -783,7 +807,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (!(x.isFinite() && y.isFinite() && z.isFinite() && yaw.isFinite() && pitch.isFinite())) return
 
         val now = System.nanoTime()
-        val dt = ((now - (remoteLastNs[remoteId] ?: (now - 25_000_000L))) / 1_000_000_000f).coerceIn(0.016f, 0.5f)
+        val dt = ((now - (remoteLastNs[remoteId] ?: (now - 33_000_000L))) / 1_000_000_000f).coerceIn(0.016f, 0.5f)
         remoteLastNs[remoteId] = now
 
         val limX = (map.halfSize - 0.5f).coerceAtLeast(10f)
@@ -797,8 +821,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (s.spawnProtectTimer > 1.55f && (dx * dx + dz * dz) > 12.25f) {
             return
         }
-        // Generous cap so sliding, Overdrive, and Blink Dash never rubber-band over Wi-Fi jitter
-        // while still preventing single-tick teleports.
         val maxHoriz = 16f * dt + 0.9f
         val horiz = sqrt(dx * dx + dz * dz)
         if (horiz > maxHoriz) {
@@ -809,6 +831,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
         val maxVert = 28f * dt + 1.0f
         ty = ty.coerceIn(s.pos.y - maxVert, s.pos.y + maxVert)
+
+        val firing = allowCombat && fireDelta > 0
+        val melee = allowCombat && meleeTriggered
+        val grenade = allowCombat && grenadeTriggered
+        val reload = allowCombat && reloadTriggered
+        val pickup = allowCombat && pickupTriggered
+        val strike = allowCombat && strikeTriggered
 
         val clampedPitch = pitch.coerceIn(-1.18f, 1.18f)
         s.netPos.set(tx, ty, tz)
@@ -833,14 +862,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
 
         if (pickup) {
-            // Wider radius than the local player: the client's position leads the host's by a few frames.
             nearestWeaponPickup(s, 12.25f)?.let { takeWeapon(s, it) }
         }
         if (reload) startReload(s)
         if (firing) {
-            // Forgive small network arrival jitter so rapid-fire shots are not silently dropped.
-            if (s.fireCooldown > 0f && s.fireCooldown <= 0.045f) s.fireCooldown = 0f
-            tryFireWeapon(s)
+            val shots = fireDelta.coerceAtMost(3)
+            for (shotIdx in 0 until shots) {
+                if (s.fireCooldown > 0f && s.fireCooldown <= 0.055f) s.fireCooldown = 0f
+                tryFireWeapon(s)
+            }
         }
         if (melee) performMelee(s)
         if (grenade) throwGrenade(s)
@@ -856,30 +886,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 killFeed.push("${s.name} CALLED ORBITAL STRIKE", 3.5f, false)
             }
         }
-    }
-
-    fun consumeNetFireFlag(): Boolean {
-        val v = netFireFlag; netFireFlag = false; return v
-    }
-
-    fun consumeNetMeleeFlag(): Boolean {
-        val v = netMeleeFlag; netMeleeFlag = false; return v
-    }
-
-    fun consumeNetGrenadeFlag(): Boolean {
-        val v = netGrenadeFlag; netGrenadeFlag = false; return v
-    }
-
-    fun consumeNetReloadFlag(): Boolean {
-        val v = netReloadFlag; netReloadFlag = false; return v
-    }
-
-    fun consumeNetPickupFlag(): Boolean {
-        val v = netPickupFlag; netPickupFlag = false; return v
-    }
-
-    fun consumeNetStrikeFlag(): Boolean {
-        val v = netStrikeFlag; netStrikeFlag = false; return v
     }
 
     fun snapshotSoldiers(): List<SoldierEntity> = ArrayList(soldiers)
@@ -925,6 +931,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (newRound) {
             needsHostSync = true
             lastClientTracerSeq = 0
+            netFireSeq = 0
+            netMeleeSeq = 0
+            netGrenadeSeq = 0
+            netReloadSeq = 0
+            netPickupSeq = 0
+            netStrikeSeq = 0
             resetMomentum()
         }
         matchTimeRemaining = timeRem
@@ -1013,6 +1025,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     p.slots[0] = WeaponSlot(wt)
                     p.slots[1] = WeaponSlot(WeaponType.PISTOL)
                     p.grenades = 3
+                } else if (rs.alive && wasAlive && !needsHostSync) {
+                    // Jetstrike-style gentle reconciliation if host and client ever drift apart.
+                    val ddx = rs.pos.x - p.pos.x
+                    val ddz = rs.pos.z - p.pos.z
+                    val dSq = ddx * ddx + ddz * ddz
+                    if (dSq > 100f) {
+                        p.pos.set(rs.pos)
+                    } else if (dSq > 20.25f) {
+                        p.pos.x += ddx * 0.35f
+                        p.pos.z += ddz * 0.35f
+                    }
                 }
                 continue
             }
@@ -1032,6 +1055,9 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             }
             entity.name = rs.name
             entity.netPos.set(rs.pos)
+            entity.netVelX = rs.velX
+            entity.netVelZ = rs.velZ
+            entity.netExtrapTimer = 0f
             entity.netYaw = rs.yaw
             entity.netPitch = rs.pitch
             if (!entity.netPosInit || (!entity.alive && rs.alive)) {
@@ -1241,6 +1267,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     fun update(rawDt: Float) {
         val dt = rawDt.coerceIn(0.001f, 0.05f)
+        synchronized(netLock) {
+            try {
+                updateLocked(dt)
+            } finally {
+                if (isLanHostMode) onHostNetTick?.invoke(dt)
+                else if (isLanClientMode) onClientNetTick?.invoke(dt)
+            }
+        }
+    }
+
+    private fun updateLocked(dt: Float) {
         drainNetwork()
 
         if (phase == MatchPhase.MENU) {
@@ -1451,11 +1488,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     }
 
     private fun smoothRemoteSoldiers(dt: Float) {
-        val k = 1f - exp(-20f * dt)
+        val k = 1f - exp(-22f * dt)
         for (s in soldiers) {
             if (s.isPlayer || !s.netPosInit) continue
             s.revealTimer = if (s.muzzleFlash > 0.2f) 1.6f else max(0f, s.revealTimer - dt)
             s.sprinting = s.vel.horizLength() > 8f
+            if (s.alive && s.netExtrapTimer < 0.08f) {
+                val step = min(dt, 0.08f - s.netExtrapTimer)
+                s.netPos.x += s.netVelX * step
+                s.netPos.z += s.netVelZ * step
+                s.netExtrapTimer += step
+            }
             val dx = s.netPos.x - s.pos.x
             val dy = s.netPos.y - s.pos.y
             val dz = s.netPos.z - s.pos.z
@@ -1586,7 +1629,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         if (input.reloadRequested) {
             input.reloadRequested = false
             if (isLanClientMode) {
-                netReloadFlag = true
+                netReloadSeq++
                 onClientNetAction?.invoke()
             }
             startReload(p)
@@ -1597,7 +1640,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             if (isLanClientMode) {
                 if (p.grenades > 0) {
                     p.grenades--
-                    netGrenadeFlag = true
+                    netGrenadeSeq++
                     onClientNetAction?.invoke()
                     sound.playMelee()
                 }
@@ -1612,7 +1655,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 if (p.meleeCooldown <= 0f) {
                     p.meleeCooldown = 0.65f
                     p.meleeAnim = 1.0f
-                    netMeleeFlag = true
+                    netMeleeSeq++
                     onClientNetAction?.invoke()
                     sound.playMelee()
                 }
@@ -1634,7 +1677,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     ammoSyncHoldoff = 0.22f
                     netFireYaw = p.yaw
                     netFirePitch = p.pitch
-                    netFireFlag = true
+                    netFireSeq++
                     onClientNetAction?.invoke()
                     pRecoil(p, w.recoilPitch)
                     sound.playWeaponShot(w.id)
@@ -1873,7 +1916,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     takeWeapon(s, closest)
                     if (isLanClientMode) {
                         weaponSwapHoldoff = 0.45f
-                        netPickupFlag = true
+                        netPickupSeq++
                         onClientNetAction?.invoke()
                     }
                     nearbyWeaponPickup = null
@@ -2397,7 +2440,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             airstrikeReady = false
             if (isLanClientMode) {
                 // Only the host can apply damage, so ask it to drop the bombs.
-                netStrikeFlag = true
+                netStrikeSeq++
                 strikeRequestHoldoff = 1.5f
                 onClientNetAction?.invoke()
             } else {
@@ -2455,7 +2498,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             }
             TacticalAbility.ORBITAL_STRIKE -> {
                 if (isLanClientMode) {
-                    netStrikeFlag = true
+                    netStrikeSeq++
                     strikeRequestHoldoff = 1.5f
                     onClientNetAction?.invoke()
                 } else {

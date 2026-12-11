@@ -225,9 +225,13 @@ class GameRenderer(
             screenH = height.coerceAtLeast(1)
             GLES30.glViewport(0, 0, screenW, screenH)
             aspect = screenW.toFloat() / screenH.toFloat()
-            val rw = (screenW * dynamicScale).toInt().coerceAtLeast(320)
-            val rh = (screenH * dynamicScale).toInt().coerceAtLeast(180)
-            initPostFbos(rw, rh)
+            if (gfx.bloom) {
+                val rw = (screenW * dynamicScale).toInt().coerceAtLeast(320)
+                val rh = (screenH * dynamicScale).toInt().coerceAtLeast(180)
+                initPostFbos(rw, rh)
+            } else {
+                releasePostFbos()
+            }
         } catch (t: Throwable) {
             Log.e("DieforwinGfx", "onSurfaceChanged failed", t)
             postFboReady = false
@@ -379,11 +383,16 @@ class GameRenderer(
             val targetNs = 1_000_000_000L / cap
             val deadlineNs = lastFrameEndNs + targetNs
             val remainingNs = deadlineNs - System.nanoTime()
-            if (remainingNs > 2_000_000L) {
-                try { Thread.sleep((remainingNs - 1_500_000L) / 1_000_000L) } catch (_: InterruptedException) {}
-            }
-            while (System.nanoTime() < deadlineNs) {
-                Thread.yield()
+            val useSpinWait = cap >= 60 && android.os.Build.VERSION.SDK_INT >= 29
+            if (useSpinWait) {
+                if (remainingNs > 2_000_000L) {
+                    try { Thread.sleep((remainingNs - 1_500_000L) / 1_000_000L) } catch (_: InterruptedException) {}
+                }
+                while (System.nanoTime() < deadlineNs) {
+                    Thread.yield()
+                }
+            } else if (remainingNs > 1_000_000L) {
+                try { Thread.sleep(remainingNs / 1_000_000L) } catch (_: InterruptedException) {}
             }
         }
         val frameStartNs = System.nanoTime()
@@ -414,7 +423,12 @@ class GameRenderer(
         updateSoldierAnims(dt)
         renderShadowPass(arena)
 
-        val usePost = postFboReady
+        if (gfx.bloom && !postFboReady && hdrFloatLinearSupported && screenW > 1 && screenH > 1) {
+            initPostFbos((screenW * dynamicScale).toInt(), (screenH * dynamicScale).toInt())
+        } else if (!gfx.bloom && postFboReady) {
+            releasePostFbos()
+        }
+        val usePost = postFboReady && gfx.bloom
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, if (usePost) sceneFbo else 0)
         GLES30.glViewport(0, 0, if (usePost) sceneW else screenW, if (usePost) sceneH else screenH)
         GLES30.glClearColor(arena.horizonR, arena.horizonG, arena.horizonB, 1.0f)
@@ -545,7 +559,8 @@ class GameRenderer(
         }
 
         // Ejecting gleaming brass shell casings
-        if (world.shellCasings.isNotEmpty()) {
+        val lowFx = !gfx.shadows && !gfx.bloom
+        if (!lowFx && world.shellCasings.isNotEmpty()) {
             GLES30.glUniform4f(litShader.uMaterial, 0.92f, 0.22f, 1f, 0f)
             for (c in world.shellCasings) {
                 Matrix.setIdentityM(modelMatrix, 0)
@@ -610,7 +625,7 @@ class GameRenderer(
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
         // Persistent dark scorched bullet-hole impact decals
-        for (dc in world.impactDecals) {
+        if (!lowFx) for (dc in world.impactDecals) {
             val frac = (dc.life / 2.5f).coerceIn(0f, 1f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, dc.pos.x, dc.pos.y, dc.pos.z)
@@ -619,7 +634,8 @@ class GameRenderer(
         }
 
         // Expanding grenade smoke plumes
-        for (sm in world.smokePuffs) {
+        for ((smIdx, sm) in world.smokePuffs.withIndex()) {
+            if (lowFx && (smIdx and 1) != 0) continue
             val prog = (1f - (sm.life / sm.maxLife)).coerceIn(0f, 1f)
             val rad = sm.startRadius + (sm.endRadius - sm.startRadius) * prog
             val fadeIn = (prog / 0.14f).coerceIn(0f, 1f)
@@ -649,10 +665,9 @@ class GameRenderer(
 
         if (usePost) {
             renderPostProcess()
+            val renderMs = (System.nanoTime() - frameStartNs) / 1_000_000f
+            updateDynamicResolution(renderMs)
         }
-
-        val renderMs = (System.nanoTime() - frameStartNs) / 1_000_000f
-        updateDynamicResolution(renderMs)
     }
 
     private fun renderShadowPass(arena: ArenaType) {

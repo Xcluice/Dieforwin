@@ -19,7 +19,7 @@ class GraphicsConfig {
     fun apply(p: GfxPreset, autoChoice: GfxPreset) {
         preset = p
         when (if (p == GfxPreset.AUTO) autoChoice else p) {
-            GfxPreset.LOW -> { shadows = false; bloom = false; resolution = 0.6f; fpsCap = 30 }
+            GfxPreset.LOW -> { shadows = false; bloom = false; resolution = 0.5f; fpsCap = 30 }
             GfxPreset.BALANCED -> { shadows = true; bloom = false; resolution = 0.8f; fpsCap = 60 }
             else -> { shadows = true; bloom = true; resolution = 1.0f; fpsCap = 60 }
         }
@@ -30,8 +30,8 @@ class GraphicsConfig {
         val FPS_CAPS = intArrayOf(30, 45, 60, 90, 0)
 
         /** Chooses a preset from RAM class (MB), core count and the system's own low-RAM flag. */
-        fun autoPreset(lowRam: Boolean, memoryClassMb: Int, cores: Int): GfxPreset = when {
-            lowRam || memoryClassMb <= 128 || cores <= 4 -> GfxPreset.LOW
+        fun autoPreset(lowRam: Boolean, memoryClassMb: Int, cores: Int, sdkInt: Int = 30): GfxPreset = when {
+            lowRam || memoryClassMb <= 128 || cores <= 4 || sdkInt in 1..27 -> GfxPreset.LOW
             memoryClassMb <= 256 || cores <= 6 -> GfxPreset.BALANCED
             else -> GfxPreset.HIGH
         }

@@ -61,6 +61,7 @@ class HudView(
         resources.getDrawable(resId, context.theme)?.mutate()
 
     @Volatile var cameraSensitivity: Float = 1.0f
+    @Volatile var animationsEnabled: Boolean = true
     @Volatile var sprintLockEnabled: Boolean = false
         set(value) {
             field = value
@@ -496,7 +497,7 @@ class HudView(
         val locked = world.input.sprintLock
         if (!locked && !sprintLockOffered) return
         val now = System.currentTimeMillis()
-        val appear = if (locked) 1f else ((now - sprintLockOfferedAt) / 160f).coerceIn(0f, 1f)
+        val appear = if (locked || !animationsEnabled) 1f else ((now - sprintLockOfferedAt) / 160f).coerceIn(0f, 1f)
         val ease = 1f - (1f - appear) * (1f - appear)
         val cx = sprintLockX
         val cy = sprintLockY + (1f - ease) * 18f * dp
@@ -506,7 +507,7 @@ class HudView(
         // Chevrons stream upwards from the stick towards the lock.
         val top = cy + r + 6f * dp
         val bottom = joyCenterY - joyRadius - 2f * dp
-        if (bottom > top) {
+        if (animationsEnabled && bottom > top) {
             strokePaint.strokeWidth = 2.2f * dp
             for (i in 0 until 3) {
                 val t = ((now % 750L) / 750f + i / 3f) % 1f
@@ -522,7 +523,7 @@ class HudView(
         strokePaint.color = if (lit) offWhite else Color.argb((220 * ease).toInt(), 244, 246, 248)
         strokePaint.strokeWidth = 1.6f * dp
         c.drawCircle(cx, cy, r, strokePaint)
-        if (locked) {
+        if (locked && animationsEnabled) {
             val pulse = (now % 1200L) / 1200f
             strokePaint.color = Color.argb(((1f - pulse) * 190f).toInt(), 245, 200, 54)
             c.drawCircle(cx, cy, r * (1f + pulse * 0.6f), strokePaint)
@@ -691,9 +692,15 @@ class HudView(
             }
 
             if (world.damageDirTimer > 0f && p.alive) drawDamageDirection(canvas, w * 0.5f, h * 0.5f)
-            if (world.killMedalAge < 0.9f) drawKillMedal(canvas, w * 0.5f, h * 0.68f)
-            if (p.alive && p.hp < p.maxHp * 0.35f) drawLowHealthPulse(canvas, w, h, p.hp / p.maxHp)
-            if (p.alive && (p.sprinting || p.slideTimer > 0f)) drawSpeedLines(canvas, w, h, p.slideTimer > 0f)
+            if (animationsEnabled) {
+                if (world.killMedalAge < 0.9f) drawKillMedal(canvas, w * 0.5f, h * 0.68f)
+                if (p.alive && p.hp < p.maxHp * 0.35f) drawLowHealthPulse(canvas, w, h, p.hp / p.maxHp)
+                if (p.alive && (p.sprinting || p.slideTimer > 0f)) drawSpeedLines(canvas, w, h, p.slideTimer > 0f)
+            } else if (p.alive && p.hp < p.maxHp * 0.35f) {
+                strokePaint.color = Color.argb(135, 220, 40, 36)
+                strokePaint.strokeWidth = 6f * dp
+                canvas.drawRect(0f, 0f, w, h, strokePaint)
+            }
 
             if (world.hitMarkerTimer > 0f) {
                 drawHitMarker(canvas, w * 0.5f, h * 0.5f, world.hitMarkerKill, world.hitMarkerHeadshot)
@@ -703,9 +710,15 @@ class HudView(
             }
 
             if (world.damageVignette > 0.02f) {
-                ensureVignetteShader(w, h)
-                vignettePaint.alpha = (world.damageVignette * 210f).toInt().coerceIn(0, 225)
-                canvas.drawRect(0f, 0f, w, h, vignettePaint)
+                if (animationsEnabled) {
+                    ensureVignetteShader(w, h)
+                    vignettePaint.alpha = (world.damageVignette * 210f).toInt().coerceIn(0, 225)
+                    canvas.drawRect(0f, 0f, w, h, vignettePaint)
+                } else {
+                    strokePaint.color = Color.argb((world.damageVignette * 190f).toInt().coerceIn(0, 200), 220, 32, 32)
+                    strokePaint.strokeWidth = 8f * dp
+                    canvas.drawRect(0f, 0f, w, h, strokePaint)
+                }
             }
 
             if (world.finalKillSlowMoTimer > 0f) {
@@ -785,7 +798,7 @@ class HudView(
         c.drawText(txt, bx + 16f * dp, top + 13.5f * dp, textPaint)
 
         if (world.lanWeakConnection) {
-            val pulse = 0.55f + 0.45f * abs(sin((System.currentTimeMillis() % 800L) / 800f * PI.toFloat()))
+            val pulse = if (animationsEnabled) 0.55f + 0.45f * abs(sin((System.currentTimeMillis() % 800L) / 800f * PI.toFloat())) else 0.92f
             val warnTop = top + pillH + 4f * dp
             val warnW = 108f * dp
             val warnH = 18f * dp
@@ -829,7 +842,7 @@ class HudView(
     private fun drawQuickChatWheel(c: Canvas, w: Float, h: Float) {
         val cx = w * 0.5f
         val cy = h * 0.50f
-        val elapsed = ((System.currentTimeMillis() - quickChatOpenedAt) / 150f).coerceIn(0f, 1f)
+        val elapsed = if (animationsEnabled) ((System.currentTimeMillis() - quickChatOpenedAt) / 150f).coerceIn(0f, 1f) else 1f
         val ease = 1f - (1f - elapsed) * (1f - elapsed)
         val outerR = 112f * dp * (0.72f + 0.28f * ease)
         val innerR = 26f * dp
@@ -889,7 +902,7 @@ class HudView(
             if (sx < 0f || sx > w || sy < 0f || sy > h) continue
             val dist = me.pos.dist(s.pos)
             val fade = (1.15f - dist / 60f).coerceIn(0.55f, 1f)
-            val bob = sin((System.currentTimeMillis() % 1400L) / 1400f * 2f * PI.toFloat()) * 1.5f * dp
+            val bob = if (animationsEnabled) sin((System.currentTimeMillis() % 1400L) / 1400f * 2f * PI.toFloat()) * 1.5f * dp else 0f
             val tip = sy + bob
             val size = (if (s.isRemoteHuman) 7f else 6f) * dp
             val marker = tmpPath.apply { reset();
@@ -917,7 +930,7 @@ class HudView(
     private fun drawThermalEnemyMarkers(c: Canvas, w: Float, h: Float) {
         val m = world.hudViewProjection ?: return
         val me = world.playerOrNull ?: return
-        val pulse = 0.85f + 0.15f * sin((System.currentTimeMillis() % 700L) / 700f * 2f * PI.toFloat())
+        val pulse = if (animationsEnabled) 0.85f + 0.15f * sin((System.currentTimeMillis() % 700L) / 700f * 2f * PI.toFloat()) else 1f
         for (s in world.soldiers) {
             if (s.isPlayer || !s.alive || world.isTeammate(me, s)) continue
             val x = s.pos.x
@@ -989,7 +1002,7 @@ class HudView(
 
     private fun drawHitMarker(c: Canvas, cx: Float, cy: Float, isKill: Boolean, isHeadshot: Boolean) {
         // Pops outward on impact, then settles.
-        val pop = 1f + (world.hitMarkerTimer / 0.30f).coerceIn(0f, 1f) * 0.45f
+        val pop = if (animationsEnabled) 1f + (world.hitMarkerTimer / 0.30f).coerceIn(0f, 1f) * 0.45f else 1f
         val g = 5.5f * dp * pop
         val s = (if (isHeadshot) 16.5f * dp else 14f * dp) * pop
         strokePaint.color = when {
@@ -1016,7 +1029,7 @@ class HudView(
 
         val scale = (rad * 0.86f) / world.map.halfSize
         // Iterate (not index): the game thread can swap the roster while we draw.
-        if (world.uavTimer > 0f) {
+        if (animationsEnabled && world.uavTimer > 0f) {
             // Rotating radar sweep with a fading trail.
             val sweep = (System.currentTimeMillis() % 1600L) / 1600f * 360f
             for (i in 0 until 6) {
@@ -1228,7 +1241,7 @@ class HudView(
 
         val cx = w * 0.5f
         val y = 84f * dp
-        val age = (System.currentTimeMillis() - calloutShownAt(world.calloutTitle)) / 240f
+        val age = if (animationsEnabled) (System.currentTimeMillis() - calloutShownAt(world.calloutTitle)) / 240f else 2f
         val anim = age.coerceIn(0f, 1f)
         val ease = 1f - (1f - anim) * (1f - anim) * (1f - anim)
         val grow = 1f + (1f - ease) * 0.50f
@@ -1371,7 +1384,7 @@ class HudView(
         strokePaint.strokeWidth = 2.8f * dp
         c.drawArc(b.cx - r, b.cy - r, b.cx + r, b.cy + r, -90f, sweep, false, strokePaint)
 
-        if (ready) {
+        if (ready && animationsEnabled) {
             val t = (System.currentTimeMillis() % 1100L) / 1100f
             strokePaint.color = Color.argb(((1f - t) * 220f).toInt(), Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
             strokePaint.strokeWidth = 2f * dp
@@ -1393,7 +1406,7 @@ class HudView(
     private fun drawHitPopup(c: Canvas, cx: Float, cy: Float) {
         val frac = (world.hitPopupTimer / 0.90f).coerceIn(0f, 1f)
         val alpha = (min(1f, frac * 2.2f) * 255f).toInt()
-        val rise = (1f - frac) * 24f * dp
+        val rise = if (animationsEnabled) (1f - frac) * 24f * dp else 0f
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = if (world.hitPopupIsHeadshot) 13f * dp else 11.5f * dp
         textPaint.color = if (world.hitPopupIsHeadshot) Color.argb(alpha, 245, 200, 54) else Color.argb(alpha, 242, 245, 250)
@@ -1564,7 +1577,7 @@ class HudView(
                 val bottom = (b.cy + half).toInt()
 
                 c.save()
-                if (!editMode && b.id == "reload" && p.reloadTimer > 0f) {
+                if (animationsEnabled && !editMode && b.id == "reload" && p.reloadTimer > 0f) {
                     val spinDeg = ((System.currentTimeMillis() % 900L) / 900f) * 360f
                     c.rotate(spinDeg, b.cx, b.cy)
                 }

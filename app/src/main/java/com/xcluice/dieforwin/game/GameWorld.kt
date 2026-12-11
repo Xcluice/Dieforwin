@@ -358,6 +358,15 @@ class InputState {
 
 const val ALPHA_SEATS = 3
 
+data class DamagePopup(
+    val pos: Vec3,
+    val amount: Int,
+    val headshot: Boolean,
+    val kill: Boolean,
+    var life: Float = 0.72f,
+    val maxLife: Float = 0.72f
+)
+
 class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     private companion object {
         const val SLIDE_SEC = 0.65f
@@ -426,6 +435,23 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     // Operator customization & active tactical ability (charges over time + accelerates on kills)
     @Volatile var playerCallsign: String = "YOU"
     @Volatile var selectedSkin: OperatorSkin = OperatorSkin.RANGER
+    @Volatile var equippedWeaponCamo: WeaponCamo = WeaponCamo.STANDARD
+    @Volatile var playerTitle: PlayerTitle = PlayerTitle.ROOKIE
+    val damagePopups = ArrayList<DamagePopup>()
+    val rivalryKillsAgainst = HashMap<Int, Int>()
+    val rivalryDeathsTo = HashMap<Int, Int>()
+    private var lastKillerId: Int = -1
+    @Volatile var rivalryBannerText: String = ""
+    @Volatile var rivalryBannerTimer: Float = 0f
+    val liveContracts = ArrayList<LiveContractState>()
+    @Volatile var contractBannerText: String = ""
+    @Volatile var contractBannerSub: String = ""
+    @Volatile var contractBannerTimer: Float = 0f
+    @Volatile var contractCoinsEarned: Int = 0
+    @Volatile var contractXpEarned: Int = 0
+    val soldierHeadshots = HashMap<Int, Int>()
+    val soldierDamageDealt = HashMap<Int, Int>()
+    val soldierBestStreak = HashMap<Int, Int>()
     @Volatile var operatorPreviewMode: Boolean = false
     @Volatile var equippedAbility: TacticalAbility = TacticalAbility.UAV_RECON
     @Volatile var abilityCharge: Float = 0f
@@ -1295,6 +1321,22 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         wasPlayerLeading = false
         announcedFinal30 = false
         lastCountdownSec = -1
+        damagePopups.clear()
+        rivalryKillsAgainst.clear()
+        rivalryDeathsTo.clear()
+        lastKillerId = -1
+        rivalryBannerText = ""
+        rivalryBannerTimer = 0f
+        liveContracts.clear()
+        liveContracts.addAll(LiveContracts.rollForMatch(System.currentTimeMillis()))
+        contractBannerText = ""
+        contractBannerSub = ""
+        contractBannerTimer = 0f
+        contractCoinsEarned = 0
+        contractXpEarned = 0
+        soldierHeadshots.clear()
+        soldierDamageDealt.clear()
+        soldierBestStreak.clear()
     }
 
     /** How far a point lies towards a team's home end of the arena (negative = enemy half). */
@@ -1646,6 +1688,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             sm.pos.z += sm.vel.z * simDt
             sm.life <= 0f
         }
+        if (rivalryBannerTimer > 0f) rivalryBannerTimer = max(0f, rivalryBannerTimer - dt)
+        if (contractBannerTimer > 0f) contractBannerTimer = max(0f, contractBannerTimer - dt)
+        damagePopups.removeIf { dp ->
+            dp.life -= dt
+            dp.pos.y += 0.65f * dt
+            dp.life <= 0f
+        }
         if (!isLanClientMode) {
             killFeed.update(dt)
         }
@@ -1757,6 +1806,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         // Crouching out of a sprint is a slide.
         if (p.sprinting && input.crouching && p.onGround && p.slideTimer <= 0f) {
             p.slideTimer = SLIDE_SEC
+            sound.playSlide()
         }
         p.crouching = input.crouching
         p.aiming = input.aiming && p.slideTimer <= 0f
@@ -2570,6 +2620,21 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
 
         val isHeadshot = via.endsWith(" HS")
+        if (attacker.id != victim.id) {
+            soldierDamageDealt[attacker.id] = (soldierDamageDealt[attacker.id] ?: 0) + effectiveDmg.toInt().coerceAtLeast(1)
+        }
+        if (attacker.isPlayer && attacker.id != victim.id) {
+            if (damagePopups.size >= 16) damagePopups.removeAt(0)
+            val jitterX = (rng.nextFloat() - 0.5f) * 0.35f
+            damagePopups.add(
+                DamagePopup(
+                    pos = Vec3(victim.pos.x + jitterX, victim.pos.y + victim.hitboxHeight + 0.15f, victim.pos.z),
+                    amount = effectiveDmg.toInt().coerceAtLeast(1),
+                    headshot = isHeadshot,
+                    kill = victim.hp <= 0f
+                )
+            )
+        }
         if (victim.hp <= 0f) {
             victim.hp = 0f
             victim.alive = false
@@ -2579,8 +2644,13 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             if (attacker.id != victim.id) {
                 attacker.kills++
                 attacker.killSeq++
+                if (isHeadshot) {
+                    soldierHeadshots[attacker.id] = (soldierHeadshots[attacker.id] ?: 0) + 1
+                }
                 if (via != "AIRSTRIKE") {
                     attacker.lifeStreak++
+                    val prevBest = soldierBestStreak[attacker.id] ?: 0
+                    if (attacker.lifeStreak > prevBest) soldierBestStreak[attacker.id] = attacker.lifeStreak
                     if (attacker.isRemoteHuman && attacker.lifeStreak == 5) attacker.strikeReady = true
                 }
                 if (gameMode == GameMode.TDM) {
@@ -2609,6 +2679,17 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 currentStreak = 0
                 multiKillCount = 0
                 multiKillWindow = 0f
+                if (attacker.id != victim.id) {
+                    lastKillerId = attacker.id
+                    val theirs = (rivalryDeathsTo[attacker.id] ?: 0) + 1
+                    rivalryDeathsTo[attacker.id] = theirs
+                    val yours = rivalryKillsAgainst[attacker.id] ?: 0
+                    rivalryBannerText = "YOU $yours – $theirs ${attacker.name}"
+                    rivalryBannerTimer = 2.8f
+                    if (theirs >= 3 && theirs - yours >= 3) {
+                        triggerCallout("NEMESIS", "${attacker.name} LEADS $theirs–$yours", 2.2f, 1)
+                    }
+                }
             }
 
             if (attacker.isPlayer && attacker.id != victim.id) {
@@ -2617,7 +2698,27 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 hitMarkerKill = true
                 hitMarkerHeadshot = isHeadshot
                 camShake = max(camShake, 0.22f)
-                onPlayerKillFeedback(isHeadshot = isHeadshot, countsForStreak = via != "AIRSTRIKE", canStrike = true)
+                val yours = (rivalryKillsAgainst[victim.id] ?: 0) + 1
+                rivalryKillsAgainst[victim.id] = yours
+                val theirs = rivalryDeathsTo[victim.id] ?: 0
+                rivalryBannerText = "YOU $yours – $theirs ${victim.name}"
+                rivalryBannerTimer = 2.8f
+                val isPayback = (victim.id == lastKillerId)
+                if (isPayback) lastKillerId = -1
+                val isDominating = (yours >= 3 && yours - theirs >= 3)
+                onPlayerKillFeedback(
+                    isHeadshot = isHeadshot,
+                    countsForStreak = via != "AIRSTRIKE",
+                    canStrike = true,
+                    paybackTarget = if (isPayback) victim.name else null,
+                    dominatingTarget = if (!isPayback && isDominating) "${victim.name} · $yours–$theirs" else null
+                )
+                advanceLiveContracts(
+                    isHeadshot = isHeadshot,
+                    isPistol = attacker.activeWeapon.type == WeaponType.PISTOL,
+                    isCloseRange = attacker.pos.dist(victim.pos) <= 10.5f,
+                    streakNow = currentStreak
+                )
             }
             val msg = "${attacker.name} [$via] ${victim.name}"
             killFeed.push(msg, 4.5f, attacker.isPlayer || victim.isPlayer)
@@ -2640,7 +2741,36 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         calloutAccent = accent
     }
 
-    private fun onPlayerKillFeedback(isHeadshot: Boolean, countsForStreak: Boolean, canStrike: Boolean) {
+    private fun advanceLiveContracts(isHeadshot: Boolean, isPistol: Boolean, isCloseRange: Boolean, streakNow: Int) {
+        for (st in liveContracts) {
+            if (st.completed) continue
+            val next = when (st.contract.kind) {
+                LiveContractKind.KILLS -> st.progress + 1
+                LiveContractKind.HEADSHOTS -> st.progress + if (isHeadshot) 1 else 0
+                LiveContractKind.STREAK -> max(st.progress, streakNow)
+                LiveContractKind.PISTOL_KILLS -> st.progress + if (isPistol) 1 else 0
+                LiveContractKind.CLOSE_KILLS -> st.progress + if (isCloseRange) 1 else 0
+            }.coerceAtMost(st.contract.target)
+            st.progress = next
+            if (st.progress >= st.contract.target) {
+                st.completed = true
+                contractCoinsEarned += st.contract.coinReward
+                contractXpEarned += st.contract.xpReward
+                contractBannerText = "CONTRACT COMPLETE · ${st.contract.title}"
+                contractBannerSub = "+${st.contract.coinReward} COINS  ·  +${st.contract.xpReward} XP"
+                contractBannerTimer = 3.2f
+                sound.playContractComplete()
+            }
+        }
+    }
+
+    private fun onPlayerKillFeedback(
+        isHeadshot: Boolean,
+        countsForStreak: Boolean,
+        canStrike: Boolean,
+        paybackTarget: String? = null,
+        dominatingTarget: String? = null
+    ) {
         var earned = ""
         if (countsForStreak) {
             currentStreak++
@@ -2683,22 +2813,37 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             else -> ""
         }
 
+        val audioStep = max(multiKillCount, currentStreak)
         val title = multiTitle.ifEmpty { streakTitle }
         when {
             title.isNotEmpty() -> {
-                val sub = earned.ifEmpty { if (isHeadshot) "HEADSHOT · $currentStreak STREAK" else "$currentStreak KILL STREAK" }
+                val sub = earned.ifEmpty {
+                    when {
+                        paybackTarget != null -> "PAYBACK ON $paybackTarget · $currentStreak STREAK"
+                        isHeadshot -> "HEADSHOT · $currentStreak STREAK"
+                        else -> "$currentStreak KILL STREAK"
+                    }
+                }
                 triggerCallout(title, sub, 2.3f, 0)
-                sound.playStreak()
+                if (isHeadshot) sound.playHeadshot(audioStep) else sound.playStreak(audioStep)
             }
             earned.isNotEmpty() -> {
                 triggerCallout("SCORESTREAK", earned, 2.2f, 0)
-                sound.playStreak()
+                sound.playStreak(audioStep)
+            }
+            paybackTarget != null -> {
+                triggerCallout("PAYBACK!", "REVENGE ON $paybackTarget", 1.9f, 0)
+                if (isHeadshot) sound.playHeadshot(audioStep) else sound.playKill(audioStep)
+            }
+            dominatingTarget != null -> {
+                triggerCallout("DOMINATING!", dominatingTarget, 1.9f, 0)
+                if (isHeadshot) sound.playHeadshot(audioStep) else sound.playKill(audioStep)
             }
             isHeadshot -> {
                 triggerCallout("HEADSHOT", "CRITICAL KILL", 1.5f, 0)
-                sound.playHeadshot()
+                sound.playHeadshot(audioStep)
             }
-            else -> sound.playKill()
+            else -> sound.playKill(audioStep)
         }
     }
 

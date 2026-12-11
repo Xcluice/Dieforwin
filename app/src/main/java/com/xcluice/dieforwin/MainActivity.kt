@@ -87,6 +87,7 @@ class MainActivity : Activity() {
     private lateinit var matchOverOverlay: FrameLayout
 
     private lateinit var menuShell: LinearLayout
+    private var menuMotionView: MenuMotionView? = null
     private lateinit var menuAudioBtn: android.widget.ImageView
     private lateinit var menuViewBtn: android.widget.ImageView
     private lateinit var menuModeValue: TextView
@@ -305,8 +306,9 @@ class MainActivity : Activity() {
                         world.lanBannerText = lan.statusText
                     }
                     val nowMs = android.os.SystemClock.uptimeMillis()
-                    val lowEndHud = android.os.Build.VERSION.SDK_INT <= 27 || renderer.gfx.fpsCap <= 30
-                    if (!lowEndHud || world.phase != MatchPhase.PLAYING || nowMs - lastHudInvalidateMs >= 42L) {
+                    val lowEndHud = android.os.Build.VERSION.SDK_INT <= 27 || renderer.gfx.fpsCap <= 30 || !renderer.gfx.animations
+                    val hudIntervalMs = if (!renderer.gfx.animations) 66L else 42L
+                    if (!lowEndHud || world.phase != MatchPhase.PLAYING || nowMs - lastHudInvalidateMs >= hudIntervalMs) {
                         lastHudInvalidateMs = nowMs
                         hudView.invalidate()
                     }
@@ -412,14 +414,17 @@ class MainActivity : Activity() {
             applyCutoutInsets(l, r)
             insets
         }
+        applyPerformanceUiFlags()
         refreshDynamicLabels()
         syncOverlays()
 
-        lateinit var introView: IntroMotionView
-        introView = IntroMotionView(this, "v${BuildConfig.VERSION_NAME}") {
-            rootLayout.removeView(introView)
+        if (renderer.gfx.animations) {
+            lateinit var introView: IntroMotionView
+            introView = IntroMotionView(this, "v${BuildConfig.VERSION_NAME}") {
+                rootLayout.removeView(introView)
+            }
+            rootLayout.addView(introView, FrameLayout.LayoutParams(-1, -1))
         }
-        rootLayout.addView(introView, FrameLayout.LayoutParams(-1, -1))
 
         prefs.getString("last_crash_trace", null)?.let { trace ->
             prefs.edit().remove("last_crash_trace").apply()
@@ -505,7 +510,9 @@ class MainActivity : Activity() {
             textSize = sizeSp
             setTextColor(color)
             typeface = GameFont.bold(this@MainActivity)
-            setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(220, 0, 0, 0))
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                setShadowLayer(dp(4).toFloat(), 0f, dp(1).toFloat(), Color.argb(220, 0, 0, 0))
+            }
             isSingleLine = true
         }
 
@@ -531,9 +538,11 @@ class MainActivity : Activity() {
         }
         setOnClickListener {
             onClick()
-            animate().cancel()
-            alpha = 0.65f
-            animate().alpha(1f).setDuration(110).start()
+            if (::renderer.isInitialized && renderer.gfx.animations) {
+                animate().cancel()
+                alpha = 0.65f
+                animate().alpha(1f).setDuration(110).start()
+            }
         }
     }
 
@@ -551,9 +560,11 @@ class MainActivity : Activity() {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setOnClickListener {
                 onClick()
-                animate().cancel()
-                scaleX = 0.82f; scaleY = 0.82f
-                animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                if (::renderer.isInitialized && renderer.gfx.animations) {
+                    animate().cancel()
+                    scaleX = 0.82f; scaleY = 0.82f
+                    animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                }
             }
         }
 
@@ -785,7 +796,7 @@ class MainActivity : Activity() {
             world.player.chosenPrimary = primary
             world.player.slots[0] = WeaponSlot(primary)
             world.player.activeSlot = 0
-            world.triggerMatchIntro(2.6f)
+            if (renderer.gfx.animations) world.triggerMatchIntro(2.6f) else world.triggerMatchIntro(0f)
             pendingTargetPhase = null
         }
         lastObservedPhase = MatchPhase.PLAYING
@@ -844,16 +855,24 @@ class MainActivity : Activity() {
     /** First launch: pick settings that suit this phone. Later launches: restore what the player chose. */
     private fun loadGraphics() {
         val g = renderer.gfx
+        val auto = autoGfxPreset()
         val saved = prefs.getString("gfx_preset", null)?.let { n -> GfxPreset.values().firstOrNull { it.name == n } }
-        if (saved == null) {
-            g.apply(GfxPreset.AUTO, autoGfxPreset())
+        if (saved == null || saved == GfxPreset.AUTO) {
+            g.apply(GfxPreset.AUTO, auto)
         } else {
             g.preset = saved
-            g.shadows = prefs.getBoolean("gfx_shadows", true)
-            g.bloom = prefs.getBoolean("gfx_bloom", true)
-            g.resolution = prefs.getFloat("gfx_res", 1f).coerceIn(0.5f, 1f)
-            g.fpsCap = prefs.getInt("gfx_fps", 60)
+            g.shadows = prefs.getBoolean("gfx_shadows", saved != GfxPreset.LOW)
+            g.bloom = prefs.getBoolean("gfx_bloom", saved == GfxPreset.HIGH)
+            g.animations = prefs.getBoolean("gfx_anim", saved != GfxPreset.LOW)
+            g.resolution = prefs.getFloat("gfx_res", if (saved == GfxPreset.LOW) 0.5f else 1f).coerceIn(0.5f, 1f)
+            g.fpsCap = prefs.getInt("gfx_fps", if (saved == GfxPreset.LOW) 30 else 60)
         }
+    }
+
+    private fun applyPerformanceUiFlags() {
+        val animOn = ::renderer.isInitialized && renderer.gfx.animations
+        if (::hudView.isInitialized) hudView.animationsEnabled = animOn
+        menuMotionView?.visibility = if (animOn) View.VISIBLE else View.GONE
     }
 
     /** Draws the 3D scene at a fraction of the screen size; Android scales it up while the HUD stays crisp. */
@@ -955,7 +974,10 @@ class MainActivity : Activity() {
             )
         }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
 
-        wrap.addView(MenuMotionView(this), FrameLayout.LayoutParams(-1, -1))
+        menuMotionView = MenuMotionView(this).also {
+            it.visibility = if (::renderer.isInitialized && renderer.gfx.animations) View.VISIBLE else View.GONE
+            wrap.addView(it, FrameLayout.LayoutParams(-1, -1))
+        }
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1030,9 +1052,11 @@ class MainActivity : Activity() {
                 setPadding(0, dp(5), dp(12), dp(5))
                 setOnClickListener {
                     onClick()
-                    animate().cancel()
-                    alpha = 0.65f
-                    animate().alpha(1f).setDuration(110).start()
+                    if (::renderer.isInitialized && renderer.gfx.animations) {
+                        animate().cancel()
+                        alpha = 0.65f
+                        animate().alpha(1f).setDuration(110).start()
+                    }
                 }
             }
             val tagRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1088,9 +1112,11 @@ class MainActivity : Activity() {
                 setPadding(dp(12), dp(6), 0, dp(6))
                 setOnClickListener {
                     onClick()
-                    animate().cancel()
-                    alpha = 0.65f
-                    animate().alpha(1f).setDuration(110).start()
+                    if (::renderer.isInitialized && renderer.gfx.animations) {
+                        animate().cancel()
+                        alpha = 0.65f
+                        animate().alpha(1f).setDuration(110).start()
+                    }
                 }
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1256,8 +1282,10 @@ class MainActivity : Activity() {
             override fun gfxChanged() {
                 val g = renderer.gfx
                 prefs.edit().putString("gfx_preset", g.preset.name).putBoolean("gfx_shadows", g.shadows)
-                    .putBoolean("gfx_bloom", g.bloom).putFloat("gfx_res", g.resolution).putInt("gfx_fps", g.fpsCap).apply()
+                    .putBoolean("gfx_bloom", g.bloom).putBoolean("gfx_anim", g.animations)
+                    .putFloat("gfx_res", g.resolution).putInt("gfx_fps", g.fpsCap).apply()
                 applyRenderResolution()
+                applyPerformanceUiFlags()
             }
             override var sprintLockEnabled: Boolean
                 get() = hudView.sprintLockEnabled
@@ -1546,7 +1574,7 @@ class MainActivity : Activity() {
                 world.player.chosenPrimary = primary
                 world.player.slots[0] = WeaponSlot(primary)
                 world.player.activeSlot = 0
-                world.triggerMatchIntro(2.6f)
+                if (renderer.gfx.animations) world.triggerMatchIntro(2.6f) else world.triggerMatchIntro(0f)
                 pendingTargetPhase = null
             }
             lastObservedPhase = MatchPhase.PLAYING
@@ -2041,7 +2069,7 @@ class MainActivity : Activity() {
             world.player.chosenPrimary = primary
             world.player.slots[0] = WeaponSlot(primary)
             world.player.activeSlot = 0
-            world.triggerMatchIntro(2.6f)
+            if (renderer.gfx.animations) world.triggerMatchIntro(2.6f) else world.triggerMatchIntro(0f)
             pendingTargetPhase = null
         }
         lastObservedPhase = MatchPhase.PLAYING
@@ -2212,7 +2240,7 @@ class MainActivity : Activity() {
         val wasMainHidden = menuOverlay.visibility != View.VISIBLE
         if (showMain) refreshDynamicLabels()
         animateVisibility(menuOverlay, showMain)
-        if (showMain && wasMainHidden) {
+        if (showMain && wasMainHidden && ::renderer.isInitialized && renderer.gfx.animations) {
             menuLeftCol.translationX = -dp(14).toFloat(); menuLeftCol.alpha = 0f
             menuLeftCol.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
             menuRightCol.translationX = dp(14).toFloat(); menuRightCol.alpha = 0f
@@ -2253,6 +2281,14 @@ class MainActivity : Activity() {
     }
 
     private fun animateVisibility(view: View, show: Boolean) {
+        if (::renderer.isInitialized && !renderer.gfx.animations) {
+            view.animate().cancel()
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.visibility = if (show) View.VISIBLE else View.GONE
+            return
+        }
         if (show) {
             if (view.visibility == View.VISIBLE && view.alpha >= 0.99f) return
             view.animate().cancel()

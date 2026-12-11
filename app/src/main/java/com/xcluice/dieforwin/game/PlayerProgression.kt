@@ -40,6 +40,85 @@ enum class OperatorSkin(
     }
 }
 
+/**
+ * Procedural weapon mastery camos unlocked by career kills (0 KB extra asset cost — pure shader uniforms).
+ */
+enum class WeaponCamo(
+    val id: String,
+    val displayName: String,
+    val unlockKills: Int,
+    val tintR: Float,
+    val tintG: Float,
+    val tintB: Float,
+    val metallic: Float,
+    val roughness: Float,
+    val swatchColor: Int
+) {
+    STANDARD(
+        "standard", "STANDARD", 0,
+        1.15f, 1.14f, 1.12f, 0.86f, 0.25f, 0xFF6B7280.toInt()
+    ),
+    URBAN(
+        "urban", "URBAN SLATE", 10,
+        0.88f, 0.96f, 1.12f, 0.78f, 0.34f, 0xFF64748B.toInt()
+    ),
+    ARCTIC(
+        "arctic", "ARCTIC FROST", 25,
+        1.32f, 1.40f, 1.48f, 0.70f, 0.26f, 0xFFCBD5E1.toInt()
+    ),
+    CRIMSON(
+        "crimson", "CRIMSON RED", 50,
+        1.55f, 0.56f, 0.50f, 0.86f, 0.22f, 0xFFDC2626.toInt()
+    ),
+    CARBON(
+        "carbon", "CARBON STEALTH", 80,
+        0.46f, 0.48f, 0.54f, 0.90f, 0.20f, 0xFF27272A.toInt()
+    ),
+    GOLD(
+        "gold", "PRESTIGE GOLD", 120,
+        1.68f, 1.32f, 0.44f, 0.96f, 0.16f, 0xFFEAB308.toInt()
+    ),
+    OBSIDIAN(
+        "obsidian", "OBSIDIAN", 200,
+        0.58f, 0.42f, 0.86f, 0.95f, 0.14f, 0xFF6D28D9.toInt()
+    );
+
+    fun isUnlocked(careerKills: Int): Boolean = careerKills >= unlockKills
+
+    companion object {
+        fun byId(id: String?): WeaponCamo = values().firstOrNull { it.id == id } ?: STANDARD
+    }
+}
+
+/**
+ * Unlockable calling-card titles displayed in Operator, LAN Lobby, and Match Results.
+ */
+enum class PlayerTitle(
+    val id: String,
+    val label: String,
+    val requirement: String
+) {
+    ROOKIE("rookie", "ROOKIE", "DEFAULT TITLE"),
+    ONE_TAP("one_tap", "ONE-TAP", "10 CAREER HEADSHOTS"),
+    NUKETOWN_DEMON("nuketown_demon", "NUKETOWN DEMON", "3 MATCH WINS"),
+    UNSTOPPABLE("unstoppable", "UNSTOPPABLE", "5+ KILL STREAK"),
+    VETERAN("veteran", "VETERAN", "75 CAREER KILLS"),
+    GOLD_MASTER("gold_master", "GOLD MASTER", "200 CAREER KILLS");
+
+    fun isUnlocked(careerKills: Int, careerHeadshots: Int, careerWins: Int, bestStreak: Int): Boolean = when (this) {
+        ROOKIE -> true
+        ONE_TAP -> careerHeadshots >= 10
+        NUKETOWN_DEMON -> careerWins >= 3
+        UNSTOPPABLE -> bestStreak >= 5
+        VETERAN -> careerKills >= 75
+        GOLD_MASTER -> careerKills >= 200
+    }
+
+    companion object {
+        fun byId(id: String?): PlayerTitle = values().firstOrNull { it.id == id } ?: ROOKIE
+    }
+}
+
 enum class TacticalAbility(
     val id: String,
     val displayName: String,
@@ -92,28 +171,31 @@ data class MatchCoinReward(
     val headshotCoins: Int,
     val completionCoins: Int,
     val winBonusCoins: Int,
-    val mvpBonusCoins: Int
+    val mvpBonusCoins: Int,
+    val contractBonusCoins: Int = 0
 ) {
-    val total: Int get() = killCoins + headshotCoins + completionCoins + winBonusCoins + mvpBonusCoins
+    val total: Int get() = killCoins + headshotCoins + completionCoins + winBonusCoins + mvpBonusCoins + contractBonusCoins
 }
 
 object CoinEconomy {
-    const val COINS_PER_KILL = 2
-    const val COINS_PER_HEADSHOT = 1
-    const val COINS_MATCH_COMPLETE = 5
-    const val COINS_WIN_BONUS = 10
-    const val COINS_MVP_BONUS = 8
+    const val COINS_PER_KILL = 10
+    const val COINS_PER_HEADSHOT = 5
+    const val COINS_MATCH_COMPLETE = 25
+    const val COINS_WIN_BONUS = 50
+    const val COINS_MVP_BONUS = 30
 
     fun calculateMatchReward(
         kills: Int,
         headshots: Int,
         won: Boolean,
-        isMvp: Boolean
+        isMvp: Boolean,
+        contractBonusCoins: Int = 0
     ): MatchCoinReward = MatchCoinReward(
         killCoins = kills.coerceAtLeast(0) * COINS_PER_KILL,
         headshotCoins = headshots.coerceAtLeast(0) * COINS_PER_HEADSHOT,
         completionCoins = COINS_MATCH_COMPLETE,
         winBonusCoins = if (won) COINS_WIN_BONUS else 0,
-        mvpBonusCoins = if (isMvp) COINS_MVP_BONUS else 0
+        mvpBonusCoins = if (isMvp) COINS_MVP_BONUS else 0,
+        contractBonusCoins = contractBonusCoins.coerceAtLeast(0)
     )
 }

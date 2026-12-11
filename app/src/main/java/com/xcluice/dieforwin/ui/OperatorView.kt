@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import com.xcluice.dieforwin.game.MilitaryRank
 import com.xcluice.dieforwin.game.OperatorSkin
+import com.xcluice.dieforwin.game.PlayerTitle
+import com.xcluice.dieforwin.game.WeaponCamo
 import kotlin.math.sin
 
 /**
@@ -18,9 +20,14 @@ class OperatorView(context: Context, private val host: Host) : ArtScreen(context
         val coins: Int
         val rank: MilitaryRank
         val equippedSkin: OperatorSkin
+        val equippedCamo: WeaponCamo
+        val equippedTitle: PlayerTitle
+        val careerKills: Int
         fun isSkinUnlocked(skin: OperatorSkin): Boolean
         fun onEditCallsign()
         fun onSelectOrBuySkin(skin: OperatorSkin)
+        fun onCycleCamo()
+        fun onCycleTitle()
         fun onDone()
     }
 
@@ -71,23 +78,43 @@ class OperatorView(context: Context, private val host: Host) : ArtScreen(context
         text(c, "LVL ${host.rank.level}", l + 58f, t + 46f, 10f, MUTED)
         text(c, host.rank.title, l + 58f, t + 62f, 12.5f, TEXT, LEFT, r - l - 68f)
 
-        val nameTop = t + 86f
-        val nameBot = nameTop + 36f
+        val nameTop = t + 76f
+        val nameBot = nameTop + 30f
         c.drawRect(l + 12f, nameTop, r - 12f, nameBot, fill(alpha(INK, 0.85f)))
         c.drawRect(l + 12f, nameBot - 2f, r - 12f, nameBot, fill(GOLD))
-        text(c, host.callsign, (l + r) * 0.5f, nameTop + 24f, 16f, TEXT, CENTER, r - l - 32f)
+        text(c, host.callsign, (l + r) * 0.5f, nameTop + 21f, 14.5f, TEXT, CENTER, r - l - 32f)
 
-        button(c, l + 12f, topCardB - 44f, r - 12f, topCardB - 12f, "CHANGE NAME", true, "op_name") {
+        // Unlockable Calling-Card Title pill (tap to cycle)
+        val titleTop = nameBot + 6f
+        val titleBot = titleTop + 24f
+        c.drawRect(l + 12f, titleTop, r - 12f, titleBot, fill(alpha(PANEL, 0.90f)))
+        c.drawRect(l + 12f, titleTop, r - 12f, titleBot, line(alpha(ALLY, 0.55f), 1.1f))
+        text(c, "TITLE: ${host.equippedTitle.label} ▸", (l + r) * 0.5f, titleTop + 16f, 9f, ALLY, CENTER, r - l - 28f)
+        tappable(l + 12f, titleTop, r - 12f, titleBot, "op_title") { host.onCycleTitle() }
+
+        button(c, l + 12f, topCardB - 38f, r - 12f, topCardB - 10f, "CHANGE NAME", true, "op_name") {
             host.onEditCallsign()
         }
 
-        // Coin info card
-        val botCardT = topCardB + 10f
+        // Weapon Mastery Camo card (tap to cycle unlocked camos)
+        val botCardT = topCardB + 8f
         card(c, l, botCardT, r, b, ALLY)
-        drawCoinGlyph(c, l + 24f, botCardT + 26f, 10f)
-        text(c, "${host.coins} COINS", l + 42f, botCardT + 31f, 14f, GOLD)
-        text(c, "EARN +10 PER KILL · +5 HS", l + 12f, botCardT + 54f, 8.5f, MUTED, LEFT, r - l - 24f)
-        text(c, "+50 WIN · +30 MVP · CLAIM POST-MATCH", l + 12f, botCardT + 68f, 8.5f, MUTED, LEFT, r - l - 24f)
+        val camo = host.equippedCamo
+        val nextCamo = WeaponCamo.values().firstOrNull { !it.isUnlocked(host.careerKills) }
+        text(c, "WEAPON CAMO · TAP TO CYCLE", l + 12f, botCardT + 18f, 8.5f, ALLY, LEFT, r - l - 24f)
+        val swL = l + 12f
+        val swT = botCardT + 26f
+        c.drawRect(swL, swT, swL + 22f, swT + 22f, fill(camo.swatchColor))
+        c.drawRect(swL, swT, swL + 22f, swT + 22f, line(alpha(Color.WHITE, 0.55f), 1.2f))
+        text(c, camo.displayName, swL + 30f, swT + 11f, 12f, GOLD, LEFT, r - l - 54f)
+        val unlockedCount = WeaponCamo.values().count { it.isUnlocked(host.careerKills) }
+        val nextLine = if (nextCamo != null) {
+            "NEXT: ${nextCamo.displayName} (${host.careerKills}/${nextCamo.unlockKills} KILLS)"
+        } else {
+            "ALL $unlockedCount/${WeaponCamo.values().size} MASTERY CAMOS UNLOCKED"
+        }
+        text(c, nextLine, swL + 30f, swT + 23f, 7.5f, MUTED, LEFT, r - l - 54f)
+        tappable(l, botCardT, r, b, "op_camo") { host.onCycleCamo() }
         c.restore()
     }
 

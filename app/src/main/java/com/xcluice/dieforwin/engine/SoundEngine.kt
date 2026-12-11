@@ -105,32 +105,54 @@ class SoundEngine(context: Context? = null) {
     fun playMelee() = play(sfxKnife, 1.0f, 0.95f + rng.nextFloat() * 0.08f)
     fun playHit() = play(sfxHit, 0.95f, 1.10f + rng.nextFloat() * 0.08f)
 
-    fun playKill() {
-        play(sfxHit, 1.0f, 1.28f)
-        play(sfxPickup, 0.88f, 1.18f)
+    /** Escalating kill confirmation tone: pitch climbs with rapid multi-kill / streak count. */
+    fun playKill(streak: Int = 1) {
+        val step = (streak - 1).coerceIn(0, 6)
+        val rateBoost = 1.0f + step * 0.075f
+        play(sfxHit, 1.0f, (1.26f * rateBoost).coerceAtMost(1.92f))
+        play(sfxPickup, 0.90f, (1.16f * rateBoost).coerceAtMost(1.88f))
+        if (streak >= 2) {
+            play(sfxSwap, 0.62f, (1.42f * rateBoost).coerceAtMost(1.98f))
+        }
     }
 
-    fun playHeadshot() {
-        play(sfxHit, 1.0f, 1.52f)
-        play(sfxPickup, 0.98f, 1.40f)
-        play(sfxSwap, 0.55f, 1.72f)
+    /** Signature layered headshot "crunch" + bright metallic ping, pitch-shifted upward on streaks. */
+    fun playHeadshot(streak: Int = 1) {
+        val step = (streak - 1).coerceIn(0, 6)
+        val rateBoost = 1.0f + step * 0.065f
+        play(sfxHit, 1.0f, (1.52f * rateBoost).coerceAtMost(1.98f))
+        play(sfxKnife, 0.48f, (1.72f * rateBoost).coerceAtMost(2.0f))
+        play(sfxPickup, 0.98f, (1.42f * rateBoost).coerceAtMost(1.96f))
+        play(sfxSwap, 0.60f, (1.74f * rateBoost).coerceAtMost(2.0f))
     }
 
-    fun playStreak() {
-        play(sfxPickup, 1.0f, 1.30f)
-        play(sfxSwap, 0.85f, 1.48f)
+    fun playStreak(streak: Int = 2) {
+        val step = (streak - 2).coerceIn(0, 5)
+        val boost = 1.0f + step * 0.07f
+        play(sfxPickup, 1.0f, (1.30f * boost).coerceAtMost(1.95f))
+        play(sfxSwap, 0.88f, (1.50f * boost).coerceAtMost(2.0f))
+        play(sfxHit, 0.55f, (1.62f * boost).coerceAtMost(2.0f))
     }
 
-    /** Crisp tactical radio chirp for quick-chat voice pings. */
+    fun playSlide() {
+        play(sfxSwap, 0.68f, 0.64f)
+        play(sfxKnife, 0.28f, 0.58f)
+    }
+
+    fun playContractComplete() {
+        play(sfxPickup, 1.0f, 1.38f)
+        play(sfxPickup, 0.86f, 1.72f)
+        play(sfxSwap, 0.62f, 1.84f)
+    }
+
     fun playRadioPing() {
-        play(sfxSwap, 0.70f, 1.85f)
-        play(sfxPickup, 0.78f, 1.62f)
+        play(sfxPickup, 0.72f, 1.48f)
+        play(sfxSwap, 0.55f, 1.66f)
     }
 
-    /** Deep bass drop for the match-winning slow-motion final kill. */
     fun playSlowMoBoom() {
         play(sfxExplosion, 0.92f, 0.52f)
-        play(sfxPickup, 0.90f, 0.82f)
+        play(sfxPickup, 0.78f, 0.78f)
     }
 
     fun playTick() = play(sfxSwap, 0.58f, 1.58f)
@@ -152,7 +174,7 @@ class SoundEngine(context: Context? = null) {
         val p = pool ?: return
         if (muted || soundId <= 0) return
         try {
-            p.play(soundId, volume, volume, 1, 0, rate)
+            p.play(soundId, volume, volume, 1, 0, rate.coerceIn(0.5f, 2.0f))
         } catch (_: Throwable) {
         }
     }

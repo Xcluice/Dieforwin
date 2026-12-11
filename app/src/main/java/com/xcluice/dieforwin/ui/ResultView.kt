@@ -3,6 +3,7 @@ package com.xcluice.dieforwin.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.MatchCoinReward
 import com.xcluice.dieforwin.game.MatchExpResult
 import com.xcluice.dieforwin.game.RankSystem
@@ -11,13 +12,20 @@ import kotlin.math.sin
 
 enum class Outcome { WIN, LOSS, DRAW }
 
+data class MatchAward(
+    val badge: String,
+    val winnerName: String,
+    val detail: String
+)
+
 data class ResultRow(
     val name: String,
     val kills: Int,
     val deaths: Int,
     val isYou: Boolean,
     /** True for the local player's side (always true for yourself in free for all). */
-    val ally: Boolean
+    val ally: Boolean,
+    val titleTag: String = ""
 )
 
 data class ResultData(
@@ -36,7 +44,9 @@ data class ResultData(
     /** LAN clients wait for the host to restart. */
     val canReplay: Boolean,
     val coins: MatchCoinReward,
-    val coinsClaimed: Boolean
+    val coinsClaimed: Boolean,
+    val awards: List<MatchAward> = emptyList(),
+    val selectedNextMap: ArenaType = ArenaType.OUTPOST
 )
 
 /**
@@ -47,7 +57,8 @@ class ResultView(
     context: Context,
     private val onLobby: () -> Unit,
     private val onPlayAgain: () -> Unit,
-    private val onClaimCoins: () -> Unit
+    private val onClaimCoins: () -> Unit,
+    private val onSelectNextMap: (ArenaType) -> Unit = {}
 ) : ArtScreen(context) {
 
     private var data: ResultData? = null
@@ -80,7 +91,9 @@ class ResultView(
         drawMvpCard(c, 14f, 118f, 14f + side, h - 98f, d)
         drawExpCard(c, 14f, h - 90f, 14f + side, h - 10f, d)
         drawScoreboard(c, w - 14f - side, 118f, w - 14f, h - 10f, d, accent)
+        drawAwardsStrip(c, w, h, side, d)
         drawCoinClaimBar(c, w, h, side, d)
+        drawNextMapBar(c, w, h, side, d)
         drawButtons(c, w, h, side, d)
     }
 
@@ -348,11 +361,64 @@ class ResultView(
                 text(c, "${i + 1}", mx, my + size * 0.35f, size * 0.85f, MUTED, CENTER)
             }
             val base = my + size * 0.36f
-            text(c, if (row.isYou) "${row.name} (YOU)" else row.name, l + 36f + x, base, size, if (row.isYou) GOLD else TEXT, LEFT, r - l - 106f)
+            val displayName = when {
+                row.isYou && row.titleTag.isNotEmpty() -> "${row.name} [${row.titleTag}]"
+                row.isYou -> "${row.name} (YOU)"
+                else -> row.name
+            }
+            text(c, displayName, l + 36f + x, base, size, if (row.isYou) GOLD else TEXT, LEFT, r - l - 106f)
             text(c, "${row.kills}", r - 44f, base, size, TEXT, RIGHT)
             text(c, "${row.deaths}", r - 12f, base, size, MUTED, RIGHT)
         }
         c.restore()
+    }
+
+    private fun drawAwardsStrip(c: Canvas, w: Float, h: Float, side: Float, d: ResultData) {
+        if (d.awards.isEmpty()) return
+        val t = easeOut(progress(0.75f, 0.35f))
+        val l = 14f + side + 10f
+        val r = w - l
+        val bot = h - (if (d.canReplay) 128f else 100f)
+        val top = bot - 38f
+        val gap = 5f
+        val count = d.awards.size.coerceAtMost(3)
+        val cw = (r - l - gap * (count - 1)) / count
+        for (i in 0 until count) {
+            val aw = d.awards[i]
+            val x = l + i * (cw + gap)
+            c.save()
+            c.scale(t, t, x + cw * 0.5f, (top + bot) * 0.5f)
+            c.drawRect(x, top, x + cw, bot, fill(alpha(PANEL, 0.88f)))
+            c.drawRect(x, top, x + cw, top + 2.5f, fill(if (i == 0) GOLD else if (i == 1) CRIMSON else ALLY))
+            text(c, aw.badge, x + cw * 0.5f, top + 13f, 8f, if (i == 0) GOLD else if (i == 1) CRIMSON else ALLY, CENTER, cw - 6f)
+            text(c, aw.winnerName, x + cw * 0.5f, top + 24f, 8.5f, TEXT, CENTER, cw - 6f)
+            text(c, aw.detail, x + cw * 0.5f, top + 34f, 7f, MUTED, CENTER, cw - 6f)
+            c.restore()
+        }
+    }
+
+    private fun drawNextMapBar(c: Canvas, w: Float, h: Float, side: Float, d: ResultData) {
+        if (!d.canReplay) return
+        val t = easeOut(progress(0.86f, 0.35f))
+        val dy = (1f - t) * 70f
+        val l = 14f + side + 10f
+        val r = w - l
+        val top = h - 82f + dy
+        val bot = h - 56f + dy
+        val maps = ArenaType.values()
+        val labelW = 54f
+        text(c, "NEXT MAP", l + 2f, (top + bot) * 0.5f + 3.5f, 8f, MUTED, LEFT, labelW)
+        val areaL = l + labelW + 4f
+        val gap = 6f
+        val bw = (r - areaL - gap * (maps.size - 1)) / maps.size
+        maps.forEachIndexed { i, arena ->
+            val x = areaL + i * (bw + gap)
+            val sel = arena == d.selectedNextMap
+            c.drawRect(x, top, x + bw, bot, fill(alpha(if (sel) GOLD else PANEL, if (sel) 0.28f else 0.85f)))
+            c.drawRect(x, top, x + bw, bot, line(alpha(if (sel) GOLD else TEXT, if (sel) 0.90f else 0.25f), if (sel) 1.5f else 1f))
+            text(c, arena.displayName, x + bw * 0.5f, (top + bot) * 0.5f + 3.5f, 9f, if (sel) GOLD else TEXT, CENTER, bw - 8f)
+            tappable(x, top, x + bw, bot, "next_map_${arena.name}") { onSelectNextMap(arena) }
+        }
     }
 
     private fun drawCoinClaimBar(c: Canvas, w: Float, h: Float, side: Float, d: ResultData) {
@@ -360,8 +426,8 @@ class ResultView(
         val dy = (1f - t) * 70f
         val l = 14f + side + 10f
         val r = w - l
-        val top = h - 94f + dy
-        val bot = h - 58f + dy
+        val top = h - (if (d.canReplay) 122f else 94f) + dy
+        val bot = h - (if (d.canReplay) 86f else 58f) + dy
         val claimed = d.coinsClaimed
         val total = d.coins.total
 
@@ -380,6 +446,7 @@ class ResultView(
                 if (d.coins.headshotCoins > 0) append(" · HS +${d.coins.headshotCoins}")
                 if (d.coins.winBonusCoins > 0) append(" · WIN +${d.coins.winBonusCoins}")
                 if (d.coins.mvpBonusCoins > 0) append(" · MVP +${d.coins.mvpBonusCoins}")
+                if (d.coins.contractBonusCoins > 0) append(" · CONTRACTS +${d.coins.contractBonusCoins}")
             }
             text(c, sub, (l + r) * 0.5f + 6f, bot - 6f, 7.5f, alpha(INK, 0.85f), CENTER, r - l - 36f)
             tappable(l, top, r, bot, "claim_coins") { onClaimCoins() }

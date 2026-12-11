@@ -13,8 +13,8 @@ import kotlin.random.Random
 
 enum class Difficulty(val label: String, val botAccuracy: Float, val botReaction: Float, val botFireRateScale: Float) {
     RECRUIT("RECRUIT", 0.085f, 0.55f, 1.45f),
-    VETERAN("VETERAN", 0.040f, 0.30f, 1.15f),
-    COMMANDO("COMMANDO", 0.021f, 0.16f, 0.92f),
+    VETERAN("VETERAN", 0.022f, 0.16f, 0.95f),
+    COMMANDO("COMMANDO", 0.009f, 0.07f, 0.78f),
     /** Bots scale with the player's career rank; the numbers here are only a fallback. */
     AUTO("AUTO", 0.060f, 0.40f, 1.25f)
 }
@@ -22,7 +22,7 @@ enum class Difficulty(val label: String, val botAccuracy: Float, val botReaction
 /** How well bots fight: aim spread (lower is deadlier), reaction time and fire-rate scale. */
 data class BotSkill(val accuracy: Float, val reaction: Float, val fireRateScale: Float) {
     /** 0 = harmless, 1 = hardest. Drives the threat meter in Settings. */
-    val threat: Float get() = ((0.100f - accuracy) / (0.100f - 0.018f)).coerceIn(0f, 1f)
+    val threat: Float get() = ((0.100f - accuracy) / (0.100f - 0.009f)).coerceIn(0f, 1f)
 
     companion object {
         fun forRank(level: Int): BotSkill {
@@ -1348,11 +1348,21 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.hitFlash = 0f
         s.muzzleFlash = 0f
         s.timeSinceDamaged = 10f
-        s.grenades = if (s.isPlayer || s.isRemoteHuman) 3 else 0
+        val isHighSkillBot = !s.isPlayer && !s.isRemoteHuman &&
+            (difficulty == Difficulty.VETERAN || difficulty == Difficulty.COMMANDO)
+        s.grenades = when {
+            s.isPlayer || s.isRemoteHuman -> 3
+            difficulty == Difficulty.COMMANDO -> 2
+            difficulty == Difficulty.VETERAN -> 1
+            else -> 0
+        }
         s.activeSlot = 0
         s.slots[0] = WeaponSlot(
-            if (s.isPlayer || s.isRemoteHuman) s.chosenPrimary
-            else listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)]
+            when {
+                s.isPlayer || s.isRemoteHuman -> s.chosenPrimary
+                isHighSkillBot -> WeaponType.RIFLE
+                else -> listOf(WeaponType.RIFLE, WeaponType.SHOTGUN, WeaponType.SNIPER)[rng.nextInt(3)]
+            }
         )
         s.slots[1] = WeaponSlot(WeaponType.PISTOL)
         s.spawnProtectTimer = 2.0f
@@ -1912,14 +1922,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             return
         }
 
+        val threat = botSkill.threat
         var bestEnemy: SoldierEntity? = null
-        var bestDist = 42f
+        var bestDist = 42f + threat * 20f
         val eye = Vec3(b.pos.x, b.pos.y + b.eyeHeight, b.pos.z)
         for (other in soldiers) {
             if (other.id == b.id || !other.alive || isTeammate(b, other)) continue
             val d = b.pos.dist(other.pos)
             if (d < bestDist) {
-                val targetCenter = Vec3(other.pos.x, other.pos.y + 1.15f, other.pos.z)
+                val targetCenter = Vec3(other.pos.x, other.pos.y + 1.18f, other.pos.z)
                 val dir = (targetCenter - eye).normalized()
                 val hitWall = map.raycast(eye, dir, d)
                 if (hitWall >= d - 0.6f) {
@@ -1930,22 +1941,31 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
 
         b.sprinting = false
-        val speed = if (bestEnemy != null) 5.4f else 6.4f
+        val speed = if (bestEnemy != null) (5.4f + threat * 0.9f) else (6.4f + threat * 0.6f)
         if (bestEnemy != null) {
-            val dx = bestEnemy.pos.x - b.pos.x
-            val dz = bestEnemy.pos.z - b.pos.z
-            val dy = (bestEnemy.pos.y + 1.15f) - (b.pos.y + b.eyeHeight)
+            val leadSec = (bestDist / 55f).coerceAtMost(0.28f) * threat
+            val targetX = bestEnemy.pos.x + bestEnemy.vel.x * leadSec
+            val targetZ = bestEnemy.pos.z + bestEnemy.vel.z * leadSec
+            val aimHeight = when {
+                threat >= 0.92f -> if (b.aiBurstLeft % 3 == 0) 1.54f else 1.44f
+                threat >= 0.70f -> 1.32f
+                else -> 1.15f
+            }
+            val dx = targetX - b.pos.x
+            val dz = targetZ - b.pos.z
+            val dy = (bestEnemy.pos.y + aimHeight) - (b.pos.y + b.eyeHeight)
             val horiz = max(0.1f, sqrt(dx * dx + dz * dz))
             val desiredYaw = atan2(-dx, -dz)
             val desiredPitch = atan2(dy, horiz).coerceIn(-0.9f, 0.9f)
 
-            b.yaw = MathUtil.lerpAngle(b.yaw, desiredYaw, dt * 7.5f)
-            b.pitch = MathUtil.lerp(b.pitch, desiredPitch, dt * 7.5f)
+            val trackSpeed = 7.5f + threat * 11.0f
+            b.yaw = MathUtil.lerpAngle(b.yaw, desiredYaw, (dt * trackSpeed).coerceAtMost(1f))
+            b.pitch = MathUtil.lerp(b.pitch, desiredPitch, (dt * trackSpeed).coerceAtMost(1f))
 
             b.aiStrafeTimer -= dt
             if (b.aiStrafeTimer <= 0f) {
                 b.aiStrafeDir = if (rng.nextBoolean()) 1f else -1f
-                b.aiStrafeTimer = 0.9f + rng.nextFloat() * 1.4f
+                b.aiStrafeTimer = (0.9f - threat * 0.42f) + rng.nextFloat() * (1.4f - threat * 0.65f)
             }
             val rightX = cos(b.yaw); val rightZ = -sin(b.yaw)
             val fwdX = -sin(b.yaw); val fwdZ = -cos(b.yaw)
@@ -1978,16 +1998,23 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             b.aiReactTimer += dt
             if (b.aiBurstPause > 0f) b.aiBurstPause -= dt
             if (b.aiReactTimer >= botSkill.reaction && b.aiBurstPause <= 0f) {
-                val situational = bestDist * 0.0003f +
+                if (threat >= 0.72f && b.grenades > 0 && bestDist in 8f..24f && rng.nextFloat() < dt * (0.16f + threat * 0.14f)) {
+                    throwGrenade(b)
+                }
+                val sitScale = (1f - threat * 0.68f).coerceAtLeast(0.25f)
+                val situational = (bestDist * 0.0003f +
                     b.vel.horizLength() * 0.0015f +
-                    bestEnemy.vel.horizLength() * 0.0020f
+                    bestEnemy.vel.horizLength() * 0.0020f) * sitScale
                 val before = b.activeWeapon.ammoInMag
                 tryFireWeapon(b, extraSpread = botSkill.accuracy + situational, fireScale = botSkill.fireRateScale)
                 if (b.activeWeapon.ammoInMag < before) {
                     b.aiBurstLeft--
                     if (b.aiBurstLeft <= 0) {
-                        b.aiBurstLeft = 3 + rng.nextInt(4)
-                        b.aiBurstPause = 0.25f + rng.nextFloat() * 0.55f
+                        val minBurst = 3 + (threat * 3.5f).toInt()
+                        b.aiBurstLeft = minBurst + rng.nextInt(4)
+                        val pauseBase = (0.25f - threat * 0.17f).coerceAtLeast(0.07f)
+                        val pauseJitter = (0.55f - threat * 0.44f).coerceAtLeast(0.09f)
+                        b.aiBurstPause = pauseBase + rng.nextFloat() * pauseJitter
                     }
                 }
             }

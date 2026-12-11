@@ -29,7 +29,9 @@ class GameRenderer(
 
     private lateinit var shadowShader: ShadowShader
     private lateinit var skyShader: SkyShader
+    private lateinit var fastSkyShader: FastSkyShader
     private lateinit var litShader: LitShader
+    private lateinit var fastLitShader: FastLitShader
     private lateinit var fxShader: FxShader
     private lateinit var bloomExtractShader: BloomExtractShader
     private lateinit var blurShader: BlurShader
@@ -53,6 +55,9 @@ class GameRenderer(
     private val deathStart = HashMap<Int, Float>()
     private val rigInput = SoldierRig.Input()
     private val rigParts = Array(SoldierRig.PART_COUNT) { FloatArray(16) }
+    private val staticStandParts = Array(SoldierRig.PART_COUNT) { FloatArray(16) }
+    private val staticCrouchParts = Array(SoldierRig.PART_COUNT) { FloatArray(16) }
+    private var activeFastLit = false
     private val soldierRoot = FloatArray(16)
     private val armMatrix = FloatArray(16)
     private lateinit var crateMesh: GpuMesh
@@ -152,7 +157,11 @@ class GameRenderer(
 
         shadowShader = ShadowShader()
         skyShader = SkyShader()
+        fastSkyShader = FastSkyShader()
         litShader = LitShader()
+        fastLitShader = FastLitShader()
+        SoldierRig.pose(SoldierRig.Input(), staticStandParts)
+        SoldierRig.pose(SoldierRig.Input().apply { crouch = 1f }, staticCrouchParts)
         fxShader = FxShader()
         bloomExtractShader = BloomExtractShader()
         blurShader = BlurShader()
@@ -403,7 +412,10 @@ class GameRenderer(
         lastTimeNs = now
         animTime += dt
 
-        val steps = kotlin.math.ceil(realDt / 0.04f).toInt().coerceIn(1, 5)
+        val noAnim = !gfx.animations
+        val fastMode = noAnim || (!gfx.shadows && !gfx.bloom)
+        val maxSteps = if (fastMode) 2 else 5
+        val steps = kotlin.math.ceil(realDt / 0.04f).toInt().coerceIn(1, maxSteps)
         val stepDt = realDt / steps
         for (i in 0 until steps) world.update(stepDt)
         onFrameTick()
@@ -411,7 +423,7 @@ class GameRenderer(
         val p = world.playerOrNull ?: return
         val isFpsActive = firstPerson && world.phase == MatchPhase.PLAYING && world.matchIntroTimer <= 0.01f && p.alive
         val targetAds = if (p.aiming) 1f else 0f
-        adsBlend += (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
+        adsBlend = if (noAnim) targetAds else adsBlend + (targetAds - adsBlend) * (dt * 14f).coerceAtMost(1f)
 
         if (world.map.mapVersion != builtMapVersion) {
             mapMesh.release()
@@ -420,7 +432,7 @@ class GameRenderer(
         }
         val arena = world.map.arenaType
 
-        updateSoldierAnims(dt)
+        if (!noAnim) updateSoldierAnims(dt)
         renderShadowPass(arena)
 
         if (gfx.bloom && !postFboReady && hdrFloatLinearSupported && screenW > 1 && screenH > 1) {
@@ -444,74 +456,100 @@ class GameRenderer(
         var lookZ = world.camLookAt.z
 
         if (isFpsActive) {
-            val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
-            val bobY = sin(p.walkCycle * 2f) * 0.032f * speed01 * (1f - adsBlend * 0.65f)
-            val shakeAmt = world.camShake * 0.115f
-            val sx = sin(animTime * 68f) * shakeAmt
-            val sy = cos(animTime * 59f) * shakeAmt * 0.85f
-            camX = p.pos.x + sx
-            camY = p.pos.y + p.eyeHeight + bobY + sy
-            camZ = p.pos.z
             val fwd = MathUtil.forwardFromYawPitch(p.yaw, p.pitch)
-            lookX = camX + fwd.x * 20f + sin(animTime * 74f) * world.camShake * 0.24f
-            lookY = camY + fwd.y * 20f + cos(animTime * 63f) * world.camShake * 0.28f
-            lookZ = camZ + fwd.z * 20f
+            if (noAnim) {
+                camX = p.pos.x
+                camY = p.pos.y + p.eyeHeight
+                camZ = p.pos.z
+                lookX = camX + fwd.x * 20f
+                lookY = camY + fwd.y * 20f
+                lookZ = camZ + fwd.z * 20f
+            } else {
+                val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
+                val bobY = sin(p.walkCycle * 2f) * 0.032f * speed01 * (1f - adsBlend * 0.65f)
+                val shakeAmt = world.camShake * 0.115f
+                val sx = sin(animTime * 68f) * shakeAmt
+                val sy = cos(animTime * 59f) * shakeAmt * 0.85f
+                camX = p.pos.x + sx
+                camY = p.pos.y + p.eyeHeight + bobY + sy
+                camZ = p.pos.z
+                lookX = camX + fwd.x * 20f + sin(animTime * 74f) * world.camShake * 0.24f
+                lookY = camY + fwd.y * 20f + cos(animTime * 63f) * world.camShake * 0.28f
+                lookZ = camZ + fwd.z * 20f
+            }
         }
 
-        val upTiltX = if (isFpsActive && world.camShake > 0.02f) sin(animTime * 52f) * world.camShake * 0.055f else 0f
+        val upTiltX = if (!noAnim && isFpsActive && world.camShake > 0.02f) sin(animTime * 52f) * world.camShake * 0.055f else 0f
         Matrix.setLookAtM(viewMatrix, 0, camX, camY, camZ, lookX, lookY, lookZ, upTiltX, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
         world.hudViewProjection = vpMatrix.copyOf()
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0)
 
-        drawSkyDome(arena, usePost)
-        gatherDynamicPointLights()
+        activeFastLit = fastMode
+        val shadowFlag = if (!fastMode && shadowReady && gfx.shadows) 1f else 0f
 
-        GLES30.glUseProgram(litShader.programId)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        if (shadowReady && gfx.shadows) {
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
-        }
-        GLES30.glUniform1i(litShader.uShadowMap, 0)
-        GLES30.glUniform1f(litShader.uShadowTexel, 1.0f / shadowSize.toFloat())
-        GLES30.glUniform1f(litShader.uHasPbr, if (pbrReady) 1f else 0f)
-
-        if (pbrReady) {
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrAlbedoTex)
-            GLES30.glUniform1i(litShader.uAlbedoTex, 1)
-
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrNormalTex)
-            GLES30.glUniform1i(litShader.uNormalTex, 2)
-
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrRmaTex)
-            GLES30.glUniform1i(litShader.uRmaTex, 3)
-
+        if (fastMode) {
+            GLES30.glUseProgram(fastLitShader.programId)
+            GLES30.glUniform1f(fastLitShader.uHasPbr, if (pbrReady) 1f else 0f)
+            if (pbrReady) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrAlbedoTex)
+                GLES30.glUniform1i(fastLitShader.uAlbedoTex, 1)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            }
+            GLES30.glUniform3f(fastLitShader.uCamPos, camX, camY, camZ)
+            GLES30.glUniform3f(fastLitShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
+            GLES30.glUniform3f(fastLitShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(fastLitShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(fastLitShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(fastLitShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+            GLES30.glUniform1f(fastLitShader.uFogDensity, arena.fogDensity)
+        } else {
+            gatherDynamicPointLights()
+            GLES30.glUseProgram(litShader.programId)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            if (shadowReady && gfx.shadows) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
+            }
+            GLES30.glUniform1i(litShader.uShadowMap, 0)
+            GLES30.glUniform1f(litShader.uShadowTexel, 1.0f / shadowSize.toFloat())
+            GLES30.glUniform1f(litShader.uHasPbr, if (pbrReady) 1f else 0f)
+
+            if (pbrReady) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrAlbedoTex)
+                GLES30.glUniform1i(litShader.uAlbedoTex, 1)
+
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrNormalTex)
+                GLES30.glUniform1i(litShader.uNormalTex, 2)
+
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, pbrRmaTex)
+                GLES30.glUniform1i(litShader.uRmaTex, 3)
+
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            }
+
+            GLES30.glUniformMatrix4fv(litShader.uLightSpace, 1, false, lightSpaceMatrix, 0)
+            GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
+            GLES30.glUniform3f(litShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
+            GLES30.glUniform3f(litShader.uEnvUp, 0f, 1f, 0f)
+            GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(litShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+            GLES30.glUniform1f(litShader.uFogDensity, arena.fogDensity)
+            GLES30.glUniform4fv(litShader.uPointLightPos, 4, pointLightPos, 0)
+            GLES30.glUniform4fv(litShader.uPointLightCol, 4, pointLightCol, 0)
+            GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
         }
 
-        GLES30.glUniformMatrix4fv(litShader.uLightSpace, 1, false, lightSpaceMatrix, 0)
-        GLES30.glUniform3f(litShader.uCamPos, camX, camY, camZ)
-        GLES30.glUniform3f(litShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
-        GLES30.glUniform3f(litShader.uEnvUp, 0f, 1f, 0f)
-        GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
-        GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
-        GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
-        GLES30.glUniform3f(litShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
-        GLES30.glUniform1f(litShader.uFogDensity, arena.fogDensity)
-        GLES30.glUniform4fv(litShader.uPointLightPos, 4, pointLightPos, 0)
-        GLES30.glUniform4fv(litShader.uPointLightCol, 4, pointLightCol, 0)
-        GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
-
-        val shadowFlag = if (shadowReady && gfx.shadows) 1f else 0f
-
-        GLES30.glUniform4f(litShader.uMaterial, 0.06f, 0.80f, 0f, shadowFlag)
+        if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.06f, 0.80f, 0f, shadowFlag)
         Matrix.setIdentityM(modelMatrix, 0)
         drawLitMesh(mapMesh, 1f, 1f, 1f, 0f)
 
-        GLES30.glUniform4f(litShader.uMaterial, 0.14f, 0.68f, 2f, shadowFlag)
+        if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.14f, 0.68f, 2f, shadowFlag)
         for (c in world.map.crates) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, c.x, c.y, c.z)
@@ -522,16 +560,16 @@ class GameRenderer(
 
         for (pk in world.map.pickups) {
             if (pk.cooldown > 0f) continue
-            val bob = sin(animTime * 3.0f + pk.x) * 0.12f
+            val bob = if (noAnim) 0f else sin(animTime * 3.0f + pk.x) * 0.12f
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, pk.x, pk.y + bob, pk.z)
-            Matrix.rotateM(modelMatrix, 0, animTime * 75f, 0f, 1f, 0f)
+            if (!noAnim) Matrix.rotateM(modelMatrix, 0, animTime * 75f, 0f, 1f, 0f)
             if (pk.weaponType != null) {
-                GLES30.glUniform4f(litShader.uMaterial, 0.80f, 0.28f, 1f, shadowFlag)
+                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.80f, 0.28f, 1f, shadowFlag)
                 Matrix.scaleM(modelMatrix, 0, 1.15f, 1.15f, 1.15f)
                 drawLitMesh(weaponMeshes[pk.weaponType]!!, 1.15f, 1.12f, 1.06f, 0.10f)
             } else {
-                GLES30.glUniform4f(litShader.uMaterial, 0.25f, 0.45f, 2f, shadowFlag)
+                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.25f, 0.45f, 2f, shadowFlag)
                 Matrix.scaleM(modelMatrix, 0, 0.42f, 0.30f, 0.42f)
                 drawLitMesh(cubeMesh, 0.92f, 0.90f, 0.84f, 0.12f)
             }
@@ -540,26 +578,28 @@ class GameRenderer(
         val hidePlayerBody = isFpsActive || (p.aiming && p.activeWeapon.type.isSniperScope)
         for (s in world.soldiers) {
             if (!s.alive) {
+                if (noAnim) continue
                 val since = animTime - deathStart.getOrPut(s.id) { animTime }
-                if (since < DEATH_ANIM_SEC && !s.isPlayer) drawSoldier(s, (since / 0.55f).coerceAtMost(1f), shadowFlag)
+                if (since < DEATH_ANIM_SEC && !s.isPlayer) drawSoldier(s, (since / 0.55f).coerceAtMost(1f), shadowFlag, false)
                 continue
             }
             deathStart.remove(s.id)
             if (s.isPlayer && hidePlayerBody) continue
-            drawSoldier(s, 0f, shadowFlag)
+            drawSoldier(s, 0f, shadowFlag, noAnim)
         }
 
-        GLES30.glUniform4f(litShader.uMaterial, 0.45f, 0.42f, 2f, shadowFlag)
+        if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.45f, 0.42f, 2f, shadowFlag)
         for (g in world.grenades) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, g.pos.x, g.pos.y, g.pos.z)
-            Matrix.rotateM(modelMatrix, 0, animTime * 360f, 1f, 0.6f, 0.3f)
+            if (!noAnim) Matrix.rotateM(modelMatrix, 0, animTime * 360f, 1f, 0.6f, 0.3f)
             Matrix.scaleM(modelMatrix, 0, 1.6f, 1.6f, 1.6f)
-            drawLitMesh(grenadeMesh, 0.95f, 0.95f, 0.90f, if ((animTime * 10).toInt() % 2 == 0) 0.55f else 0f)
+            val gFlash = if (!noAnim && (animTime * 10).toInt() % 2 == 0) 0.55f else 0f
+            drawLitMesh(grenadeMesh, 0.95f, 0.95f, 0.90f, gFlash)
         }
 
         // Ejecting gleaming brass shell casings
-        val lowFx = !gfx.shadows && !gfx.bloom
+        val lowFx = fastMode
         if (!lowFx && world.shellCasings.isNotEmpty()) {
             GLES30.glUniform4f(litShader.uMaterial, 0.92f, 0.22f, 1f, 0f)
             for (c in world.shellCasings) {
@@ -570,6 +610,9 @@ class GameRenderer(
                 drawLitMesh(cubeMesh, 1.18f, 0.92f, 0.36f, 0.15f)
             }
         }
+
+        // Draw sky AFTER opaque world geometry so Early-Z skips ~75% of sky pixels
+        drawSkyDome(arena, usePost, fastMode)
 
         GLES30.glUseProgram(fxShader.programId)
         GLES30.glEnable(GLES30.GL_BLEND)
@@ -604,7 +647,7 @@ class GameRenderer(
         }
 
         // Additive bullet impact sparks
-        for (sp in world.impactSparks) {
+        if (!lowFx) for (sp in world.impactSparks) {
             val frac = (sp.life / sp.maxLife).coerceIn(0f, 1f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, sp.pos.x, sp.pos.y, sp.pos.z)
@@ -634,7 +677,7 @@ class GameRenderer(
         }
 
         // Expanding grenade smoke plumes
-        for ((smIdx, sm) in world.smokePuffs.withIndex()) {
+        if (!noAnim) for ((smIdx, sm) in world.smokePuffs.withIndex()) {
             if (lowFx && (smIdx and 1) != 0) continue
             val prog = (1f - (sm.life / sm.maxLife)).coerceIn(0f, 1f)
             val rad = sm.startRadius + (sm.endRadius - sm.startRadius) * prog
@@ -647,7 +690,7 @@ class GameRenderer(
             drawFxMesh(sphereMesh, 0.24f, 0.25f, 0.27f, alpha)
         }
 
-        for (bl in world.bloodFx) {
+        if (!noAnim) for (bl in world.bloodFx) {
             val frac = (bl.life / bl.maxLife).coerceIn(0f, 1f)
             val rad = bl.size * (0.8f + (1f - frac) * 1.15f)
             Matrix.setIdentityM(modelMatrix, 0)
@@ -660,7 +703,7 @@ class GameRenderer(
         GLES30.glDisable(GLES30.GL_BLEND)
 
         if (isFpsActive && !(p.aiming && p.activeWeapon.type.isSniperScope)) {
-            drawFirstPersonWeapon(p, arena, usePost)
+            drawFirstPersonWeapon(p, arena, usePost, fastMode, noAnim)
         }
 
         if (usePost) {
@@ -713,20 +756,30 @@ class GameRenderer(
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 
-    private fun drawSkyDome(arena: ArenaType, usePost: Boolean) {
+    private fun drawSkyDome(arena: ArenaType, usePost: Boolean, fastMode: Boolean) {
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        GLES30.glUseProgram(skyShader.programId)
-        GLES30.glUniformMatrix4fv(skyShader.uInvVp, 1, false, invVpMatrix, 0)
-        GLES30.glUniform3f(skyShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
-        GLES30.glUniform3f(skyShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
-        GLES30.glUniform3f(skyShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
-        GLES30.glUniform3f(skyShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
-        GLES30.glUniform3f(skyShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
-        GLES30.glUniform1f(skyShader.uTime, animTime)
-        GLES30.glUniform1f(skyShader.uToneMapDirect, if (usePost) 0f else 1f)
+        if (fastMode) {
+            GLES30.glUseProgram(fastSkyShader.programId)
+            GLES30.glUniformMatrix4fv(fastSkyShader.uInvVp, 1, false, invVpMatrix, 0)
+            GLES30.glUniform3f(fastSkyShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
+            GLES30.glUniform3f(fastSkyShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(fastSkyShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(fastSkyShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(fastSkyShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+        } else {
+            GLES30.glUseProgram(skyShader.programId)
+            GLES30.glUniformMatrix4fv(skyShader.uInvVp, 1, false, invVpMatrix, 0)
+            GLES30.glUniform3f(skyShader.uSunDir, arena.sunDirX, arena.sunDirY, arena.sunDirZ)
+            GLES30.glUniform3f(skyShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(skyShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(skyShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(skyShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+            GLES30.glUniform1f(skyShader.uTime, animTime)
+            GLES30.glUniform1f(skyShader.uToneMapDirect, if (usePost) 0f else 1f)
+        }
 
         GLES30.glBindVertexArray(emptyVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
@@ -831,7 +884,9 @@ class GameRenderer(
     private fun drawFirstPersonWeapon(
         p: com.xcluice.dieforwin.game.SoldierEntity,
         arena: ArenaType,
-        usePost: Boolean
+        usePost: Boolean,
+        fastMode: Boolean,
+        noAnim: Boolean
     ) {
         val wType = p.activeWeapon.type
         val wMesh = weaponMeshes[wType] ?: return
@@ -839,14 +894,14 @@ class GameRenderer(
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
         Matrix.perspectiveM(vmProjMatrix, 0, 54f, aspect, 0.03f, 12f)
 
-        val speed01 = (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
-        val swayX = cos(p.walkCycle) * 0.020f * speed01 * (1f - adsBlend * 0.75f)
-        val swayY = absSin(p.walkCycle) * 0.016f * speed01 * (1f - adsBlend * 0.75f)
-        val recoilKick = p.muzzleFlash.coerceIn(0f, 1f)
-        val isReloading = p.reloadTimer > 0f
+        val speed01 = if (noAnim) 0f else (p.vel.horizLength() / 7.5f).coerceIn(0f, 1f)
+        val swayX = if (noAnim) 0f else cos(p.walkCycle) * 0.020f * speed01 * (1f - adsBlend * 0.75f)
+        val swayY = if (noAnim) 0f else absSin(p.walkCycle) * 0.016f * speed01 * (1f - adsBlend * 0.75f)
+        val recoilKick = if (noAnim) 0f else p.muzzleFlash.coerceIn(0f, 1f)
+        val isReloading = !noAnim && p.reloadTimer > 0f
         val relProg = if (isReloading) (1f - (p.reloadTimer / wType.reloadTime)).coerceIn(0f, 1f) else 0f
-        val relEnv = sin(relProg * Math.PI.toFloat())
-        val meleeThrust = sin(p.meleeAnim * Math.PI.toFloat())
+        val relEnv = if (isReloading) sin(relProg * Math.PI.toFloat()) else 0f
+        val meleeThrust = if (noAnim) 0f else sin(p.meleeAnim * Math.PI.toFloat())
 
         val hipX = when (wType) {
             WeaponType.PISTOL -> 0.21f
@@ -933,7 +988,7 @@ class GameRenderer(
             WeaponType.SNIPER -> 0.78f
             else -> 0.84f
         }
-        val sprintK = anims[p.id]?.sprint ?: 0f
+        val sprintK = if (noAnim) 0f else (anims[p.id]?.sprint ?: 0f)
         Matrix.rotateM(modelMatrix, 0, 38f * sprintK, 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, -16f * sprintK, 1f, 0f, 0f)
         Matrix.scaleM(modelMatrix, 0, vmScale, vmScale, vmScale)
@@ -973,27 +1028,46 @@ class GameRenderer(
             vmPointCol[3] = recoilKick * 4.5f
         }
 
-        GLES30.glUseProgram(litShader.programId)
-        GLES30.glUniform3f(litShader.uCamPos, 0f, 0f, 0f)
-        GLES30.glUniform3f(litShader.uSunDir, vmSunX, vmSunY, vmSunZ)
-        GLES30.glUniform3f(litShader.uEnvUp, vmUpX, vmUpY, vmUpZ)
-        GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
-        GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
-        GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
-        GLES30.glUniform3f(litShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
-        GLES30.glUniform1f(litShader.uFogDensity, 0f)
-        GLES30.glUniform4f(litShader.uMaterial, 0.86f, 0.25f, 1f, 0f)
-        GLES30.glUniform4fv(litShader.uPointLightPos, 4, vmPointPos, 0)
-        GLES30.glUniform4fv(litShader.uPointLightCol, 4, vmPointCol, 0)
-        GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
+        if (fastMode) {
+            GLES30.glUseProgram(fastLitShader.programId)
+            GLES30.glUniform3f(fastLitShader.uCamPos, 0f, 0f, 0f)
+            GLES30.glUniform3f(fastLitShader.uSunDir, vmSunX, vmSunY, vmSunZ)
+            GLES30.glUniform3f(fastLitShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(fastLitShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(fastLitShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(fastLitShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+            GLES30.glUniform1f(fastLitShader.uFogDensity, 0f)
+            GLES30.glUniform1f(fastLitShader.uHasPbr, 0f)
+            Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
+            GLES30.glUniformMatrix4fv(fastLitShader.uMvp, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(fastLitShader.uModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform3f(fastLitShader.uTint, 1.15f, 1.14f, 1.12f)
+            GLES30.glUniform1f(fastLitShader.uFlash, 0f)
+            wMesh.draw()
+            if (!noAnim) drawViewmodelArms(p, wType)
+        } else {
+            GLES30.glUseProgram(litShader.programId)
+            GLES30.glUniform3f(litShader.uCamPos, 0f, 0f, 0f)
+            GLES30.glUniform3f(litShader.uSunDir, vmSunX, vmSunY, vmSunZ)
+            GLES30.glUniform3f(litShader.uEnvUp, vmUpX, vmUpY, vmUpZ)
+            GLES30.glUniform3f(litShader.uSunColor, arena.sunR, arena.sunG, arena.sunB)
+            GLES30.glUniform3f(litShader.uZenithColor, arena.zenithR, arena.zenithG, arena.zenithB)
+            GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
+            GLES30.glUniform3f(litShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
+            GLES30.glUniform1f(litShader.uFogDensity, 0f)
+            GLES30.glUniform4f(litShader.uMaterial, 0.86f, 0.25f, 1f, 0f)
+            GLES30.glUniform4fv(litShader.uPointLightPos, 4, vmPointPos, 0)
+            GLES30.glUniform4fv(litShader.uPointLightCol, 4, vmPointCol, 0)
+            GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
 
-        Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
-        GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
-        GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
-        GLES30.glUniform3f(litShader.uTint, 1.15f, 1.14f, 1.12f)
-        GLES30.glUniform1f(litShader.uFlash, recoilKick * 0.22f)
-        wMesh.draw()
-        drawViewmodelArms(p, wType)
+            Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
+            GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform3f(litShader.uTint, 1.15f, 1.14f, 1.12f)
+            GLES30.glUniform1f(litShader.uFlash, recoilKick * 0.22f)
+            wMesh.draw()
+            if (!noAnim) drawViewmodelArms(p, wType)
+        }
 
         if (recoilKick > 0.12f) {
             val fxScale = if (usePost) 1.0f else 0.55f
@@ -1064,30 +1138,45 @@ class GameRenderer(
         else -> shinA
     }
 
-    private fun drawSoldier(s: SoldierEntity, fall: Float, shadowFlag: Float) {
-        poseSoldier(s, fall)
+    private fun drawSoldier(s: SoldierEntity, fall: Float, shadowFlag: Float, noAnim: Boolean) {
+        val parts = if (noAnim) {
+            Matrix.setIdentityM(soldierRoot, 0)
+            Matrix.translateM(soldierRoot, 0, s.pos.x, s.pos.y, s.pos.z)
+            Matrix.rotateM(soldierRoot, 0, Math.toDegrees(s.yaw.toDouble()).toFloat() + 180f, 0f, 1f, 0f)
+            if (s.crouching) staticCrouchParts else staticStandParts
+        } else {
+            poseSoldier(s, fall)
+            rigParts
+        }
         val flash = s.hitFlash * 0.7f
-        GLES30.glUniform4f(litShader.uMaterial, 0.05f, 0.72f, 2f, shadowFlag)
+        if (!activeFastLit) GLES30.glUniform4f(litShader.uMaterial, 0.05f, 0.72f, 2f, shadowFlag)
         fun part(index: Int, mesh: GpuMesh, tinted: Boolean) {
-            Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, rigParts[index], 0)
+            Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, parts[index], 0)
             if (tinted) drawLitMesh(mesh, s.tintR, s.tintG, s.tintB, flash) else drawLitMesh(mesh, 1f, 1f, 1f, flash)
         }
-        part(SoldierRig.TORSO, torsoA, true); part(SoldierRig.TORSO, torsoD, false)
+        part(SoldierRig.TORSO, torsoA, true)
+        if (!noAnim) part(SoldierRig.TORSO, torsoD, false)
         part(SoldierRig.HEAD, headMesh, false)
         for (i in 0..1) {
-            part(SoldierRig.UPARM_R + i, upArmA, true); part(SoldierRig.UPARM_R + i, upArmD, false)
-            part(SoldierRig.FOREARM_R + i, foreArmA, true); part(SoldierRig.FOREARM_R + i, foreArmD, false)
-            part(SoldierRig.THIGH_R + i, thighA, true); part(SoldierRig.THIGH_R + i, thighD, false)
-            part(SoldierRig.SHIN_R + i, shinA, true); part(SoldierRig.SHIN_R + i, shinD, false)
+            part(SoldierRig.UPARM_R + i, upArmA, true)
+            part(SoldierRig.FOREARM_R + i, foreArmA, true)
+            part(SoldierRig.THIGH_R + i, thighA, true)
+            part(SoldierRig.SHIN_R + i, shinA, true)
+            if (!noAnim) {
+                part(SoldierRig.UPARM_R + i, upArmD, false)
+                part(SoldierRig.FOREARM_R + i, foreArmD, false)
+                part(SoldierRig.THIGH_R + i, thighD, false)
+                part(SoldierRig.SHIN_R + i, shinD, false)
+            }
         }
 
         val wMesh = weaponMeshes[s.activeWeapon.type] ?: return
-        GLES30.glUniform4f(litShader.uMaterial, 0.84f, 0.30f, 1f, shadowFlag)
-        Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, rigParts[SoldierRig.WEAPON], 0)
+        if (!activeFastLit) GLES30.glUniform4f(litShader.uMaterial, 0.84f, 0.30f, 1f, shadowFlag)
+        Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, parts[SoldierRig.WEAPON], 0)
         Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
         val ws = if (s.activeWeapon.type == WeaponType.PISTOL) 0.72f else 0.76f
         Matrix.scaleM(modelMatrix, 0, ws * 0.78f, ws, ws)
-        drawLitMesh(wMesh, 0.80f, 0.80f, 0.82f, s.muzzleFlash * 0.45f)
+        drawLitMesh(wMesh, 0.80f, 0.80f, 0.82f, if (noAnim) 0f else s.muzzleFlash * 0.45f)
     }
 
     private fun drawViewmodelArms(p: SoldierEntity, wType: WeaponType) {
@@ -1120,22 +1209,38 @@ class GameRenderer(
         for ((elbow, hand) in elbows) {
             SoldierRig.bone(armMatrix, elbow, hand, elbow.dist(hand) / SoldierRig.FOREARM)
             Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, armMatrix, 0)
-            GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
-            GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, armMatrix, 0)
-            GLES30.glUniform4f(litShader.uMaterial, 0.05f, 0.72f, 2f, 0f)
-            GLES30.glUniform3f(litShader.uTint, p.tintR, p.tintG, p.tintB)
-            foreArmA.draw()
-            GLES30.glUniform3f(litShader.uTint, 1f, 1f, 1f)
-            foreArmD.draw()
+            if (activeFastLit) {
+                GLES30.glUniformMatrix4fv(fastLitShader.uMvp, 1, false, mvpMatrix, 0)
+                GLES30.glUniformMatrix4fv(fastLitShader.uModel, 1, false, armMatrix, 0)
+                GLES30.glUniform3f(fastLitShader.uTint, p.tintR, p.tintG, p.tintB)
+                foreArmA.draw()
+                GLES30.glUniform3f(fastLitShader.uTint, 1f, 1f, 1f)
+                foreArmD.draw()
+            } else {
+                GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
+                GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, armMatrix, 0)
+                GLES30.glUniform4f(litShader.uMaterial, 0.05f, 0.72f, 2f, 0f)
+                GLES30.glUniform3f(litShader.uTint, p.tintR, p.tintG, p.tintB)
+                foreArmA.draw()
+                GLES30.glUniform3f(litShader.uTint, 1f, 1f, 1f)
+                foreArmD.draw()
+            }
         }
     }
 
     private fun drawLitMesh(mesh: GpuMesh, r: Float, g: Float, b: Float, flash: Float) {
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-        GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
-        GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
-        GLES30.glUniform3f(litShader.uTint, r, g, b)
-        GLES30.glUniform1f(litShader.uFlash, flash)
+        if (activeFastLit) {
+            GLES30.glUniformMatrix4fv(fastLitShader.uMvp, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(fastLitShader.uModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform3f(fastLitShader.uTint, r, g, b)
+            GLES30.glUniform1f(fastLitShader.uFlash, flash)
+        } else {
+            GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
+            GLES30.glUniform3f(litShader.uTint, r, g, b)
+            GLES30.glUniform1f(litShader.uFlash, flash)
+        }
         mesh.draw()
     }
 

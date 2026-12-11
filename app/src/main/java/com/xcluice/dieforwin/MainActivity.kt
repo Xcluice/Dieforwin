@@ -183,6 +183,7 @@ class MainActivity : Activity() {
     private var lastResultData: ResultData? = null
     private var customizeHudOpen = false
     private var savedLayoutBackup = ""
+    private var lastHudInvalidateMs = 0L
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val lanRefreshRunnable = object : Runnable {
@@ -303,7 +304,12 @@ class MainActivity : Activity() {
                     if (lan.role != NetRole.OFFLINE) {
                         world.lanBannerText = lan.statusText
                     }
-                    hudView.invalidate()
+                    val nowMs = android.os.SystemClock.uptimeMillis()
+                    val lowEndHud = android.os.Build.VERSION.SDK_INT <= 27 || renderer.gfx.fpsCap <= 30
+                    if (!lowEndHud || world.phase != MatchPhase.PLAYING || nowMs - lastHudInvalidateMs >= 42L) {
+                        lastHudInvalidateMs = nowMs
+                        hudView.invalidate()
+                    }
                     val target = pendingTargetPhase
                     if (target != null) {
                         if (world.phase == target) {
@@ -832,7 +838,7 @@ class MainActivity : Activity() {
 
     private fun autoGfxPreset(): GfxPreset {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        return GraphicsConfig.autoPreset(am.isLowRamDevice, am.memoryClass, Runtime.getRuntime().availableProcessors())
+        return GraphicsConfig.autoPreset(am.isLowRamDevice, am.memoryClass, Runtime.getRuntime().availableProcessors(), android.os.Build.VERSION.SDK_INT)
     }
 
     /** First launch: pick settings that suit this phone. Later launches: restore what the player chose. */

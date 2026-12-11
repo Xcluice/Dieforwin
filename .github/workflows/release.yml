@@ -55,21 +55,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.25.0
-          name: Dieforwin v1.25.0 — Feel, Juice & Multiplayer Polish
+          tag_name: v1.25.1
+          name: Dieforwin v1.25.1 — Oreo Battery Optimization & Deadlier Bots
           body: |
-            - **1. Feel & Frame Pacing**
-              - LAN client-side prediction + 100 ms buffered remote-player interpolation + fixed 25–30 Hz snapshots
-              - Live HUD ping meter pill and pulsing WEAK CONNECTION warning badge
-              - True immersive sticky fullscreen with display-cutout mode (status & nav bars stay hidden)
-              - Stable 60 FPS lock (hybrid sleep + spin-wait) with zero-flicker dynamic resolution scaling
-            - **2. Juice, World FX & Motion Menus**
-              - Screen shake, hit markers, directional damage chevron arrows, and radial low-health red vignette
-              - Final-kill 0.25x slow-mo with letterbox bars + motion-graphic streak banners (DOUBLE KILL, TRIPLE KILL, FINAL KILL)
-              - Skippable motion-graphic boot intro, animated main menu backdrop (embers, radar rings, scanline), and scale+fade screen transitions
-              - 3D ejecting brass shell casings, bullet impact sparks & scorched decals, and expanding grenade smoke plumes
-            - **5. Multiplayer Polish**
-              - Live LAN lobby player roster, ALPHA/BRAVO team picker, READY toggle, and synced host map/mode/time/bots readout
-              - Quick Rejoin Last Host button + automatic mid-match reconnect attempt on unexpected drop
-              - 6-slice tactical Quick-Chat radial wheel (ENEMY SPOTTED, NEED BACKUP, FOLLOW ME, TAKING FIRE, NICE SHOT, REGROUP) with radio chirp and HUD banner
+            - **Android 8.0 Oreo & Low-End Performance**
+              - Bypassed offscreen 64-bit HDR FBO and second full-screen composite pass whenever Bloom is OFF (single direct tone-mapped pass on Battery/Balanced)
+              - Disabled CPU-pegging frame-cap spin-wait on Oreo/Pie and 30–45 FPS caps
+              - Lowered Battery preset render scale to 50% and defaulted Android 8.0/8.1 devices to Battery preset automatically
+              - Trimmed shell casings, decals, and extra smoke puffs in Battery mode, disabled costly HWUI shadow-layer blurs on API 26–27, and throttled HUD redraws to ~24 Hz
+            - **Deadlier Veteran & Commando Bots**
+              - Sharper aim spread, faster reaction times (0.16s Veteran / 0.07s Commando), faster fire rate, velocity target leading, upper-chest/headshot aim bias, longer bursts, and tactical frag grenade throws
+              - Veteran and Commando bots now spawn with Rifles only (no Shotgun or AWP on spawn), while still able to pick up Shotguns and AWPs from map weapon spawns during the match
           files: Dieforwin-release.apk

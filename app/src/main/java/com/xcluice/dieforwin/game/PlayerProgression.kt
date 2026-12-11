@@ -178,11 +178,11 @@ data class MatchCoinReward(
 }
 
 object CoinEconomy {
-    const val COINS_PER_KILL = 10
-    const val COINS_PER_HEADSHOT = 5
-    const val COINS_MATCH_COMPLETE = 25
-    const val COINS_WIN_BONUS = 50
-    const val COINS_MVP_BONUS = 30
+    const val COINS_PER_KILL = 2
+    const val COINS_PER_HEADSHOT = 1
+    const val COINS_MATCH_COMPLETE = 5
+    const val COINS_WIN_BONUS = 10
+    const val COINS_MVP_BONUS = 8
 
     fun calculateMatchReward(
         kills: Int,

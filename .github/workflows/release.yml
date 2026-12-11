@@ -55,17 +55,16 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.26.0
-          name: Dieforwin v1.26.0 — Mastery Camos, Live Contracts, Rivalry & Kill Feel
+          tag_name: v1.27.0
+          name: Dieforwin v1.27.0 — CRASH Map & 3D Supply Drops
           body: |
-            - **1. Unforgettable Kill Feel**
-              - Escalating kill confirmation audio that pitch-shifts upward across multi-kills and streaks, plus a layered headshot crunch and tactical slide whoosh SFX
-              - Floating 3D-projected damage & headshot crit numbers (`34`, `110 HS`) over every hit target
-            - **3. "Just One More Match" Progression (0 KB Asset Cost)**
-              - 7 unlockable procedural Weapon Mastery Camos (`STANDARD`, `URBAN SLATE`, `ARCTIC FROST`, `CRIMSON RED`, `CARBON STEALTH`, `PRESTIGE GOLD`, `OBSIDIAN`) rendered via shader uniforms in both full PBR and Oreo Fast mode
-              - 3 live mid-match contracts per match that pop an instant `CONTRACT COMPLETE` reward ribbon (`+Coins · +XP`) the moment you finish them
-              - 6 unlockable Calling-Card Titles (`ROOKIE`, `ONE-TAP`, `NUKETOWN DEMON`, `UNSTOPPABLE`, `VETERAN`, `GOLD MASTER`) selectable in Operator and shown on the scoreboard
-            - **4. LAN Rivalry & Zero-Friction Rematches**
-              - Head-to-head rivalry tracker (`YOU X – Y RIVAL`) with `PAYBACK!`, `DOMINATING!`, and `NEMESIS` callouts
-              - Post-match awards strip (`DEADEYE`, `BRAWLER`, `GHOST`) and a 2-tap `NEXT MAP` selector right above `PLAY AGAIN` for instant rematches
+            - **New Largest Map — CRASH (COD Crash × Mini Militia Outpost):**
+              - Massive 104m × 84m asymmetric, non-square desert compound carved by towering multi-tiered rocky canyon cliffs and stepped ruins
+              - Realistic Mini Militia Outpost-style layered ground: compacted desert earth, stone outcrops, cracked helipad tarmac, worn convoy asphalt, an elevated West rocky ridge with watchtower, and a sunken underground bunker tunnel with steel ramps
+              - Iconic COD Crash landmarks: downed Black Hawk helicopter wreckage (walkable cabin), 3-story sniper building with accessible rooftop parapet, 2-story ruined hotel with balcony, and East container checkpoint alley
+            - **3D Tactical Supply & Weapon Drops:**
+              - Replaced plain square medkit cubes with a detailed 3D military First-Aid Case (steel corner bumpers, latches, carry handle, and embossed crimson medical cross)
+              - Weapon and medkit drops now float and rotate at a tilted showcase angle over a low-profile octagonal tactical supply pad with glowing holographic beacon rings (gold for weapons, emerald for medkits)
+            - **Large-Map Engine Tuning:**
+              - Extended camera draw distance to 240m, player-centered dynamic shadow frustum for crisp shadows across the entire 104m arena, and aspect-safe minimap scaling
           files: Dieforwin-release.apk

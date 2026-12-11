@@ -1034,7 +1034,7 @@ class HudView(
         strokePaint.strokeWidth = 1.0f * dp
         c.drawCircle(cx, cy, rad, strokePaint)
 
-        val scale = (rad * 0.86f) / world.map.halfSize
+        val scale = (rad * 0.86f) / maxOf(world.map.halfSize, world.map.halfSizeZ)
         // Iterate (not index): the game thread can swap the roster while we draw.
         if (animationsEnabled && world.uavTimer > 0f) {
             // Rotating radar sweep with a fading trail.

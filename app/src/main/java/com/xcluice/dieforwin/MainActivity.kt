@@ -53,6 +53,8 @@ import com.xcluice.dieforwin.ui.AbilitiesView
 import com.xcluice.dieforwin.ui.GameFont
 import com.xcluice.dieforwin.ui.OperatorView
 import com.xcluice.dieforwin.ui.HudView
+import com.xcluice.dieforwin.ui.IntroMotionView
+import com.xcluice.dieforwin.ui.MenuMotionView
 import com.xcluice.dieforwin.ui.RankBadgeView
 import com.xcluice.dieforwin.ui.Outcome
 import com.xcluice.dieforwin.ui.ResultData
@@ -144,6 +146,14 @@ class MainActivity : Activity() {
     private lateinit var lanJoinCallsignText: TextView
     private var playerName = ""
     private lateinit var manualIpInput: EditText
+    private lateinit var lanHostMembersContainer: LinearLayout
+    private lateinit var lanHostTeamBtn: TextView
+    private lateinit var lanJoinQuickRejoinBtn: TextView
+    private lateinit var lanWaitMembersContainer: LinearLayout
+    private lateinit var lanWaitTeamBtn: TextView
+    private lateinit var lanWaitReadyBtn: TextView
+    private var lastLanHostIp: String = ""
+    private var autoReconnectTried: Boolean = false
 
     private var selectedGameMode = GameMode.TDM
     private var selectedArena = ArenaType.OUTPOST
@@ -251,10 +261,24 @@ class MainActivity : Activity() {
         world = GameWorld(map, sound)
         world.applyLocalOperatorAppearance(playerName.ifBlank { "YOU" }, selectedSkin)
         world.equippedAbility = selectedAbility
+        lastLanHostIp = prefs.getString("last_lan_host_ip", "") ?: ""
         lan = LanMultiplayer(world, this).apply {
             onHostDisconnected = {
                 runOnUiThread {
                     hudView.clearAllInputs()
+                    val wasInMatch = world.phase == MatchPhase.PLAYING
+                    val retryIp = lastLanHostIp
+                    if (wasInMatch && !autoReconnectTried && retryIp.isNotEmpty()) {
+                        autoReconnectTried = true
+                        world.lanBannerText = "CONNECTION LOST · REJOINING $retryIp..."
+                        android.widget.Toast.makeText(this@MainActivity, "Reconnecting to $retryIp...", android.widget.Toast.LENGTH_SHORT).show()
+                        uiHandler.postDelayed({
+                            if (!isFinishing && !isDestroyed && lan.role == NetRole.OFFLINE) {
+                                connectToLanHost(retryIp)
+                            }
+                        }, 900L)
+                        return@runOnUiThread
+                    }
                     lanSubScreen = LanSubScreen.NONE
                     lanMenuOpen = false
                     world.lanBannerText = "HOST DISCONNECTED"
@@ -325,7 +349,10 @@ class MainActivity : Activity() {
                 sound.muted = !sound.muted
                 refreshDynamicLabels()
             },
-            isMuted = { sound.muted }
+            isMuted = { sound.muted },
+            onQuickChat = { msgIdx ->
+                glView.queueEvent { lan.sendQuickChat(msgIdx) }
+            }
         ).apply {
             cameraSensitivity = prefs.getFloat("cam_sensitivity", 1.0f).coerceIn(0.30f, 2.50f)
             sprintLockEnabled = prefs.getBoolean("sprint_lock_enabled", false)
@@ -381,6 +408,12 @@ class MainActivity : Activity() {
         }
         refreshDynamicLabels()
         syncOverlays()
+
+        lateinit var introView: IntroMotionView
+        introView = IntroMotionView(this, "v${BuildConfig.VERSION_NAME}") {
+            rootLayout.removeView(introView)
+        }
+        rootLayout.addView(introView, FrameLayout.LayoutParams(-1, -1))
 
         prefs.getString("last_crash_trace", null)?.let { trace ->
             prefs.edit().remove("last_crash_trace").apply()
@@ -916,6 +949,8 @@ class MainActivity : Activity() {
             )
         }, FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
 
+        wrap.addView(MenuMotionView(this), FrameLayout.LayoutParams(-1, -1))
+
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(12))
@@ -1415,7 +1450,10 @@ class MainActivity : Activity() {
         for (a in ArenaType.values()) {
             val tv = ghostButton(a.displayName, 12f, colText, null) {
                 selectedArena = a
-                glView.queueEvent { world.map.loadArena(a) }
+                glView.queueEvent {
+                    world.map.loadArena(a)
+                    lan.updateHostLobbyConfig(lanBotCount, selectedDurationSec)
+                }
                 refreshDynamicLabels()
                 refreshLanScreensUi()
             }
@@ -1431,28 +1469,46 @@ class MainActivity : Activity() {
             chooseBotSkill(order[(order.indexOf(selectedDifficulty) + 1) % order.size])
             refreshLanScreensUi()
         }
-        diffRow.addView(lanHostSkillBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        diffRow.addView(lanHostSkillBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
         lanHostTimeBtn = ghostButton("TIME", 11f, colText, null) {
             cycleRules()
+            glView.queueEvent { lan.updateHostLobbyConfig(lanBotCount, selectedDurationSec) }
             refreshLanScreensUi()
         }
         diffRow.addView(lanHostTimeBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
         lanHostModeBtn = ghostButton("MODE: TDM", 11f, colAlphaBlue, colAlphaBlue) {
             cycleMode()
+            glView.queueEvent {
+                world.gameMode = selectedGameMode
+                lan.updateHostLobbyConfig(lanBotCount, selectedDurationSec)
+            }
             refreshLanScreensUi()
         }
-        diffRow.addView(cleanText("·", 11f, colMuted, false).apply { setPadding(0, 0, dp(8), 0) })
-        diffRow.addView(lanHostModeBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        diffRow.addView(cleanText("·", 11f, colMuted, false).apply { setPadding(0, 0, dp(6), 0) })
+        diffRow.addView(lanHostModeBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
         val botOptions = listOf(0, 3, 4, 5)
         lanHostBotBtn = ghostButton("BOTS: $lanBotCount", 11f, colText, null) {
             lanBotCount = botOptions[(botOptions.indexOf(lanBotCount) + 1) % botOptions.size]
+            glView.queueEvent { lan.updateHostLobbyConfig(lanBotCount, selectedDurationSec) }
             refreshLanScreensUi()
         }
-        diffRow.addView(lanHostBotBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        diffRow.addView(lanHostBotBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
+
+        lanHostTeamBtn = ghostButton("TEAM: ALPHA", 11f, colAlphaBlue, colAlphaBlue) {
+            val nextTm = 1 - lan.localTeam
+            glView.queueEvent { lan.setHostTeam(nextTm) }
+            refreshLanScreensUi()
+        }
+        diffRow.addView(lanHostTeamBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
 
         lanHostCallsignText = cleanText("OP: ${playerName.ifBlank { "HOST" }}", 10.5f, colGold, true)
         diffRow.addView(lanHostCallsignText, LinearLayout.LayoutParams(-2, -2))
-        lanHostPanel.addView(diffRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        lanHostPanel.addView(diffRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val hostListScroll = ScrollView(this)
+        lanHostMembersContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        hostListScroll.addView(lanHostMembersContainer)
+        lanHostPanel.addView(hostListScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
 
         lanHostStartBtn = ghostButton("START (WAITING FOR PLAYERS)", 15f, colGold, colGold) {
             clearKeyboardFocus()
@@ -1526,6 +1582,13 @@ class MainActivity : Activity() {
         joinScroll.addView(lanRoomsContainer)
         lanJoinPanel.addView(joinScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        lanJoinQuickRejoinBtn = ghostButton("QUICK REJOIN ▸", 12f, colGold, colGold) {
+            if (lastLanHostIp.isNotEmpty()) connectToLanHost(lastLanHostIp)
+        }.apply {
+            visibility = View.GONE
+        }
+        lanJoinPanel.addView(lanJoinQuickRejoinBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4); bottomMargin = dp(4) })
+
         val manualRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         manualIpInput = underlinedInput("Direct IP fallback (e.g. 192.168.43.1)")
         manualRow.addView(manualIpInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12) })
@@ -1546,17 +1609,31 @@ class MainActivity : Activity() {
         lanWaitPanel.addView(waitHeader)
         lanWaitPanel.addView(hairlineH(), LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(6); bottomMargin = dp(10) })
 
-        val waitCenter = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        lanWaitPlayersText = cleanText("Players in lobby: 1", 15f, colGold, true)
+        lanWaitArenaText = cleanText("Map: OUTPOST · TDM · 3:00 · 4 BOTS", 11.5f, colMuted, true).apply { setPadding(0, dp(3), 0, dp(8)) }
+        lanWaitPanel.addView(lanWaitPlayersText, LinearLayout.LayoutParams(-1, -2))
+        lanWaitPanel.addView(lanWaitArenaText, LinearLayout.LayoutParams(-1, -2))
+
+        val waitListScroll = ScrollView(this)
+        lanWaitMembersContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        waitListScroll.addView(lanWaitMembersContainer)
+        lanWaitPanel.addView(waitListScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8) })
+
+        val waitActionsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        lanWaitTeamBtn = ghostButton("TEAM: ALPHA", 12.5f, colAlphaBlue, colAlphaBlue) {
+            val nextTm = 1 - lan.localTeam
+            glView.queueEvent { lan.setClientTeam(nextTm) }
+            refreshLanScreensUi()
         }
-        lanWaitPlayersText = cleanText("Players in lobby: 1", 18f, colGold, true)
-        lanWaitArenaText = cleanText("Arena: OUTPOST", 12.5f, colMuted, true).apply { setPadding(0, dp(6), 0, dp(16)) }
-        lanWaitDotsText = cleanText("Waiting for the host to start...", 14f, colText, true)
-        waitCenter.addView(lanWaitPlayersText, LinearLayout.LayoutParams(-2, -2))
-        waitCenter.addView(lanWaitArenaText, LinearLayout.LayoutParams(-2, -2))
-        waitCenter.addView(lanWaitDotsText, LinearLayout.LayoutParams(-2, -2))
-        lanWaitPanel.addView(waitCenter, LinearLayout.LayoutParams(-1, 0, 1f))
+        lanWaitReadyBtn = ghostButton("TAP READY", 13f, colGold, colGold) {
+            glView.queueEvent { lan.toggleClientReady() }
+            refreshLanScreensUi()
+        }
+        lanWaitDotsText = cleanText("Waiting for host...", 11.5f, colMuted, true)
+        waitActionsRow.addView(lanWaitTeamBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        waitActionsRow.addView(lanWaitReadyBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(16) })
+        waitActionsRow.addView(lanWaitDotsText, LinearLayout.LayoutParams(0, -2, 1f))
+        lanWaitPanel.addView(waitActionsRow, LinearLayout.LayoutParams(-1, -2))
 
         wrap.addView(lanHostPanel, FrameLayout.LayoutParams(-1, -1))
         wrap.addView(lanJoinPanel, FrameLayout.LayoutParams(-1, -1))
@@ -1566,6 +1643,9 @@ class MainActivity : Activity() {
 
     private fun connectToLanHost(ip: String) {
         clearKeyboardFocus()
+        lastLanHostIp = ip.trim()
+        autoReconnectTried = false
+        prefs.edit().putString("last_lan_host_ip", lastLanHostIp).apply()
         hudView.clearAllInputs()
         matchStatsRecorded = false
         lastMatchExpResult = null
@@ -1617,8 +1697,19 @@ class MainActivity : Activity() {
                 lanHostModeBtn.background = underlineDrawable(mCol)
                 lanHostBotBtn.text = "BOTS: $lanBotCount"
                 if (::lanHostCallsignText.isInitialized) lanHostCallsignText.text = "OP: ${playerName.ifBlank { "HOST" }}"
+                if (::lanHostTeamBtn.isInitialized) {
+                    val isAlpha = lan.localTeam == 0
+                    lanHostTeamBtn.visibility = if (selectedGameMode == GameMode.TDM) View.VISIBLE else View.GONE
+                    lanHostTeamBtn.text = if (isAlpha) "TEAM: ALPHA" else "TEAM: BRAVO"
+                    val tc = if (isAlpha) colAlphaBlue else colCrimson
+                    lanHostTeamBtn.setTextColor(tc)
+                    lanHostTeamBtn.background = underlineDrawable(tc)
+                }
+                if (::lanHostMembersContainer.isInitialized) {
+                    populateLobbyMembers(lanHostMembersContainer, selectedGameMode == GameMode.TDM)
+                }
                 lanHostRuleHint.text = if (selectedGameMode == GameMode.TDM) {
-                    "Team Deathmatch: humans team up on Alpha with bots filling seats vs Bravo."
+                    "Team Deathmatch: pick ALPHA or BRAVO above, wait for squad READY, then START."
                 } else {
                     "Free for all timed match: most kills when the clock hits zero wins."
                 }
@@ -1626,6 +1717,14 @@ class MainActivity : Activity() {
             LanSubScreen.JOIN -> {
                 if (::lanJoinCallsignText.isInitialized) {
                     lanJoinCallsignText.text = "OPERATOR: ${playerName.ifBlank { "SOLDIER" }} · ${selectedSkin.displayName} (EDIT IN OPERATOR)"
+                }
+                if (::lanJoinQuickRejoinBtn.isInitialized) {
+                    if (lastLanHostIp.isNotEmpty()) {
+                        lanJoinQuickRejoinBtn.visibility = View.VISIBLE
+                        lanJoinQuickRejoinBtn.text = "QUICK REJOIN LAST HOST ($lastLanHostIp) ▸"
+                    } else {
+                        lanJoinQuickRejoinBtn.visibility = View.GONE
+                    }
                 }
                 val rooms = lan.discoveredRooms
                 if (rooms.isEmpty()) {
@@ -1657,11 +1756,64 @@ class MainActivity : Activity() {
                 }
             }
             LanSubScreen.WAIT -> {
-                lanWaitPlayersText.text = "Players in lobby: ${world.lanLobbyHumans}"
-                lanWaitArenaText.text = "Arena: ${world.map.arenaType.displayName} · ${world.gameMode.label}"
-                lanWaitDotsText.text = "Waiting for the host to start$dots"
+                val members = lan.lobbyMembers
+                val count = if (members.isNotEmpty()) members.size else world.lanLobbyHumans
+                lanWaitPlayersText.text = "SQUAD LOBBY · $count/${LanMultiplayer.MAX_REMOTE_CLIENTS + 1} PLAYERS"
+                val arenas = ArenaType.values()
+                val modes = GameMode.values()
+                val aName = arenas.getOrElse(lan.lobbyArenaOrd) { world.map.arenaType }.displayName
+                val mObj = modes.getOrElse(lan.lobbyModeOrd) { world.gameMode }
+                val mins = (lan.lobbyDurationSec.coerceAtLeast(60) / 60)
+                lanWaitArenaText.text = "HOST CONFIG · $aName · ${mObj.label} · ${mins}:00 · ${lan.lobbyBotCount} BOTS"
+                lanWaitDotsText.text = "Waiting for host to launch$dots"
+                if (::lanWaitTeamBtn.isInitialized) {
+                    val isAlpha = lan.localTeam == 0
+                    lanWaitTeamBtn.visibility = if (mObj == GameMode.TDM) View.VISIBLE else View.GONE
+                    lanWaitTeamBtn.text = if (isAlpha) "TEAM: ALPHA" else "TEAM: BRAVO"
+                    val tc = if (isAlpha) colAlphaBlue else colCrimson
+                    lanWaitTeamBtn.setTextColor(tc)
+                    lanWaitTeamBtn.background = underlineDrawable(tc)
+                }
+                if (::lanWaitReadyBtn.isInitialized) {
+                    val rdy = lan.localReady
+                    lanWaitReadyBtn.text = if (rdy) "READY ✓" else "TAP READY"
+                    val rc = if (rdy) Color.parseColor("#4ADE80") else colGold
+                    lanWaitReadyBtn.setTextColor(rc)
+                    lanWaitReadyBtn.background = underlineDrawable(rc)
+                }
+                if (::lanWaitMembersContainer.isInitialized) {
+                    populateLobbyMembers(lanWaitMembersContainer, mObj == GameMode.TDM)
+                }
             }
             LanSubScreen.NONE -> {}
+        }
+    }
+
+    private fun populateLobbyMembers(container: LinearLayout, showTeams: Boolean) {
+        container.removeAllViews()
+        val list = lan.lobbyMembers
+        if (list.isEmpty()) {
+            container.addView(cleanText("Syncing lobby roster...", 11f, colMuted, false))
+            return
+        }
+        for (m in list) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setBackgroundColor(Color.parseColor("#18FFFFFF"))
+            }
+            val roleTag = if (m.isHost) " [HOST]" else ""
+            row.addView(cleanText("${m.name}$roleTag", 12f, colText, true), LinearLayout.LayoutParams(0, -2, 1f))
+            if (showTeams) {
+                val tmLabel = if (m.team == 0) "ALPHA" else "BRAVO"
+                val tmCol = if (m.team == 0) colAlphaBlue else colCrimson
+                row.addView(cleanText(tmLabel, 10.5f, tmCol, true).apply { setPadding(0, 0, dp(14), 0) }, LinearLayout.LayoutParams(-2, -2))
+            }
+            val stLabel = if (m.isHost) "HOST" else if (m.ready) "READY ✓" else "WAITING"
+            val stCol = if (m.ready || m.isHost) Color.parseColor("#4ADE80") else colMuted
+            row.addView(cleanText(stLabel, 10.5f, stCol, true), LinearLayout.LayoutParams(-2, -2))
+            container.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         }
     }
 
@@ -2096,20 +2248,45 @@ class MainActivity : Activity() {
 
     private fun animateVisibility(view: View, show: Boolean) {
         if (show) {
-            if (view.visibility == View.VISIBLE) return
+            if (view.visibility == View.VISIBLE && view.alpha >= 0.99f) return
             view.animate().cancel()
             view.visibility = View.VISIBLE
             view.alpha = 0f
-            view.animate().alpha(1f).setDuration(150).start()
+            view.scaleX = 0.97f
+            view.scaleY = 0.97f
+            view.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(175)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
         } else {
             if (view.visibility == View.GONE) return
             view.animate().cancel()
-            view.visibility = View.GONE
+            view.animate()
+                .alpha(0f)
+                .setDuration(105)
+                .withEndAction {
+                    view.visibility = View.GONE
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                }
+                .start()
         }
     }
 
     private fun hideSystemUi() {
         try {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 window.setDecorFitsSystemWindows(false)
                 window.decorView.post {
@@ -2118,6 +2295,7 @@ class MainActivity : Activity() {
                             ic.hide(
                                 android.view.WindowInsets.Type.statusBars()
                                     or android.view.WindowInsets.Type.navigationBars()
+                                    or android.view.WindowInsets.Type.systemBars()
                             )
                             ic.systemBarsBehavior =
                                 android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -2126,9 +2304,7 @@ class MainActivity : Activity() {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = (
+                val flags = (
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         or View.SYSTEM_UI_FLAG_FULLSCREEN
                         or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -2136,6 +2312,16 @@ class MainActivity : Activity() {
                         or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                         or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     )
+                @Suppress("DEPRECATION")
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = flags
+                @Suppress("DEPRECATION")
+                window.decorView.setOnSystemUiVisibilityChangeListener { vis ->
+                    if ((vis and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
+                        window.decorView.systemUiVisibility = flags
+                    }
+                }
             }
         } catch (_: Throwable) {}
     }

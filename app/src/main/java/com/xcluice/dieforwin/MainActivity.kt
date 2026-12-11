@@ -36,6 +36,8 @@ import com.xcluice.dieforwin.game.ArenaType
 import com.xcluice.dieforwin.game.CoinEconomy
 import com.xcluice.dieforwin.game.MatchCoinReward
 import com.xcluice.dieforwin.game.OperatorSkin
+import com.xcluice.dieforwin.game.PlayerTitle
+import com.xcluice.dieforwin.game.WeaponCamo
 import com.xcluice.dieforwin.game.TacticalAbility
 import com.xcluice.dieforwin.game.Difficulty
 import com.xcluice.dieforwin.game.GameMode
@@ -57,6 +59,7 @@ import com.xcluice.dieforwin.ui.IntroMotionView
 import com.xcluice.dieforwin.ui.MenuMotionView
 import com.xcluice.dieforwin.ui.RankBadgeView
 import com.xcluice.dieforwin.ui.Outcome
+import com.xcluice.dieforwin.ui.MatchAward
 import com.xcluice.dieforwin.ui.ResultData
 import com.xcluice.dieforwin.ui.ResultRow
 import com.xcluice.dieforwin.ui.ResultView
@@ -176,6 +179,8 @@ class MainActivity : Activity() {
     private val PROGRESS_EPOCH = 2
     private var playerCoins = 0
     private var selectedSkin = OperatorSkin.RANGER
+    private var selectedCamo = WeaponCamo.STANDARD
+    private var selectedTitle = PlayerTitle.ROOKIE
     private var selectedAbility = TacticalAbility.UAV_RECON
     private val unlockedSkins = mutableSetOf(OperatorSkin.RANGER.id)
     private val unlockedAbilities = mutableSetOf(TacticalAbility.UAV_RECON.id)
@@ -254,6 +259,8 @@ class MainActivity : Activity() {
         playerName = prefs.getString("callsign", "") ?: ""
         playerCoins = prefs.getInt("player_coins", 0).coerceAtLeast(0)
         selectedSkin = OperatorSkin.byId(prefs.getString("equipped_skin", OperatorSkin.RANGER.id))
+        selectedCamo = WeaponCamo.byId(prefs.getString("equipped_camo", WeaponCamo.STANDARD.id))
+        selectedTitle = PlayerTitle.byId(prefs.getString("equipped_title", PlayerTitle.ROOKIE.id))
         selectedAbility = TacticalAbility.byId(prefs.getString("equipped_ability", TacticalAbility.UAV_RECON.id))
         prefs.getStringSet("unlocked_skins", null)?.let { unlockedSkins.addAll(it) }
         prefs.getStringSet("unlocked_abilities", null)?.let { unlockedAbilities.addAll(it) }
@@ -262,6 +269,8 @@ class MainActivity : Activity() {
         val map = OutpostMap()
         world = GameWorld(map, sound)
         world.applyLocalOperatorAppearance(playerName.ifBlank { "YOU" }, selectedSkin)
+        world.equippedWeaponCamo = selectedCamo
+        world.playerTitle = selectedTitle
         world.equippedAbility = selectedAbility
         lastLanHostIp = prefs.getString("last_lan_host_ip", "") ?: ""
         lan = LanMultiplayer(world, this).apply {
@@ -596,6 +605,8 @@ class MainActivity : Activity() {
         prefs.edit()
             .putInt("player_coins", playerCoins)
             .putString("equipped_skin", selectedSkin.id)
+            .putString("equipped_camo", selectedCamo.id)
+            .putString("equipped_title", selectedTitle.id)
             .putString("equipped_ability", selectedAbility.id)
             .putStringSet("unlocked_skins", HashSet(unlockedSkins))
             .putStringSet("unlocked_abilities", HashSet(unlockedAbilities))
@@ -731,14 +742,24 @@ class MainActivity : Activity() {
         val kills = p?.kills ?: 0
         val prevExp = prefs.getInt("career_exp", 0)
         val prevKills = prefs.getInt("career_kills", 0)
+        val prevHeadshots = prefs.getInt("career_headshots", 0)
         val prevWins = prefs.getInt("career_wins", 0)
         val prevBest = prefs.getInt("career_best_streak", 0)
-        val res = RankSystem.calculateMatchExp(prevExp, kills, won)
+        val baseRes = RankSystem.calculateMatchExp(prevExp, kills, won)
+        val contractXp = world.contractXpEarned.coerceAtLeast(0)
+        val totalAfter = baseRes.totalExpAfter + contractXp
+        val newRankAfter = RankSystem.rankForExp(totalAfter)
+        val res = baseRes.copy(
+            totalGained = baseRes.totalGained + contractXp,
+            totalExpAfter = totalAfter,
+            newRank = newRankAfter
+        )
         lastMatchExpResult = res
         updateDailyChallenges(kills, world.playerHeadshots, won, world.bestStreak)
         prefs.edit()
             .putInt("career_exp", res.totalExpAfter)
             .putInt("career_kills", prevKills + kills)
+            .putInt("career_headshots", prevHeadshots + world.playerHeadshots)
             .putInt("career_wins", prevWins + if (won) 1 else 0)
             .putInt("career_best_streak", maxOf(prevBest, world.bestStreak))
             .apply()
@@ -1172,7 +1193,47 @@ class MainActivity : Activity() {
             override val coins: Int get() = playerCoins
             override val rank get() = RankSystem.rankForExp(prefs.getInt("career_exp", 0))
             override val equippedSkin: OperatorSkin get() = selectedSkin
+            override val equippedCamo: WeaponCamo get() = selectedCamo
+            override val equippedTitle: PlayerTitle get() = selectedTitle
+            override val careerKills: Int get() = prefs.getInt("career_kills", 0)
             override fun isSkinUnlocked(skin: OperatorSkin): Boolean = skin.cost == 0 || unlockedSkins.contains(skin.id)
+            override fun onCycleCamo() {
+                val kills = prefs.getInt("career_kills", 0)
+                val unlocked = WeaponCamo.values().filter { it.isUnlocked(kills) }
+                if (unlocked.size <= 1) {
+                    val next = WeaponCamo.values().firstOrNull { !it.isUnlocked(kills) }
+                    val msg = if (next != null) "Get ${next.unlockKills - kills} more kills to unlock ${next.displayName}" else "All camos unlocked"
+                    android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val idx = unlocked.indexOf(selectedCamo).coerceAtLeast(0)
+                selectedCamo = unlocked[(idx + 1) % unlocked.size]
+                saveProgression()
+                val camo = selectedCamo
+                glView.queueEvent { world.equippedWeaponCamo = camo }
+                sound.playSwap()
+                operatorView.invalidate()
+            }
+            override fun onCycleTitle() {
+                val k = prefs.getInt("career_kills", 0)
+                val hs = prefs.getInt("career_headshots", 0)
+                val w = prefs.getInt("career_wins", 0)
+                val st = prefs.getInt("career_best_streak", 0)
+                val unlocked = PlayerTitle.values().filter { it.isUnlocked(k, hs, w, st) }
+                if (unlocked.size <= 1) {
+                    val next = PlayerTitle.values().firstOrNull { !it.isUnlocked(k, hs, w, st) }
+                    val msg = if (next != null) "Unlock ${next.label}: ${next.requirement}" else "All titles unlocked"
+                    android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val idx = unlocked.indexOf(selectedTitle).coerceAtLeast(0)
+                selectedTitle = unlocked[(idx + 1) % unlocked.size]
+                saveProgression()
+                val title = selectedTitle
+                glView.queueEvent { world.playerTitle = title }
+                sound.playSwap()
+                operatorView.invalidate()
+            }
             override fun onEditCallsign() = showEditCallsignDialog()
             override fun onSelectOrBuySkin(skin: OperatorSkin) {
                 if (isSkinUnlocked(skin)) {
@@ -1574,7 +1635,7 @@ class MainActivity : Activity() {
                 world.player.chosenPrimary = primary
                 world.player.slots[0] = WeaponSlot(primary)
                 world.player.activeSlot = 0
-                if (renderer.gfx.animations) world.triggerMatchIntro(2.6f) else world.triggerMatchIntro(0f)
+                world.triggerMatchIntro(2.6f)
                 pendingTargetPhase = null
             }
             lastObservedPhase = MatchPhase.PLAYING
@@ -2016,7 +2077,12 @@ class MainActivity : Activity() {
             this,
             onLobby = { leaveMatchToLobby() },
             onPlayAgain = { playAgain() },
-            onClaimCoins = { claimPendingMatchCoins() }
+            onClaimCoins = { claimPendingMatchCoins() },
+            onSelectNextMap = { arena ->
+                selectedArena = arena
+                sound.playSwap()
+                lastResultData = lastResultData?.copy(selectedNextMap = arena)?.also { resultView.bind(it) }
+            }
         )
         return FrameLayout(this).apply {
             isClickable = true
@@ -2059,7 +2125,10 @@ class MainActivity : Activity() {
             world.preferredPrimary = primary
             world.applyLocalOperatorAppearance(callsign, skin)
             world.equippedAbility = ability
+            world.equippedWeaponCamo = selectedCamo
+            world.playerTitle = selectedTitle
             if (lan.role == NetRole.HOST) {
+                world.map.loadArena(arena)
                 lan.restartHostMatch(bots, diff, dur)
             } else {
                 lan.stop()
@@ -2069,7 +2138,7 @@ class MainActivity : Activity() {
             world.player.chosenPrimary = primary
             world.player.slots[0] = WeaponSlot(primary)
             world.player.activeSlot = 0
-            if (renderer.gfx.animations) world.triggerMatchIntro(2.6f) else world.triggerMatchIntro(0f)
+            world.triggerMatchIntro(2.6f)
             pendingTargetPhase = null
         }
         lastObservedPhase = MatchPhase.PLAYING
@@ -2085,7 +2154,11 @@ class MainActivity : Activity() {
             !teamMode && world.winnerName == me.name -> Outcome.WIN
             else -> Outcome.LOSS
         }
-        fun row(s: SoldierEntity) = ResultRow(s.name, s.kills, s.deaths, s.isPlayer, if (teamMode) s.team == me.team else s.isPlayer)
+        fun row(s: SoldierEntity) = ResultRow(
+            s.name, s.kills, s.deaths, s.isPlayer,
+            if (teamMode) s.team == me.team else s.isPlayer,
+            if (s.isPlayer && selectedTitle != PlayerTitle.ROOKIE) selectedTitle.label else ""
+        )
         val ranked = world.soldiers.sortedWith(compareByDescending<SoldierEntity> { it.kills }.thenBy { it.deaths })
         val mvp = world.mvpSoldier() ?: me
         val expRes = recordMatchCareerStats(outcome == Outcome.WIN)
@@ -2095,11 +2168,23 @@ class MainActivity : Activity() {
             if (teamMode && outcome != Outcome.DRAW) append(" · ").append(world.winnerName).append(" WINS")
             else if (!teamMode && outcome == Outcome.LOSS) append(" · ").append(world.winnerName).append(" WINS")
         }
+        val deadeye = ranked.maxByOrNull { world.soldierHeadshots[it.id] ?: 0 } ?: mvp
+        val deadeyeHs = world.soldierHeadshots[deadeye.id] ?: 0
+        val brawler = ranked.maxByOrNull { world.soldierDamageDealt[it.id] ?: (it.kills * 100) } ?: mvp
+        val brawlerDmg = world.soldierDamageDealt[brawler.id] ?: (brawler.kills * 100)
+        val ghost = ranked.maxWithOrNull(compareBy<SoldierEntity> { world.soldierBestStreak[it.id] ?: 0 }.thenBy { -it.deaths }) ?: mvp
+        val ghostStreak = maxOf(world.soldierBestStreak[ghost.id] ?: 0, if (ghost.isPlayer) world.bestStreak else 0)
+        val awards = listOf(
+            MatchAward("DEADEYE", deadeye.name, if (deadeyeHs > 0) "$deadeyeHs HS" else "${deadeye.kills} KILLS"),
+            MatchAward("BRAWLER", brawler.name, "${brawlerDmg} DMG"),
+            MatchAward("GHOST", ghost.name, if (ghostStreak >= 2) "$ghostStreak STREAK" else "${ghost.deaths} DEATHS")
+        )
         val coinReward = pendingMatchCoinReward ?: CoinEconomy.calculateMatchReward(
             kills = me.kills,
             headshots = world.playerHeadshots,
             won = outcome == Outcome.WIN,
-            isMvp = mvp.isPlayer
+            isMvp = mvp.isPlayer,
+            contractBonusCoins = world.contractCoinsEarned
         ).also { pendingMatchCoinReward = it }
         val resultData = ResultData(
             outcome = outcome,
@@ -2115,7 +2200,9 @@ class MainActivity : Activity() {
             bestStreak = world.bestStreak,
             canReplay = lan.role != NetRole.CLIENT,
             coins = coinReward,
-            coinsClaimed = matchCoinsClaimed
+            coinsClaimed = matchCoinsClaimed,
+            awards = awards,
+            selectedNextMap = selectedArena
         )
         lastResultData = resultData
         resultView.bind(resultData)

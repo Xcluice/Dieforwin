@@ -11,8 +11,8 @@ android {
         applicationId = "com.xcluice.dieforwin"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "1.25.3"
+        versionCode = 47
+        versionName = "1.26.0"
     }
 
     buildFeatures {

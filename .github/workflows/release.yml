@@ -55,18 +55,17 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.25.3
-          name: Dieforwin v1.25.3 — Fixed Oreo Fast Shader Compilation
+          tag_name: v1.26.0
+          name: Dieforwin v1.26.0 — Mastery Camos, Live Contracts, Rivalry & Kill Feel
           body: |
-            - **Hotfix: Fixed Blank/Black Screen When Animations Are OFF (Oreo / Battery Mode)**
-              - Fixed GLSL ES 3.00 qualifier order (`in highp` instead of `highp in`) in `FastLitShader` and `FastSkyShader` so both fast shaders compile cleanly on all OpenGL ES 3.0 GPUs
-              - Added `GL_LINK_STATUS` validation in `compileProgram()` and automatic fallback to standard shaders if a fast shader ever fails to compile
-            - **Ultra-Fast Oreo / Battery Rendering Pipeline**
-              - Added dedicated `mediump` vertex-lit `FastLitShader` and `FastSkyShader` for Battery/Oreo mode (single albedo lookup, zero normal/RMA maps, zero procedural noise, zero GGX PBR BRDF, zero `inverse(mat3)`, zero 8-octave FBM clouds)
-              - Moved sky dome rendering after opaque geometry so hardware Early-Z skips ~75% of sky pixels on all devices
-              - Capped simulation sub-steps to 2 per frame in Battery/Oreo mode to prevent physics spiral-of-death lag spikes
-              - Disabled TextView `setShadowLayer` blurs on API 26–27 and throttled HUD redraws to ~15 Hz in Battery/Oreo mode
-            - **Battery / Oreo No-Animation Mode (Android 12+ Unchanged)**
-              - Added `ANIMATIONS` toggle under Settings > Performance (auto-OFF in Battery preset / Android 8.0–8.1 Oreo; auto-ON on Balanced/High and Android 12+)
-              - When OFF: uses precomputed static soldier poses, skips secondary detail meshes (halving soldier draw calls), removes camera bob/shake, weapon sway/recoil/reload/viewmodel-arm animations, pickup/grenade spins, death animations, menu ember backdrop, intro overlay, overlay transitions, and HUD pulse/speed-line animations
+            - **1. Unforgettable Kill Feel**
+              - Escalating kill confirmation audio that pitch-shifts upward across multi-kills and streaks, plus a layered headshot crunch and tactical slide whoosh SFX
+              - Floating 3D-projected damage & headshot crit numbers (`34`, `110 HS`) over every hit target
+            - **3. "Just One More Match" Progression (0 KB Asset Cost)**
+              - 7 unlockable procedural Weapon Mastery Camos (`STANDARD`, `URBAN SLATE`, `ARCTIC FROST`, `CRIMSON RED`, `CARBON STEALTH`, `PRESTIGE GOLD`, `OBSIDIAN`) rendered via shader uniforms in both full PBR and Oreo Fast mode
+              - 3 live mid-match contracts per match that pop an instant `CONTRACT COMPLETE` reward ribbon (`+Coins · +XP`) the moment you finish them
+              - 6 unlockable Calling-Card Titles (`ROOKIE`, `ONE-TAP`, `NUKETOWN DEMON`, `UNSTOPPABLE`, `VETERAN`, `GOLD MASTER`) selectable in Operator and shown on the scoreboard
+            - **4. LAN Rivalry & Zero-Friction Rematches**
+              - Head-to-head rivalry tracker (`YOU X – Y RIVAL`) with `PAYBACK!`, `DOMINATING!`, and `NEMESIS` callouts
+              - Post-match awards strip (`DEADEYE`, `BRAWLER`, `GHOST`) and a 2-tap `NEXT MAP` selector right above `PLAY AGAIN` for instant rematches
           files: Dieforwin-release.apk

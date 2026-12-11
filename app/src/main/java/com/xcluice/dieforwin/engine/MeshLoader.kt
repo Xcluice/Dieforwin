@@ -133,6 +133,67 @@ object MeshLoader {
         b.addBox(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 1f, 1f, 1f)
         return b.build()
     }
+
+    /** Detailed 3D military first-aid / supply case with steel bumpers, latches, handle, and 3D red cross. */
+    fun buildMedkitMesh(): GpuMesh {
+        val b = StaticBatchBuilder()
+        // Main ruggedized matte-white/olive case shell
+        b.addBox(-0.30f, -0.13f, -0.20f, 0.30f, 0.13f, 0.20f, 0.88f, 0.89f, 0.85f)
+        // Recessed dark mid-seam gasket
+        b.addBox(-0.31f, -0.015f, -0.21f, 0.31f, 0.015f, 0.21f, 0.14f, 0.16f, 0.18f)
+        // Heavy dark-steel corner bumpers
+        for (sx in floatArrayOf(-1f, 1f)) for (sz in floatArrayOf(-1f, 1f)) {
+            val x0 = if (sx < 0) -0.32f else 0.24f
+            val x1 = if (sx < 0) -0.24f else 0.32f
+            val z0 = if (sz < 0) -0.22f else 0.14f
+            val z1 = if (sz < 0) -0.14f else 0.22f
+            b.addBox(x0, -0.145f, z0, x1, 0.145f, z1, 0.16f, 0.18f, 0.20f)
+        }
+        // Twin front & rear metallic latches
+        for (lx in floatArrayOf(-0.16f, 0.16f)) {
+            b.addBox(lx - 0.03f, -0.06f, 0.20f, lx + 0.03f, 0.06f, 0.23f, 0.58f, 0.60f, 0.62f)
+            b.addBox(lx - 0.03f, -0.06f, -0.23f, lx + 0.03f, 0.06f, -0.20f, 0.58f, 0.60f, 0.62f)
+        }
+        // Raised top carry handle (two uprights + grip bar)
+        b.addBox(-0.11f, 0.13f, -0.025f, -0.075f, 0.20f, 0.025f, 0.18f, 0.20f, 0.22f)
+        b.addBox(0.075f, 0.13f, -0.025f, 0.11f, 0.20f, 0.025f, 0.18f, 0.20f, 0.22f)
+        b.addBox(-0.115f, 0.185f, -0.030f, 0.115f, 0.225f, 0.030f, 0.22f, 0.24f, 0.26f)
+        // Bold 3D crimson medical cross (+) on top lid
+        b.addBox(-0.12f, 0.13f, -0.035f, 0.12f, 0.155f, 0.035f, 0.88f, 0.12f, 0.12f)
+        b.addBox(-0.035f, 0.13f, -0.11f, 0.035f, 0.155f, 0.11f, 0.88f, 0.12f, 0.12f)
+        // Bold 3D crimson medical cross (+) on front (+Z) and back (-Z) faces
+        b.addBox(-0.075f, -0.022f, 0.20f, 0.075f, 0.022f, 0.22f, 0.88f, 0.12f, 0.12f)
+        b.addBox(-0.022f, -0.075f, 0.20f, 0.022f, 0.075f, 0.22f, 0.88f, 0.12f, 0.12f)
+        b.addBox(-0.075f, -0.022f, -0.22f, 0.075f, 0.022f, -0.20f, 0.88f, 0.12f, 0.12f)
+        b.addBox(-0.022f, -0.075f, -0.22f, 0.022f, 0.075f, -0.20f, 0.88f, 0.12f, 0.12f)
+        return b.build()
+    }
+
+    /** Low-profile octagonal tactical supply pad rendered beneath floating weapon & medkit drops. */
+    fun buildPickupPadMesh(): GpuMesh {
+        val b = StaticBatchBuilder()
+        b.addCylinderY(0f, -0.04f, 0.01f, 0f, 0.46f, 0.18f, 0.20f, 0.23f, segs = 8)
+        b.addCylinderY(0f, 0.01f, 0.045f, 0f, 0.34f, 0.32f, 0.35f, 0.38f, segs = 8)
+        return b.build()
+    }
+
+    /** Flat glowing ring mesh for pickup beacons (rendered with additive FxShader). */
+    fun buildPickupRingMesh(innerR: Float = 0.44f, outerR: Float = 0.56f, segs: Int = 20): GpuMesh {
+        val b = StaticBatchBuilder()
+        val step = 2f * Math.PI.toFloat() / segs
+        for (i in 0 until segs) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val p0 = Vec3(c0 * innerR, 0f, s0 * innerR)
+            val p1 = Vec3(c0 * outerR, 0f, s0 * outerR)
+            val p2 = Vec3(c1 * outerR, 0f, s1 * outerR)
+            val p3 = Vec3(c1 * innerR, 0f, s1 * innerR)
+            b.addQuad(p0, p1, p2, p3, 1f, 1f, 1f)
+        }
+        return b.build()
+    }
 }
 
 /** Surface ids understood by the lit shader (see ShaderProgram.kt). */

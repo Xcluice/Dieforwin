@@ -45,6 +45,16 @@ enum class ArenaType(
         0.78f, 0.77f, 0.68f,
         0.40f, 0.33f, 0.25f,
         0.0020f
+    ),
+    CRASH(
+        "CRASH", "HELI WRECK • 3-STORY • CANYON",
+        0.84f, 0.68f, 0.50f,
+        0.58f, 0.48f, 0.52f,
+        1.82f, 1.38f, 0.92f,
+        0.11f, 0.25f, 0.52f,
+        0.92f, 0.68f, 0.46f,
+        0.30f, 0.24f, 0.18f,
+        0.0017f
     )
 }
 
@@ -92,6 +102,10 @@ class OutpostMap {
             }
             ArenaType.NUKETOWN -> {
                 buildNuketownArena()
+            }
+            ArenaType.CRASH -> {
+                buildCrashArena()
+                scatterDebris(type)
             }
         }
         mapVersion++
@@ -224,18 +238,20 @@ class OutpostMap {
     /** Small stones, shell casings and rubble. No collision. Seeded so every phone sees the same map. */
     private fun scatterDebris(type: ArenaType) {
         val rng = Random(911 + type.ordinal)
-        val limit = halfSize - 1.5f
-        repeat(170) {
-            val x = (rng.nextFloat() * 2f - 1f) * limit
-            val z = (rng.nextFloat() * 2f - 1f) * limit
-            val s = 0.02f + rng.nextFloat() * 0.05f
-            val tone = 0.14f + rng.nextFloat() * 0.14f
+        val limitX = halfSize - 1.5f
+        val limitZ = halfSizeZ - 1.5f
+        val count = if (type == ArenaType.CRASH) 240 else 170
+        repeat(count) {
+            val x = (rng.nextFloat() * 2f - 1f) * limitX
+            val z = (rng.nextFloat() * 2f - 1f) * limitZ
+            val s = 0.025f + rng.nextFloat() * 0.06f
+            val tone = 0.16f + rng.nextFloat() * 0.15f
             val onGround = colliders.any { it.maxY == 0f && it.containsXZ(x, z, -s) }
             val buried = colliders.any { it.maxY > 0.05f && it.minY < 0.3f && it.containsXZ(x, z, s) }
             val onRamp = ramps.any { it.heightAt(x, z, s) != null }
             if (onGround && !buried && !onRamp) {
-                batch.surface = Surface.CONCRETE_WALL
-                batch.addBox(x - s, 0f, z - s * 0.7f, x + s, s * 0.7f, z + s * 0.7f, tone * 1.06f, tone, tone * 0.90f)
+                batch.surface = Surface.STONE
+                batch.addBox(x - s, 0f, z - s * 0.7f, x + s, s * 0.7f, z + s * 0.7f, tone * 1.12f, tone * 1.02f, tone * 0.88f)
             }
         }
         batch.surface = Surface.PLAIN
@@ -592,16 +608,11 @@ class OutpostMap {
         }
 
         // Helper to build one authentic 2-story COD Nuketown House + Attached Garage with rotational symmetry!
-        // side = -1 -> West Mint-Green House (front faces +X, garage on +Z side)
-        // side = +1 -> East Yellow House (front faces -X, garage on -Z side)
         fun buildCodHouse(
             side: Float,
             wallSurf: Int, r: Float, g: Float, b: Float,
             roofR: Float, roofG: Float, roofB: Float
         ) {
-            // Map local coordinates (lx, lz) into world coordinates:
-            // lx: 0 = front wall facing mid-street (at x = side * 8.0), +8.0 = back wall (at x = side * 16.0)
-            // lz: -5.0..+5.0 = main house width (10m), +5.0..+10.2 = attached garage (5.2m wide)
             val frontX = side * 8.0f
             fun wx(lx: Float) = frontX + side * lx
             fun wz(lz: Float) = -side * lz
@@ -619,15 +630,9 @@ class OutpostMap {
             val f2Base = 3.10f
             val f2Top = 6.00f
 
-            // Ground floor interior (living room wood + kitchen checker tile)
             hbox(0.16f, 0f, -4.84f, 7.84f, 0.03f, 0.2f, Surface.WOOD, 0.46f, 0.31f, 0.19f, false)
             hbox(0.16f, 0f, 0.2f, 7.84f, 0.03f, 4.84f, Surface.CHECKER_TILE, 0.78f, 0.78f, 0.75f, false)
 
-            // === GROUND FLOOR WALLS (y = 0..3.10) ===
-            // Front wall (lx = 0) facing mid-street:
-            //   Front door at lz in [-1.2, +0.4] (1.6m wide, 2.35m tall)
-            //   Wide front bay window at lz in [-4.0, -2.0] (sill 1.0, top 2.25)
-            //   Kitchen front window at lz in [+1.8, +3.6] (sill 1.0, top 2.25)
             hbox(-t, 0f, -5.0f, t, f1H, -4.0f, wallSurf, r, g, b)
             hbox(-t, 0f, -4.0f, t, 1.0f, -2.0f, wallSurf, r, g, b)
             hbox(-t, 2.25f, -4.0f, t, f1H, -2.0f, wallSurf, r, g, b)
@@ -638,9 +643,6 @@ class OutpostMap {
             hbox(-t, 2.25f, 1.8f, t, f1H, 3.6f, wallSurf, r, g, b)
             hbox(-t, 0f, 3.6f, t, f1H, 5.0f, wallSurf, r, g, b)
 
-            // Back wall (lx = 8.0) facing backyard spawn:
-            //   Back door at lz in [-0.6, +1.0] (1.6m wide, 2.35m tall)
-            //   Back window at lz in [-4.0, -2.2]
             hbox(8f - t, 0f, -5.0f, 8f + t, f1H, -4.0f, wallSurf, r, g, b)
             hbox(8f - t, 0f, -4.0f, 8f + t, 1.0f, -2.2f, wallSurf, r, g, b)
             hbox(8f - t, 2.25f, -4.0f, 8f + t, f1H, -2.2f, wallSurf, r, g, b)
@@ -648,43 +650,29 @@ class OutpostMap {
             hbox(8f - t, 2.35f, -0.6f, 8f + t, f1H, 1.0f, wallSurf, r, g, b)
             hbox(8f - t, 0f, 1.0f, 8f + t, f1H, 5.0f, wallSurf, r, g, b)
 
-            // Outer side wall (lz = -5.0) facing the car side-lane:
-            //   Side window at lx in [2.6, 4.8]
             hbox(0f, 0f, -5f - t, 2.6f, f1H, -5f + t, wallSurf, r, g, b)
             hbox(2.6f, 0f, -5f - t, 4.8f, 1.0f, -5f + t, wallSurf, r, g, b)
             hbox(2.6f, 2.25f, -5f - t, 4.8f, f1H, -5f + t, wallSurf, r, g, b)
             hbox(4.8f, 0f, -5f - t, 8.0f, f1H, -5f + t, wallSurf, r, g, b)
 
-            // Shared house-to-garage wall (lz = +5.0) with interior doorway at lx in [4.2, 5.8]
             hbox(0f, 0f, 5f - t, 4.2f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
             hbox(4.2f, 2.35f, 5f - t, 5.8f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
             hbox(5.8f, 0f, 5f - t, 8.0f, f1H, 5f + t, Surface.CONCRETE_WALL, 0.80f, 0.79f, 0.75f)
 
-            // Kitchen island / counter cover inside ground floor
             hbox(1.8f, 0f, 2.2f, 3.8f, 0.95f, 3.0f, Surface.WOOD, 0.60f, 0.58f, 0.52f)
-            // Living room couch cover
             hbox(1.2f, 0f, -4.5f, 3.4f, 0.85f, -3.6f, Surface.PLAIN, 0.26f, 0.30f, 0.38f)
 
-            // === ATTACHED GARAGE (lz in +5.0..+10.2, lx in 0..8.0) ===
-            // Concrete garage floor
             hbox(0.1f, 0f, 5.1f, 7.9f, 0.04f, 10.1f, Surface.CONCRETE_SLAB, 0.48f, 0.48f, 0.46f, false)
-            // Open front garage bay (lx = 0): side jambs + top header
             hbox(-t, 0f, 5.0f, t, f1H, 5.7f, wallSurf, r, g, b)
             hbox(-t, 0f, 9.5f, t, f1H, 10.2f, wallSurf, r, g, b)
             hbox(-t, 2.45f, 5.7f, t, f1H, 9.5f, wallSurf, r, g, b)
-            // Garage outer wall (lz = +10.2)
             hbox(0f, 0f, 10.2f - t, 8.0f, f1H, 10.2f + t, wallSurf, r, g, b)
-            // Garage back wall (lx = 8.0) with wide back doorway into backyard (lz in [6.8, 8.4])
             hbox(8f - t, 0f, 5.0f, 8f + t, f1H, 6.8f, wallSurf, r, g, b)
             hbox(8f - t, 2.35f, 6.8f, 8f + t, f1H, 8.4f, wallSurf, r, g, b)
             hbox(8f - t, 0f, 8.4f, 8f + t, f1H, 10.2f, wallSurf, r, g, b)
-            // Garage roof slab
             hbox(-0.25f, f1H, 4.9f, 8.25f, f1H + 0.30f, 10.45f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
-            // Garage workbench cover
             hbox(1.6f, 0f, 9.1f, 4.6f, 0.95f, 9.95f, Surface.WOOD, 0.42f, 0.30f, 0.20f)
 
-            // === INTERIOR STAIRCASE (along back-south corner: lx in [5.4, 7.6], lz going from +4.4 to -1.4) ===
-            // Smooth walkable ramp rising from y=0 at lz=+4.4 up to y=3.10 at lz=-1.4 (5.8m run, 2.2m wide)
             val rx0 = min(wx(5.4f), wx(7.6f)); val rx1 = max(wx(5.4f), wx(7.6f))
             val rzStart = wz(4.4f); val rzEnd = wz(-1.4f)
             val rampZ0 = min(rzStart, rzEnd); val rampZ1 = max(rzStart, rzEnd)
@@ -692,29 +680,18 @@ class OutpostMap {
             val yAtZ1 = if (rzStart < rzEnd) f2Base else 0f
             addWalkableRamp(Ramp(rx0, rx1, rampZ0, rampZ1, yAtZ0, yAtZ1, 1), 0f, 0.46f, 0.32f, 0.20f, Surface.WOOD)
 
-            // === SECOND FLOOR SLAB (y = 2.86..3.10) WITH STAIRWELL CUTOUT ===
-            // Front portion (lx in 0..5.4, full width lz in -5.0..+5.0)
             hbox(0f, 2.86f, -5.0f, 5.4f, f2Base, 5.0f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
-            // Back-north landing at top of stairs (lx in 5.4..8.0, lz in -5.0..-1.4)
             hbox(5.4f, 2.86f, -5.0f, 8.0f, f2Base, -1.4f, Surface.WOOD, 0.45f, 0.31f, 0.19f, true, "floor")
-            // Low stair safety railing along inner stairwell edge (lx = 5.25..5.4, lz in -1.2..+4.4)
             hbox(5.22f, f2Base, -1.0f, 5.42f, f2Base + 1.0f, 4.4f, Surface.WOOD, 0.38f, 0.25f, 0.16f)
 
-            // === ICONIC FRONT BALCONY (sticking out over front porch: lx in [-2.2, 0.0], lz in [-4.8, +4.8]) ===
             hbox(-2.2f, 2.86f, -4.8f, 0.0f, f2Base, 4.8f, Surface.WOOD, 0.48f, 0.34f, 0.22f, true, "floor")
-            // Balcony waist-high railing (head-glitch cover overlooking mid-street!)
             hbox(-2.2f, f2Base, -4.8f, -2.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
             hbox(-2.2f, f2Base, -4.8f, 0.0f, f2Base + 1.05f, -4.6f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
             hbox(-2.2f, f2Base, 4.6f, 0.0f, f2Base + 1.05f, 4.8f, Surface.WOOD, 0.84f, 0.82f, 0.78f)
-            // Balcony support posts down to ground (solid colliders)
             for (pz in floatArrayOf(-4.65f, -1.6f, 1.6f, 4.65f)) {
                 hbox(-2.15f, 0f, pz - 0.10f, -1.95f, 2.86f, pz + 0.10f, Surface.PLAIN, 0.86f, 0.85f, 0.82f)
             }
 
-            // === SECOND FLOOR WALLS (y = 3.10..6.00) ===
-            // Front wall (lx = 0) with:
-            //   - Iconic wide SNIPER WINDOW at lz in [-3.4, -0.6] (2.8m wide, sill 4.10, top 5.45)
-            //   - Walkable BALCONY DOOR at lz in [+1.2, +2.8] (1.6m wide, 2.35m tall)
             hbox(-t, f2Base, -5.0f, t, f2Top, -3.4f, wallSurf, r, g, b)
             hbox(-t, f2Base, -3.4f, t, f2Base + 1.0f, -0.6f, wallSurf, r, g, b)
             hbox(-t, f2Base + 2.35f, -3.4f, t, f2Top, -0.6f, wallSurf, r, g, b)
@@ -722,20 +699,16 @@ class OutpostMap {
             hbox(-t, f2Base + 2.35f, 1.2f, t, f2Top, 2.8f, wallSurf, r, g, b)
             hbox(-t, f2Base, 2.8f, t, f2Top, 5.0f, wallSurf, r, g, b)
 
-            // Back wall (lx = 8.0) with sniper window overlooking backyard at lz in [-3.6, -1.6]
             hbox(8f - t, f2Base, -5.0f, 8f + t, f2Top, -3.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base, -3.6f, 8f + t, f2Base + 1.0f, -1.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base + 2.35f, -3.6f, 8f + t, f2Top, -1.6f, wallSurf, r, g, b)
             hbox(8f - t, f2Base, -1.6f, 8f + t, f2Top, 5.0f, wallSurf, r, g, b)
 
-            // Side walls (lz = -5.0 and lz = +5.0)
             hbox(0f, f2Base, -5f - t, 8.0f, f2Top, -5f + t, wallSurf, r, g, b)
             hbox(0f, f2Base, 5f - t, 8.0f, f2Top, 5f + t, wallSurf, r, g, b)
 
-            // Bedroom low cover (bed) on 2nd floor
             hbox(2.0f, f2Base, 2.8f, 4.4f, f2Base + 0.65f, 4.7f, Surface.PLAIN, 0.56f, 0.54f, 0.50f)
 
-            // === PITCHED ROOF ABOVE 2ND FLOOR (y = 6.00..8.20) ===
             hbox(-0.5f, f2Top, -5.4f, 8.5f, f2Top + 0.30f, 5.4f, Surface.ROOF_SHINGLE, roofR, roofG, roofB, true, "roof")
             val rMinX = min(wx(-0.6f), wx(8.6f)); val rMaxX = max(wx(-0.6f), wx(8.6f))
             val rMidX = (rMinX + rMaxX) * 0.5f
@@ -744,52 +717,39 @@ class OutpostMap {
             batch.addRamp(Ramp(rMinX, rMidX, rMinZ, rMaxZ, f2Top, f2Top + 2.2f, 0), f2Top, roofR, roofG, roofB)
             batch.addRamp(Ramp(rMidX, rMaxX, rMinZ, rMaxZ, f2Top + 2.2f, f2Top, 0), f2Top, roofR, roofG, roofB)
             batch.surface = Surface.PLAIN
-            // Brick chimney
             hbox(3.4f, f2Top, -4.6f, 4.5f, f2Top + 3.0f, -3.5f, Surface.BRICK, 0.52f, 0.27f, 0.20f, false)
         }
 
-        // West House: Classic Nuketown Mint-Green/Teal Siding + dark slate roof
         buildCodHouse(-1f, Surface.SIDING, 0.52f, 0.72f, 0.64f, 0.22f, 0.23f, 0.25f)
-        // East House: Classic Nuketown Yellow Clapboard Siding + brown shingle roof
         buildCodHouse(+1f, Surface.SIDING, 0.86f, 0.75f, 0.36f, 0.28f, 0.22f, 0.19f)
 
-        // === CENTER STREET: ICONIC WALKABLE YELLOW SCHOOL BUS + MOVING TRUCK ===
         nkWalkableBus(-2.1f, -0.8f)
         nkMovingTruck(2.2f, 0.8f)
 
-        // Side-lane 1950s sedans (split colliders so bullets fly cleanly over hood & trunk!)
-        nkCar(-2.0f, -11.8f, true, 0.24f, 0.52f, 0.56f)   // North turquoise sedan
-        nkCar(2.0f, 11.8f, true, 0.72f, 0.22f, 0.18f)    // South red sedan
-        // Backyard/driveway parked cars
-        nkCar(-19.5f, 11.5f, false, 0.76f, 0.70f, 0.52f) // West backyard cream sedan
-        nkCar(19.5f, -11.5f, false, 0.28f, 0.34f, 0.42f) // East backyard blue-grey sedan
+        nkCar(-2.0f, -11.8f, true, 0.24f, 0.52f, 0.56f)
+        nkCar(2.0f, 11.8f, true, 0.72f, 0.22f, 0.18f)
+        nkCar(-19.5f, 11.5f, false, 0.76f, 0.70f, 0.52f)
+        nkCar(19.5f, -11.5f, false, 0.28f, 0.34f, 0.42f)
 
-        // Iconic "WELCOME TO NUKETOWN" Population Sign at North Cul-de-sac edge
         nk(-1.55f, 0f, -15.6f, -1.35f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
         nk(1.35f, 0f, -15.6f, 1.55f, 3.6f, -15.4f, Surface.WOOD, 0.34f, 0.24f, 0.15f)
         nk(-1.75f, 1.85f, -15.65f, 1.75f, 3.45f, -15.35f, Surface.CONCRETE_WALL, 0.82f, 0.78f, 0.66f)
         nk(-1.60f, 2.00f, -15.35f, 1.60f, 3.30f, -15.31f, Surface.VEHICLE_PAINT, 0.18f, 0.38f, 0.54f, false)
 
-        // Low mid-street concrete planters / sandbag cover near street ends
         nk(-1.8f, 0f, 14.5f, 1.8f, 0.95f, 15.1f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
 
-        // Side-lane picket fences & hedges (classic Nuketown flank dividers)
         nkPicket(-15.5f, -11.5f, -8.5f, -11.5f)
         nkPicket(8.5f, 11.5f, 15.5f, 11.5f)
         nkHedge(-7.5f, -7.2f, -6.7f, -5.2f)
         nkHedge(6.7f, 5.2f, 7.5f, 7.2f)
 
-        // Backyard sheds, BBQ grills, sandboxes, and tactical crates (West & East spawns)
         nkShed(-24.8f, -15.8f, -21.4f, -12.4f)
         nkShed(21.4f, 12.4f, 24.8f, 15.8f)
-        // Classic backyard brick BBQ / patio wall cover
         nk(-20.5f, 0f, -3.5f, -19.6f, 1.15f, -0.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
         nk(19.6f, 0f, 0.5f, 20.5f, 1.15f, 3.5f, Surface.BRICK, 0.54f, 0.28f, 0.21f)
-        // Backyard wooden sandboxes / low cover
         nk(-22.5f, 0f, 4.0f, -19.8f, 0.55f, 6.7f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
         nk(19.8f, 0f, -6.7f, 22.5f, 0.55f, -4.0f, Surface.WOOD, 0.52f, 0.38f, 0.24f)
 
-        // Street lamps & trees
         nkLamp(-5.6f, -8.5f); nkLamp(5.6f, 8.5f)
         nkLamp(-5.6f, 12.5f); nkLamp(5.6f, -12.5f)
         for ((tx, tz) in listOf(
@@ -800,11 +760,9 @@ class OutpostMap {
             nkTree(tx, tz)
         }
 
-        // Tactical crates in backyards & side lanes
         addCrate(-18.2f, 0f, -8.5f, 15f, 1.15f)
         addCrate(18.2f, 0f, 8.5f, -20f, 1.15f)
 
-        // Spawn points (West backyard & East backyard, clear of all colliders)
         spawnPoints.addAll(listOf(
             Vec3(-22.5f, 0.1f, -2.0f), Vec3(-22.5f, 0.1f, 2.0f),
             Vec3(-18.0f, 0.1f, -14.0f), Vec3(-17.5f, 0.1f, 14.5f),
@@ -812,27 +770,20 @@ class OutpostMap {
             Vec3(18.0f, 0.1f, 14.0f), Vec3(17.5f, 0.1f, -14.5f)
         ))
 
-        // Waypoints covering all 3 lanes, both houses (1F + 2F + balconies), garages, bus interior, and truck alley
         waypoints.addAll(listOf(
-            // Mid street, inside bus, mid B-alley, truck cargo
             Vec3(-2.1f, 0.4f, -0.8f), Vec3(-2.1f, 0.4f, -4.0f), Vec3(-2.1f, 0.4f, 3.2f),
             Vec3(0.0f, 0.1f, 0.0f), Vec3(0.0f, 0.1f, -7.2f), Vec3(0.0f, 0.1f, 7.5f),
             Vec3(2.2f, 0.5f, 2.2f),
-            // North & South flank lanes
             Vec3(-5.8f, 0.1f, -13.5f), Vec3(5.8f, 0.1f, -13.5f),
             Vec3(-5.8f, 0.1f, 13.5f), Vec3(5.8f, 0.1f, 13.5f),
-            // West house 1F, garage, 2F & balcony
             Vec3(-11.5f, 0.1f, 0.5f), Vec3(-11.5f, 0.1f, -2.5f), Vec3(-11.5f, 0.1f, 7.2f),
             Vec3(-11.0f, 3.2f, 1.5f), Vec3(-6.9f, 3.2f, 1.5f),
-            // East house 1F, garage, 2F & balcony
             Vec3(11.5f, 0.1f, -0.5f), Vec3(11.5f, 0.1f, 2.5f), Vec3(11.5f, 0.1f, -7.2f),
             Vec3(11.0f, 3.2f, -1.5f), Vec3(6.9f, 3.2f, -1.5f),
-            // Backyards
             Vec3(-18.5f, 0.1f, 0.0f), Vec3(18.5f, 0.1f, 0.0f),
             Vec3(-18.5f, 0.1f, -13.5f), Vec3(18.5f, 0.1f, 13.5f)
         ))
 
-        // Pickups (sniper on 2nd-floor window, shotgun in school bus, rifle in mid truck, health in backyards)
         pickups.addAll(listOf(
             PickupSpawn(-10.5f, 3.75f, 2.0f, WeaponType.SNIPER),
             PickupSpawn(-2.1f, 0.95f, -0.8f, WeaponType.SHOTGUN),
@@ -840,6 +791,341 @@ class OutpostMap {
             PickupSpawn(10.5f, 3.75f, -2.0f, null),
             PickupSpawn(-18.5f, 0.65f, 1.5f, null),
             PickupSpawn(18.5f, 0.65f, -1.5f, null)
+        ))
+    }
+
+    /**
+     * Downed Black Hawk Helicopter Wreckage for CRASH — walkable open side cabin!
+     */
+    private fun buildDownedHelicopter(cx: Float, cz: Float) {
+        val hr = 0.24f; val hg = 0.27f; val hb = 0.21f // olive-drab military hull
+        val dr = 0.16f; val dg = 0.18f; val db = 0.16f // scorched dark metal
+
+        // Walkable cabin floor (x in cx-2.6..cx+4.2, z in cz-1.6..cz+1.6, y = 0..0.30)
+        nk(cx - 2.6f, 0f, cz - 1.6f, cx + 4.2f, 0.30f, cz + 1.6f, Surface.STEEL_DECK, 0.20f, 0.21f, 0.20f, true, "floor")
+        // Cabin roof + twin turbine cowlings (full headroom 2.15m inside)
+        nk(cx - 2.6f, 2.45f, cz - 1.65f, cx + 4.2f, 2.82f, cz + 1.65f, Surface.CONTAINER, hr, hg, hb, true, "roof")
+        nk(cx - 0.8f, 2.82f, cz - 1.05f, cx + 2.4f, 3.32f, cz + 1.05f, Surface.STEEL_DECK, dr, dg, db, true, "roof")
+        // Corner support bulkheads leaving wide walkable side doors on both -Z and +Z
+        nk(cx - 2.6f, 0.30f, cz - 1.6f, cx - 1.6f, 2.45f, cz - 1.35f, Surface.CONTAINER, hr, hg, hb)
+        nk(cx - 2.6f, 0.30f, cz + 1.35f, cx - 1.6f, 2.45f, cz + 1.6f, Surface.CONTAINER, hr, hg, hb)
+        nk(cx + 3.0f, 0.30f, cz - 1.6f, cx + 4.2f, 2.45f, cz - 1.35f, Surface.CONTAINER, hr, hg, hb)
+        nk(cx + 3.0f, 0.30f, cz + 1.35f, cx + 4.2f, 2.45f, cz + 1.6f, Surface.CONTAINER, hr, hg, hb)
+        // Rear engine bulkhead (solid cover at +X end of cabin)
+        nk(cx + 3.9f, 0.30f, cz - 1.6f, cx + 4.25f, 2.45f, cz + 1.6f, Surface.CONTAINER, dr, dg, db)
+        // Armored nose & cockpit (-X end)
+        nk(cx - 5.4f, 0f, cz - 1.35f, cx - 2.6f, 1.35f, cz + 1.35f, Surface.CONTAINER, hr * 0.95f, hg * 0.95f, hb * 0.95f)
+        nk(cx - 4.6f, 1.35f, cz - 1.25f, cx - 2.6f, 2.35f, cz + 1.25f, Surface.GLASS, 0.14f, 0.20f, 0.24f)
+        nk(cx - 6.3f, 0f, cz - 0.95f, cx - 5.4f, 0.95f, cz + 0.95f, Surface.STEEL_DECK, dr, dg, db)
+        // Long broken tail boom (+X end) + vertical tail stabilizer fin
+        nk(cx + 4.2f, 0.65f, cz - 0.55f, cx + 9.2f, 1.65f, cz + 0.55f, Surface.CONTAINER, hr, hg, hb)
+        nk(cx + 9.2f, 0.85f, cz - 0.38f, cx + 11.4f, 1.55f, cz + 0.38f, Surface.CONTAINER, dr, dg, db)
+        nk(cx + 10.0f, 1.55f, cz - 0.16f, cx + 11.6f, 3.95f, cz + 0.16f, Surface.CONTAINER, hr * 0.9f, hg * 0.9f, hb * 0.9f)
+        // Main rotor mast + 4 splayed dark-steel blades overhead (visual only so they never snag jumps)
+        batch.surface = Surface.STEEL_DECK
+        batch.addCylinderY(cx + 0.8f, 3.30f, 3.85f, cz, 0.28f, dr, dg, db, segs = 10)
+        batch.addBox(cx - 5.6f, 3.68f, cz - 0.22f, cx + 7.2f, 3.78f, cz + 0.22f, 0.12f, 0.13f, 0.14f)
+        batch.addBox(cx + 0.58f, 3.64f, cz - 6.2f, cx + 1.02f, 3.74f, cz + 6.2f, 0.12f, 0.13f, 0.14f)
+        batch.surface = Surface.PLAIN
+    }
+
+    /**
+     * Largest, non-square COD-Crash-inspired desert compound with realistic Mini Militia Outpost ground:
+     * - 104m x 84m asymmetric L/Z-shaped canyon perimeter carved by towering rocky desert cliffs
+     * - Layered Outpost ground: compacted desert earth, rocky outcrops, cracked helipad tarmac, worn convoy asphalt,
+     *   Mini Militia-style sunken underground bunker tunnel (-2.1m) with steel ramps, and elevated West rocky ridge (+2.2m) + Watchtower (+5.2m)
+     * - Iconic COD Crash landmarks: downed Black Hawk helicopter (walkable cabin), 3-story sniper building (accessible 3F rooftop),
+     *   2-story ruined hotel with balcony, and East container checkpoint alley
+     */
+    private fun buildCrashArena() {
+        halfSize = 52f
+        halfSizeZ = 42f
+
+        // Vast surrounding desert canyon floor (visual) + distant monumental mesas
+        nk(-155f, -1.2f, -155f, 155f, -0.05f, 155f, Surface.DIRT, 0.44f, 0.36f, 0.26f, false)
+        for (mm in listOf(
+            listOf(-105f, -108f, 45f, 16f, 26f), listOf(35f, -112f, 52f, 16f, 32f),
+            listOf(115f, -10f, 18f, 48f, 28f), listOf(-116f, 12f, 18f, 46f, 24f),
+            listOf(-12f, 108f, 56f, 16f, 27f), listOf(88f, 92f, 34f, 16f, 22f)
+        )) {
+            nk(mm[0] - mm[2], -1f, mm[1] - mm[3], mm[0] + mm[2], mm[4], mm[1] + mm[3], Surface.STONE, 0.50f, 0.37f, 0.26f, false)
+        }
+
+        // === REALISTIC MINI MILITIA OUTPOST GROUND (split around underground tunnel at x in -16..14, z in -22..-16) ===
+        val gr = 0.36f; val gg = 0.34f; val gb = 0.28f
+        addSolidBox(-52f, -1.0f, -42f, 52f, 0f, -22f, gr, gg, gb, "floor")
+        addSolidBox(-52f, -1.0f, -16f, 52f, 0f, 42f, gr, gg, gb, "floor")
+        addSolidBox(-52f, -1.0f, -22f, -16f, 0f, -16f, gr, gg, gb, "floor")
+        addSolidBox(14f, -1.0f, -22f, 52f, 0f, -16f, gr, gg, gb, "floor")
+
+        // Layered realistic ground detail (cracked helipad tarmac, worn convoy asphalt, rocky dirt patches, dry scrub)
+        // Central concrete helipad & scorched crash courtyard
+        nk(-11f, -0.01f, -10f, 14f, 0.03f, 9.5f, Surface.CONCRETE_SLAB, 0.40f, 0.39f, 0.36f, false)
+        // Painted helipad 'H' & boundary stripes on tarmac
+        nk(-5.5f, 0.03f, -5.0f, -4.8f, 0.04f, 5.0f, Surface.PLAIN, 0.78f, 0.64f, 0.20f, false)
+        nk(8.2f, 0.03f, -5.0f, 8.9f, 0.04f, 5.0f, Surface.PLAIN, 0.78f, 0.64f, 0.20f, false)
+        nk(-5.0f, 0.03f, -0.35f, 8.4f, 0.04f, 0.35f, Surface.PLAIN, 0.78f, 0.64f, 0.20f, false)
+        // Worn desert asphalt convoy road winding South -> Mid-West -> North-East
+        nk(-13f, -0.01f, 9.5f, -3.5f, 0.035f, 41.5f, Surface.ASPHALT, 0.20f, 0.19f, 0.19f, false)
+        nk(-13f, -0.01f, -15.8f, -6.5f, 0.035f, 9.5f, Surface.ASPHALT, 0.20f, 0.19f, 0.19f, false)
+        nk(6.0f, -0.01f, -41.5f, 16.5f, 0.035f, -22.2f, Surface.ASPHALT, 0.20f, 0.19f, 0.19f, false)
+        // Rocky Outpost soil & scrub patches
+        nk(-34f, -0.01f, 20f, -15f, 0.025f, 38f, Surface.STONE, 0.38f, 0.33f, 0.26f, false)
+        nk(18f, -0.01f, -36f, 34f, 0.025f, -20f, Surface.STONE, 0.38f, 0.33f, 0.26f, false)
+        nk(-22f, -0.01f, -36f, -4f, 0.02f, -24f, Surface.GRASS, 0.28f, 0.31f, 0.18f, false)
+        nk(2f, -0.01f, 20f, 22f, 0.02f, 36f, Surface.GRASS, 0.28f, 0.31f, 0.18f, false)
+
+        // === ASYMMETRIC NON-SQUARE CANYON PERIMETER (carved rocky cliffs & stepped compound walls) ===
+        val cr = 0.44f; val cg = 0.34f; val cb = 0.25f // canyon sandstone
+        val cr2 = 0.38f; val cg2 = 0.29f; val cb2 = 0.22f
+        val cwR = 0.48f; val cwG = 0.43f; val cwB = 0.35f // desert compound wall
+
+        // Outer boundary walls around the full 104x84 envelope
+        nk(-53.5f, -1f, -43.5f, 53.5f, 7.5f, -42f, Surface.STONE, cr, cg, cb)
+        nk(-53.5f, -1f, 42f, 53.5f, 7.5f, 43.5f, Surface.STONE, cr, cg, cb)
+        nk(-53.5f, -1f, -42f, -52f, 7.5f, 42f, Surface.STONE, cr, cg, cb)
+        nk(52f, -1f, -42f, 53.5f, 7.5f, 42f, Surface.STONE, cr, cg, cb)
+
+        // 1) Massive NW Canyon Cliff Cutout (carves a huge irregular stepped bite out of NW corner)
+        nk(-52f, -1f, -42f, -28f, 11.5f, -18f, Surface.STONE, cr, cg, cb)
+        nk(-28f, -1f, -42f, -20f, 7.8f, -26f, Surface.STONE, cr2, cg2, cb2)
+        nk(-46f, -1f, -18f, -34f, 5.6f, -14f, Surface.STONE, cr2, cg2, cb2)
+        nk(-52f, 11.5f, -42f, -34f, 16.0f, -24f, Surface.DIRT, 0.50f, 0.38f, 0.27f, false)
+
+        // 2) Massive SE Canyon Cliff Cutout (carves an asymmetric stepped bite out of SE corner)
+        nk(28f, -1f, 16f, 52f, 10.5f, 42f, Surface.STONE, cr, cg, cb)
+        nk(20f, -1f, 26f, 28f, 7.2f, 42f, Surface.STONE, cr2, cg2, cb2)
+        nk(36f, -1f, 12f, 52f, 5.4f, 16f, Surface.STONE, cr2, cg2, cb2)
+        nk(34f, 10.5f, 22f, 52f, 15.0f, 42f, Surface.DIRT, 0.50f, 0.38f, 0.27f, false)
+
+        // 3) NE Angled Cliff Step (breaks the NE corner)
+        nk(36f, -1f, -42f, 52f, 8.8f, -24f, Surface.STONE, cr, cg, cb)
+        nk(44f, -1f, -24f, 52f, 6.0f, -16f, Surface.CONCRETE_WALL, cwR, cwG, cwB)
+
+        // 4) SW Stepped Compound Ruin Terrace (breaks the SW corner)
+        nk(-52f, -1f, 24f, -36f, 7.4f, 42f, Surface.CONCRETE_WALL, cwR, cwG, cwB)
+        nk(-52f, -1f, 14f, -42f, 5.0f, 24f, Surface.STONE, cr2, cg2, cb2)
+
+        // === MINI MILITIA OUTPOST-STYLE UNDERGROUND BUNKER TUNNEL (x in -16..14, z in -22..-16, y = -2.1m) ===
+        addSolidBox(-16.5f, -2.9f, -22.2f, 14.5f, -2.1f, -15.8f, 0.27f, 0.28f, 0.28f, "tunnel_floor")
+        addSolidBox(-16.5f, -2.1f, -22.4f, 14.5f, 0f, -21.9f, 0.34f, 0.33f, 0.32f)
+        addSolidBox(-16.5f, -2.1f, -16.1f, 14.5f, 0f, -15.6f, 0.34f, 0.33f, 0.32f)
+        // Overhead steel bridge crossing the trench at mid-north
+        addSolidBox(-5.5f, -0.05f, -22.2f, 5.5f, 0.32f, -15.8f, 0.42f, 0.43f, 0.41f, "bridge")
+        // Smooth walkable steel ramps descending into the bunker from West and East
+        addWalkableRamp(Ramp(-16.0f, -10.0f, -21.7f, -16.3f, 0f, -2.1f, 0), -2.1f, 0.25f, 0.26f, 0.26f)
+        addWalkableRamp(Ramp(8.0f, 14.0f, -21.7f, -16.3f, -2.1f, 0f, 0), -2.1f, 0.25f, 0.26f, 0.26f)
+
+        // === ELEVATED WEST ROCKY RIDGE (y = 2.2m) + OUTPOST STEEL WATCHTOWER (y = 5.2m) ===
+        nk(-42f, 0f, -12f, -28f, 2.2f, 6f, Surface.STONE, 0.42f, 0.36f, 0.28f, true, "floor")
+        nk(-41.8f, 2.2f, -11.8f, -28.2f, 2.24f, 5.8f, Surface.DIRT, 0.40f, 0.34f, 0.25f, false)
+        // Smooth walkable dirt/stone ramps up onto the West Ridge from South (+Z) and East (+X)
+        addWalkableRamp(Ramp(-38.0f, -31.0f, 6.0f, 13.0f, 2.2f, 0f, 1), 0f, 0.40f, 0.34f, 0.26f, Surface.DIRT)
+        addWalkableRamp(Ramp(-28.0f, -21.0f, -3.5f, 2.5f, 2.2f, 0f, 0), 0f, 0.40f, 0.34f, 0.26f, Surface.DIRT)
+        // Sandbag firing line along the ridge rim
+        addSolidBox(-28.8f, 2.2f, -10.5f, -28.0f, 3.45f, -4.5f, 0.50f, 0.44f, 0.30f)
+        // Mini Militia-style Steel Guard Watchtower on the West Ridge (deck at y = 5.2m)
+        val tr = 0.28f; val tg = 0.30f; val tb = 0.32f
+        addSolidBox(-41f, 2.2f, -10f, -40.2f, 5.2f, -9.2f, tr, tg, tb)
+        addSolidBox(-34.8f, 2.2f, -10f, -34f, 5.2f, -9.2f, tr, tg, tb)
+        addSolidBox(-41f, 2.2f, -3.8f, -40.2f, 5.2f, -3f, tr, tg, tb)
+        addSolidBox(-34.8f, 2.2f, -3.8f, -34f, 5.2f, -3f, tr, tg, tb)
+        addSolidBox(-41f, 4.88f, -10f, -34f, 5.2f, -3f, 0.39f, 0.40f, 0.41f, "tower_deck")
+        addSolidBox(-41f, 5.2f, -10f, -34f, 6.3f, -9.6f, tr, tg, tb)
+        addSolidBox(-41f, 5.2f, -10f, -40.6f, 6.3f, -3f, tr, tg, tb)
+        addSolidBox(-34.4f, 5.2f, -10f, -34f, 6.3f, -5.5f, tr, tg, tb)
+        // Walkable steel ramp from West Ridge (y=2.2) up to Watchtower deck (y=5.2)
+        addWalkableRamp(Ramp(-39.5f, -36.5f, -3.0f, 4.5f, 5.2f, 2.2f, 1), 2.2f, 0.30f, 0.32f, 0.34f, Surface.STEEL_DECK)
+
+        // === ICONIC LANDMARK 1: CENTRAL DOWNED BLACK HAWK HELICOPTER ===
+        buildDownedHelicopter(2.0f, 0.5f)
+        // Sandbag defensive arcs around the crash courtyard
+        addSolidBox(-8.5f, 0f, -7.2f, -2.5f, 1.25f, -6.4f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(6.5f, 0f, 6.8f, 13.0f, 1.25f, 7.6f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(-4.5f, 0f, 8.2f, 1.5f, 1.25f, 9.0f, 0.50f, 0.44f, 0.30f)
+
+        // === ICONIC LANDMARK 2: COD CRASH 3-STORY SNIPER BUILDING (x in 18..31, z in -16..-4) ===
+        val bR = 0.62f; val bG = 0.55f; val bB = 0.44f
+        val bT = 0.22f
+        val f1Top = 3.10f; val f2Top = 6.20f
+        // Ground floor tile
+        nk(18.2f, 0f, -15.8f, 30.8f, 0.04f, -4.2f, Surface.CONCRETE_SLAB, 0.46f, 0.44f, 0.40f, false)
+        // Floor 1 outer walls with wide breached doorways on West (facing heli), North, and South
+        nk(18f, 0f, -16f, 18f + bT, f1Top, -12.0f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, 2.4f, -12.0f, 18f + bT, f1Top, -9.2f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, 0f, -9.2f, 18f + bT, f1Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        // East wall (+X) solid with window
+        nk(31f - bT, 0f, -16f, 31f, f1Top, -11.5f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(31f - bT, 0f, -11.5f, 31f, 1.05f, -8.5f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(31f - bT, 2.35f, -11.5f, 31f, f1Top, -8.5f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(31f - bT, 0f, -8.5f, 31f, f1Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        // North wall (-Z = -16) with wide doorway (x in 21..23.6)
+        nk(18f, 0f, -16f, 21.0f, f1Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(21.0f, 2.4f, -16f, 23.6f, f1Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(23.6f, 0f, -16f, 31f, f1Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        // South wall (+Z = -4) with wide doorway (x in 22..24.8)
+        nk(18f, 0f, -4f - bT, 22.0f, f1Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(22.0f, 2.4f, -4f - bT, 24.8f, f1Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(24.8f, 0f, -4f - bT, 31f, f1Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        // Interior concrete cover pillar on 1F
+        nk(23.5f, 0f, -10.8f, 25.0f, f1Top, -9.3f, Surface.CONCRETE_WALL, bR * 0.85f, bG * 0.85f, bB * 0.85f)
+
+        // Ramp 1 -> 2 along East interior wall (x in 27.6..30.6, z from -6.0 up to -13.2)
+        addWalkableRamp(Ramp(27.6f, 30.6f, -13.2f, -6.0f, f1Top, 0f, 1), 0f, 0.36f, 0.35f, 0.33f, Surface.CONCRETE_SLAB)
+
+        // Floor 2 slab (y = 2.86..3.10) with stairwell cutout on East (x in 27.6..30.8, z in -13.2..-4.2)
+        nk(18f, 2.86f, -16f, 27.6f, f1Top, -4f, Surface.CONCRETE_SLAB, 0.48f, 0.46f, 0.42f, true, "floor")
+        nk(27.6f, 2.86f, -16f, 31f, f1Top, -13.2f, Surface.CONCRETE_SLAB, 0.48f, 0.46f, 0.42f, true, "floor")
+
+        // Floor 2 walls (y = 3.10..6.20) with wide sniper windows overlooking the helicopter & road
+        nk(18f, f1Top, -16f, 18f + bT, f2Top, -13.0f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, f1Top, -13.0f, 18f + bT, f1Top + 1.05f, -7.0f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, f1Top + 2.40f, -13.0f, 18f + bT, f2Top, -7.0f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, f1Top, -7.0f, 18f + bT, f2Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(31f - bT, f1Top, -16f, 31f, f2Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, f1Top, -16f, 23.0f, f2Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(23.0f, f1Top, -16f, 27.0f, f1Top + 1.05f, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(23.0f, f1Top + 2.40f, -16f, 27.0f, f2Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(27.0f, f1Top, -16f, 31f, f2Top, -16f + bT, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(18f, f1Top, -4f - bT, 22.0f, f2Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(22.0f, f1Top, -4f - bT, 26.5f, f1Top + 1.05f, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(22.0f, f1Top + 2.40f, -4f - bT, 26.5f, f2Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+        nk(26.5f, f1Top, -4f - bT, 31f, f2Top, -4f, Surface.CONCRETE_WALL, bR, bG, bB)
+
+        // Ramp 2 -> 3 along West-North interior (x in 18.4..21.4, z from -6.2 up to -13.2)
+        addWalkableRamp(Ramp(18.4f, 21.4f, -13.2f, -6.2f, f2Top, f1Top, 1), f1Top, 0.36f, 0.35f, 0.33f, Surface.CONCRETE_SLAB)
+
+        // Floor 3 Open Rooftop (y = 5.96..6.20) with stairwell cutout on West (x in 18.2..21.4, z in -13.2..-4.2)
+        nk(21.4f, 5.96f, -16f, 31f, f2Top, -4f, Surface.CONCRETE_SLAB, 0.50f, 0.48f, 0.44f, true, "floor")
+        nk(18f, 5.96f, -16f, 21.4f, f2Top, -13.2f, Surface.CONCRETE_SLAB, 0.50f, 0.48f, 0.44f, true, "floor")
+        // Waist-high rooftop sniper parapet walls with tactical firing notches
+        nk(18f, f2Top, -16f, 31f, f2Top + 1.05f, -15.65f, Surface.CONCRETE_WALL, bR * 0.9f, bG * 0.9f, bB * 0.9f)
+        nk(21.4f, f2Top, -4.35f, 31f, f2Top + 1.05f, -4f, Surface.CONCRETE_WALL, bR * 0.9f, bG * 0.9f, bB * 0.9f)
+        nk(30.65f, f2Top, -16f, 31f, f2Top + 1.05f, -4f, Surface.CONCRETE_WALL, bR * 0.9f, bG * 0.9f, bB * 0.9f)
+        nk(18f, f2Top, -16f, 18.35f, f2Top + 1.05f, -13.2f, Surface.CONCRETE_WALL, bR * 0.9f, bG * 0.9f, bB * 0.9f)
+
+        // === ICONIC LANDMARK 3: 2-STORY RUINED BAZAAR / BLUE-TRIMMED HOTEL (x in -26..-14, z in 8..20) ===
+        val hR = 0.56f; val hG = 0.52f; val hB = 0.44f
+        val blueTrimR = 0.24f; val blueTrimG = 0.44f; val blueTrimB = 0.58f
+        nk(-25.8f, 0f, 8.2f, -14.2f, 0.04f, 19.8f, Surface.CONCRETE_SLAB, 0.45f, 0.44f, 0.41f, false)
+        // Ground floor walls with wide doorways facing East (toward road/heli), North, and South
+        nk(-14f - bT, 0f, 8f, -14f, f1Top, 11.8f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-14f - bT, 2.4f, 11.8f, -14f, f1Top, 14.6f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-14f - bT, 0f, 14.6f, -14f, f1Top, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-26f, 0f, 8f, -26f + bT, f1Top, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-26f, 0f, 8f, -21.5f, f1Top, 8f + bT, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-21.5f, 2.4f, 8f, -18.5f, f1Top, 8f + bT, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-18.5f, 0f, 8f, -14f, f1Top, 8f + bT, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-26f, 0f, 20f - bT, -21.5f, f1Top, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-21.5f, 2.4f, 20f - bT, -18.5f, f1Top, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-18.5f, 0f, 20f - bT, -14f, f1Top, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        // Blue decorative accent band on exterior
+        nk(-14.0f, 2.80f, 8f, -13.92f, 3.12f, 20f, Surface.VEHICLE_PAINT, blueTrimR, blueTrimG, blueTrimB, false)
+        // Interior ramp up to Floor 2 (x in -25.6..-22.8, z from 18.2 up to 11.2)
+        addWalkableRamp(Ramp(-25.6f, -22.8f, 11.2f, 18.2f, f1Top, 0f, 1), 0f, 0.38f, 0.35f, 0.31f, Surface.CONCRETE_SLAB)
+        // Floor 2 slab + Front Overhanging Sniper Balcony (x in -14..-11.6, z in 9..19)
+        nk(-22.8f, 2.86f, 8f, -14f, f1Top, 20f, Surface.CONCRETE_SLAB, 0.48f, 0.46f, 0.42f, true, "floor")
+        nk(-26f, 2.86f, 8f, -22.8f, f1Top, 11.2f, Surface.CONCRETE_SLAB, 0.48f, 0.46f, 0.42f, true, "floor")
+        nk(-14f, 2.86f, 9f, -11.6f, f1Top, 19f, Surface.CONCRETE_SLAB, 0.46f, 0.44f, 0.40f, true, "floor")
+        // Balcony railing + support posts
+        nk(-11.82f, f1Top, 9f, -11.6f, f1Top + 1.05f, 19f, Surface.VEHICLE_PAINT, blueTrimR, blueTrimG, blueTrimB)
+        nk(-14f, f1Top, 9f, -11.6f, f1Top + 1.05f, 9.22f, Surface.VEHICLE_PAINT, blueTrimR, blueTrimG, blueTrimB)
+        nk(-14f, f1Top, 18.78f, -11.6f, f1Top + 1.05f, 19f, Surface.VEHICLE_PAINT, blueTrimR, blueTrimG, blueTrimB)
+        for (pz in floatArrayOf(9.2f, 14.0f, 18.8f)) {
+            nk(-11.85f, 0f, pz - 0.14f, -11.6f, 2.86f, pz + 0.14f, Surface.CONCRETE_WALL, hR, hG, hB)
+        }
+        // Floor 2 parapet / ruined walls (open sky ruined upper floor)
+        nk(-26f, f1Top, 8f, -14f, f1Top + 1.15f, 8.35f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-26f, f1Top, 8f, -25.65f, f1Top + 2.4f, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-26f, f1Top, 19.65f, -14f, f1Top + 1.25f, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-14.25f, f1Top, 8f, -14f, f1Top + 2.5f, 11.2f, Surface.CONCRETE_WALL, hR, hG, hB)
+        nk(-14.25f, f1Top, 15.2f, -14f, f1Top + 2.5f, 20f, Surface.CONCRETE_WALL, hR, hG, hB)
+
+        // === LANDMARK 4: EAST MARKET CONTAINER ALLEY & CHECKPOINT ===
+        addSolidBox(36.0f, 0f, -12.0f, 38.8f, 2.8f, -4.0f, 0.62f, 0.24f, 0.18f, "container")
+        addSolidBox(42.5f, 0f, -6.0f, 45.3f, 2.8f, 2.5f, 0.22f, 0.36f, 0.48f, "container")
+        addSolidBox(34.0f, 0f, 4.5f, 41.5f, 2.8f, 7.3f, 0.44f, 0.46f, 0.32f, "container")
+        // Sandbag checkpoint & low concrete Jersey barriers
+        addSolidBox(22.0f, 0f, 6.0f, 28.5f, 1.25f, 6.8f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(15.0f, 0f, 12.5f, 21.0f, 1.25f, 13.3f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(18.0f, 0f, -25.5f, 24.5f, 1.30f, -24.7f, 0.50f, 0.44f, 0.30f)
+        addSolidBox(-14.0f, 0f, -29.0f, -7.5f, 1.30f, -28.2f, 0.50f, 0.44f, 0.30f)
+
+        // Rusted desert sedans along the convoy road (split colliders so bullets pass over hood & trunk)
+        nkCar(-8.5f, 23.0f, false, 0.66f, 0.56f, 0.38f)
+        nkCar(11.5f, -29.0f, false, 0.34f, 0.42f, 0.44f)
+        nkCar(4.0f, 18.0f, true, 0.58f, 0.28f, 0.22f)
+
+        // Tactical military crates & cover stacks
+        addCrate(26.0f, 6.2f, -10.5f, 25f, 1.10f)  // 3-story rooftop crate
+        addCrate(-37.5f, 5.2f, -7.0f, -15f, 1.0f)  // Watchtower crate
+        addCrate(12.5f, 0f, -11.0f, 18f, 1.25f)
+        addCrate(-14.5f, 0f, -5.5f, -22f, 1.25f)
+        addCrate(31.0f, 0f, 0.5f, 35f, 1.25f)
+        addCrate(-2.0f, 0f, 28.5f, 12f, 1.25f)
+        addCrate(2.0f, 0f, -31.5f, -18f, 1.25f)
+
+        // Desert trees framing the courtyards & cliffs
+        for ((tx, tz) in listOf(
+            -28.5f to 26.0f, 14.0f to 26.5f,
+            -16.0f to -35.0f, 28.0f to -34.0f,
+            46.5f to -11.5f, -45.5f to 8.0f
+        )) {
+            nkTree(tx, tz)
+        }
+
+        // === SPAWN POINTS (6 Alpha South z >= +24, 6 Bravo North z <= -24 — all >6m apart & collider-free) ===
+        spawnPoints.addAll(listOf(
+            // Alpha Team (South Courtyard, teamSide(pos, 0) = +z >= 24f)
+            Vec3(-26.0f, 0.1f, 32.0f),
+            Vec3(-16.0f, 0.1f, 34.0f),
+            Vec3(-4.0f, 0.1f, 35.0f),
+            Vec3(8.0f, 0.1f, 34.0f),
+            Vec3(14.0f, 0.1f, 24.0f),
+            Vec3(-20.0f, 0.1f, 25.0f),
+            // Bravo Team (North Compound, teamSide(pos, 1) = -z >= 24f)
+            Vec3(-14.0f, 0.1f, -34.0f),
+            Vec3(-4.0f, 0.1f, -35.0f),
+            Vec3(6.0f, 0.1f, -36.0f),
+            Vec3(20.0f, 0.1f, -34.0f),
+            Vec3(29.0f, 0.1f, -28.0f),
+            Vec3(2.0f, 0.1f, -26.0f)
+        ))
+
+        // === BOT NAVIGATION WAYPOINTS (all 3 lanes, heli cabin, 3-story 1F/2F/3F, hotel, ridge, tunnel) ===
+        waypoints.addAll(listOf(
+            // Central Crash Site & Helicopter interior
+            Vec3(1.5f, 0.35f, 0.5f), Vec3(1.5f, 0.1f, -6.5f), Vec3(1.5f, 0.1f, 6.5f),
+            Vec3(-9.5f, 0.1f, 0.0f), Vec3(-9.5f, 0.1f, -11.0f), Vec3(-9.5f, 0.1f, 12.0f),
+            Vec3(14.5f, 0.1f, -2.0f), Vec3(14.5f, 0.1f, 9.5f),
+            // Underground Bunker Tunnel & Bridge
+            Vec3(-1.0f, -2.0f, -19.0f), Vec3(-17.5f, 0.1f, -19.0f), Vec3(15.5f, 0.1f, -19.0f),
+            Vec3(0.0f, 0.38f, -19.0f),
+            // 3-Story Sniper Building (1F, 2F, 3F Roof)
+            Vec3(22.5f, 0.1f, -10.0f), Vec3(24.5f, 3.2f, -10.0f), Vec3(25.5f, 6.3f, -10.0f),
+            // 2-Story Ruined Hotel (1F, 2F & Balcony)
+            Vec3(-19.5f, 0.1f, 14.0f), Vec3(-18.5f, 3.2f, 14.0f), Vec3(-12.8f, 3.2f, 14.0f),
+            // West Rocky Ridge & Watchtower
+            Vec3(-33.5f, 2.3f, 1.5f), Vec3(-37.5f, 5.3f, -6.5f), Vec3(-34.5f, 0.1f, 15.0f),
+            // East Container Alley
+            Vec3(33.0f, 0.1f, -6.0f), Vec3(40.5f, 0.1f, -1.5f), Vec3(31.5f, 0.1f, 8.5f),
+            // South & North Courtyards
+            Vec3(-12.0f, 0.1f, 30.0f), Vec3(6.0f, 0.1f, 28.0f),
+            Vec3(-6.0f, 0.1f, -31.0f), Vec3(18.0f, 0.1f, -29.0f)
+        ))
+
+        // === PICKUPS (10 tactical weapon & 3D medkit supply drops — within 16-pickup LAN sync cap) ===
+        pickups.addAll(listOf(
+            PickupSpawn(24.0f, 6.72f, -7.5f, WeaponType.SNIPER),   // 3-Story Rooftop
+            PickupSpawn(-36.5f, 5.72f, -5.0f, WeaponType.SNIPER),  // West Cliff Watchtower
+            PickupSpawn(-1.0f, -1.55f, -19.0f, WeaponType.SHOTGUN),// Underground Bunker Tunnel
+            PickupSpawn(1.0f, 0.85f, 0.5f, WeaponType.SHOTGUN),    // Inside Helicopter Cabin
+            PickupSpawn(-18.5f, 3.65f, 14.0f, WeaponType.RIFLE),   // 2-Story Hotel 2F
+            PickupSpawn(39.8f, 0.55f, -1.5f, WeaponType.RIFLE),    // East Container Alley
+            PickupSpawn(-10.0f, 0.55f, 31.0f, null),               // South Courtyard Medkit
+            PickupSpawn(8.0f, 0.55f, -31.0f, null),                // North Compound Medkit
+            PickupSpawn(-33.0f, 2.75f, 2.0f, null),                // West Rocky Ridge Medkit
+            PickupSpawn(15.5f, 0.55f, 8.5f, null)                  // Mid-South Checkpoint Medkit
         ))
     }
 

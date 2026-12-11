@@ -65,6 +65,9 @@ class GameRenderer(
     private lateinit var weaponMeshes: Map<WeaponType, GpuMesh>
     private lateinit var sphereMesh: GpuMesh
     private lateinit var cubeMesh: GpuMesh
+    private lateinit var medkitMesh: GpuMesh
+    private lateinit var pickupPadMesh: GpuMesh
+    private lateinit var pickupRingMesh: GpuMesh
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -196,6 +199,9 @@ class GameRenderer(
         )
         sphereMesh = MeshLoader.buildUnitSphere()
         cubeMesh = MeshLoader.buildUnitCube()
+        medkitMesh = MeshLoader.buildMedkitMesh()
+        pickupPadMesh = MeshLoader.buildPickupPadMesh()
+        pickupRingMesh = MeshLoader.buildPickupRingMesh()
         lastTimeNs = System.nanoTime()
         ready = true
     }
@@ -446,7 +452,7 @@ class GameRenderer(
         GLES30.glClearColor(arena.horizonR, arena.horizonG, arena.horizonB, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        Matrix.perspectiveM(projMatrix, 0, world.currentFov, aspect, 0.12f, 145f)
+        Matrix.perspectiveM(projMatrix, 0, world.currentFov, aspect, 0.12f, 240f)
 
         var camX = world.camPos.x
         var camY = world.camPos.y
@@ -560,18 +566,26 @@ class GameRenderer(
 
         for (pk in world.map.pickups) {
             if (pk.cooldown > 0f) continue
-            val bob = if (noAnim) 0f else sin(animTime * 3.0f + pk.x) * 0.12f
+            val bob = if (noAnim) 0f else sin(animTime * 2.8f + pk.x * 0.7f + pk.z * 0.5f) * 0.10f
+            // Low-profile octagonal tactical supply pad beneath every drop
+            if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.52f, 0.38f, 2f, shadowFlag)
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, pk.x, pk.y + bob, pk.z)
-            if (!noAnim) Matrix.rotateM(modelMatrix, 0, animTime * 75f, 0f, 1f, 0f)
+            Matrix.translateM(modelMatrix, 0, pk.x, pk.y - 0.48f, pk.z)
+            drawLitMesh(pickupPadMesh, 0.92f, 0.94f, 0.98f, 0.04f)
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, pk.x, pk.y + 0.06f + bob, pk.z)
+            if (!noAnim) Matrix.rotateM(modelMatrix, 0, animTime * 68f + pk.x * 19f, 0f, 1f, 0f)
             if (pk.weaponType != null) {
-                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.80f, 0.28f, 1f, shadowFlag)
-                Matrix.scaleM(modelMatrix, 0, 1.15f, 1.15f, 1.15f)
-                drawLitMesh(weaponMeshes[pk.weaponType]!!, 1.15f, 1.12f, 1.06f, 0.10f)
+                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.84f, 0.24f, 1f, shadowFlag)
+                Matrix.rotateM(modelMatrix, 0, 16f, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, 1.28f, 1.28f, 1.28f)
+                drawLitMesh(weaponMeshes[pk.weaponType]!!, 1.18f, 1.14f, 1.06f, 0.12f)
             } else {
-                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.25f, 0.45f, 2f, shadowFlag)
-                Matrix.scaleM(modelMatrix, 0, 0.42f, 0.30f, 0.42f)
-                drawLitMesh(cubeMesh, 0.92f, 0.90f, 0.84f, 0.12f)
+                if (!fastMode) GLES30.glUniform4f(litShader.uMaterial, 0.32f, 0.42f, 2f, shadowFlag)
+                Matrix.rotateM(modelMatrix, 0, 12f, 1f, 0f, 0.4f)
+                Matrix.scaleM(modelMatrix, 0, 1.12f, 1.12f, 1.12f)
+                drawLitMesh(medkitMesh, 1.02f, 1.02f, 1.00f, 0.10f)
             }
         }
 
@@ -620,6 +634,20 @@ class GameRenderer(
         GLES30.glDepthMask(false)
 
         val fxScale = if (usePost) 1.0f else 0.55f
+        // Holographic beacon rings under active weapon & medkit drops
+        for (pk in world.map.pickups) {
+            if (pk.cooldown > 0f) continue
+            val pulse = if (noAnim) 0.72f else (0.58f + 0.34f * sin(animTime * 4.0f + pk.x))
+            val rScale = if (noAnim) 1.0f else (0.94f + 0.10f * sin(animTime * 3.2f + pk.z))
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, pk.x, pk.y - 0.41f, pk.z)
+            Matrix.scaleM(modelMatrix, 0, rScale, 1f, rScale)
+            if (pk.weaponType != null) {
+                drawFxMesh(pickupRingMesh, 1.95f * fxScale, 1.48f * fxScale, 0.38f * fxScale, 0.55f * pulse)
+            } else {
+                drawFxMesh(pickupRingMesh, 0.28f * fxScale, 1.85f * fxScale, 0.72f * fxScale, 0.58f * pulse)
+            }
+        }
         for (tr in world.tracers.items) {
             if (tr.life <= 0f) continue
             val dx = tr.end.x - tr.start.x
@@ -716,12 +744,15 @@ class GameRenderer(
     private fun renderShadowPass(arena: ArenaType) {
         if (!shadowReady || !gfx.shadows) return
         val sunLen = sqrt(arena.sunDirX * arena.sunDirX + arena.sunDirY * arena.sunDirY + arena.sunDirZ * arena.sunDirZ).coerceAtLeast(0.001f)
-        val sx = (arena.sunDirX / sunLen) * 52f
-        val sy = (arena.sunDirY / sunLen) * 52f
-        val sz = (arena.sunDirZ / sunLen) * 52f
+        val focus = world.playerOrNull
+        val cx = if (focus != null && world.map.halfSize > 34f) kotlin.math.floor(focus.pos.x / 2f) * 2f else 0f
+        val cz = if (focus != null && world.map.halfSize > 34f) kotlin.math.floor(focus.pos.z / 2f) * 2f else 0f
+        val sx = cx + (arena.sunDirX / sunLen) * 58f
+        val sy = (arena.sunDirY / sunLen) * 58f
+        val sz = cz + (arena.sunDirZ / sunLen) * 58f
 
-        Matrix.orthoM(lightProjMatrix, 0, -44f, 44f, -44f, 44f, 2f, 118f)
-        Matrix.setLookAtM(lightViewMatrix, 0, sx, sy, sz, 0f, 0f, 0f, 0f, 1f, 0f)
+        Matrix.orthoM(lightProjMatrix, 0, -46f, 46f, -46f, 46f, 2f, 132f)
+        Matrix.setLookAtM(lightViewMatrix, 0, sx, sy, sz, cx, 0f, cz, 0f, 1f, 0f)
         Matrix.multiplyMM(lightSpaceMatrix, 0, lightProjMatrix, 0, lightViewMatrix, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)

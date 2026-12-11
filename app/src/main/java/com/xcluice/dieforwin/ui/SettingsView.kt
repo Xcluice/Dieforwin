@@ -143,7 +143,7 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         val ph = minOf((bottom - top - 62f) / 2f - 4f, 92f)
         val blurb = mapOf(
             com.xcluice.dieforwin.engine.GfxPreset.AUTO to "Picks the best for your phone",
-            com.xcluice.dieforwin.engine.GfxPreset.LOW to "Cool & long battery, 30 FPS",
+            com.xcluice.dieforwin.engine.GfxPreset.LOW to "Oreo / max speed, no anims",
             com.xcluice.dieforwin.engine.GfxPreset.BALANCED to "Smooth 60 FPS, light effects",
             com.xcluice.dieforwin.engine.GfxPreset.HIGH to "Shadows, glow, full sharpness"
         )
@@ -176,8 +176,8 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         c.save(); c.translate(0f, (1f - t1) * 30f)
         card(c, rl, top, right, bottom, ALLY, t1)
         text(c, "FINE TUNING", rl + 12f, top + 22f, 13f, TEXT)
-        val rows = 4
-        val rh = ((bottom - top - 44f) / rows).coerceAtMost(54f)
+        val rows = 5
+        val rh = ((bottom - top - 44f) / rows).coerceAtMost(46f)
         fun row(i: Int, label: String, value: String, on: Boolean, id: String, tap: () -> Unit) {
             val y = top + 34f + i * rh
             val l = rl + 12f; val r = right - 12f
@@ -195,6 +195,9 @@ class SettingsView(context: Context, private val host: Host) : ArtScreen(context
         }
         row(3, "FPS LIMIT", if (g.fpsCap == 0) "MAX" else "${g.fpsCap}", g.fpsCap == 0 || g.fpsCap >= 60, "gf") {
             g.fpsCap = com.xcluice.dieforwin.engine.GraphicsConfig.nextFpsCap(g.fpsCap); host.gfxChanged()
+        }
+        row(4, "ANIMATIONS", if (g.animations) "ON" else "OFF", g.animations, "ga") {
+            g.animations = !g.animations; host.gfxChanged()
         }
         c.restore()
     }

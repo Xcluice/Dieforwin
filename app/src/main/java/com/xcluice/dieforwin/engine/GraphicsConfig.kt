@@ -10,6 +10,8 @@ class GraphicsConfig {
     @Volatile var preset: GfxPreset = GfxPreset.AUTO
     @Volatile var shadows = true
     @Volatile var bloom = true
+    /** Enables 3D skeletal/weapon/camera/UI animations; disabled in Battery mode (auto on Android 8.0/8.1 Oreo). */
+    @Volatile var animations = true
     /** Fraction of the screen resolution the 3D scene is drawn at (the HUD always stays sharp). */
     @Volatile var resolution = 1.0f
     /** Frames per second limit, 0 = unlimited. */
@@ -19,9 +21,9 @@ class GraphicsConfig {
     fun apply(p: GfxPreset, autoChoice: GfxPreset) {
         preset = p
         when (if (p == GfxPreset.AUTO) autoChoice else p) {
-            GfxPreset.LOW -> { shadows = false; bloom = false; resolution = 0.5f; fpsCap = 30 }
-            GfxPreset.BALANCED -> { shadows = true; bloom = false; resolution = 0.8f; fpsCap = 60 }
-            else -> { shadows = true; bloom = true; resolution = 1.0f; fpsCap = 60 }
+            GfxPreset.LOW -> { shadows = false; bloom = false; animations = false; resolution = 0.5f; fpsCap = 30 }
+            GfxPreset.BALANCED -> { shadows = true; bloom = false; animations = true; resolution = 0.8f; fpsCap = 60 }
+            else -> { shadows = true; bloom = true; animations = true; resolution = 1.0f; fpsCap = 60 }
         }
     }
 

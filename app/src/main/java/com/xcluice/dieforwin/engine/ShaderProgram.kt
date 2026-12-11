@@ -172,6 +172,236 @@ class SkyShader {
     }
 }
 
+/** Ultra-lightweight sky shader for Battery / Oreo mode: gradient + sun glow, zero procedural FBM clouds. */
+class FastSkyShader {
+    val programId: Int
+    val uInvVp: Int
+    val uSunDir: Int
+    val uSunColor: Int
+    val uZenithColor: Int
+    val uHorizonColor: Int
+    val uGroundColor: Int
+
+    init {
+        val vs = """
+            #version 300 es
+            precision highp float;
+            const vec2 POS[3] = vec2[3](
+                vec2(-1.0, -1.0),
+                vec2( 3.0, -1.0),
+                vec2(-1.0,  3.0)
+            );
+            out vec2 vNdc;
+            void main() {
+                vNdc = POS[gl_VertexID];
+                gl_Position = vec4(vNdc, 0.9999, 1.0);
+            }
+        """.trimIndent()
+
+        val fs = """
+            #version 300 es
+            precision mediump float;
+            highp in vec2 vNdc;
+
+            uniform highp mat4 uInvVp;
+            uniform vec3 uSunDir;
+            uniform vec3 uSunColor;
+            uniform vec3 uZenithColor;
+            uniform vec3 uHorizonColor;
+            uniform vec3 uGroundColor;
+
+            out vec4 fragColor;
+
+            void main() {
+                highp vec4 nearP = uInvVp * vec4(vNdc, -1.0, 1.0);
+                highp vec4 farP  = uInvVp * vec4(vNdc,  1.0, 1.0);
+                vec3 rd = normalize(farP.xyz / farP.w - nearP.xyz / nearP.w);
+                vec3 sun = normalize(uSunDir);
+
+                float up = clamp(rd.y, 0.0, 1.0);
+                float inv = 1.0 - up;
+                vec3 sky = mix(uZenithColor, uHorizonColor, inv * inv);
+                if (rd.y < 0.0) {
+                    sky = mix(uHorizonColor, uGroundColor, clamp(-rd.y * 4.0, 0.0, 1.0));
+                }
+                float sunCos = max(dot(rd, sun), 0.0);
+                float s2 = sunCos * sunCos;
+                float s4 = s2 * s2;
+                sky += uSunColor * (s4 * 0.30 + smoothstep(0.997, 0.9995, sunCos) * 1.4);
+                fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
+            }
+        """.trimIndent()
+
+        programId = compileProgram(vs, fs)
+        uInvVp = GLES30.glGetUniformLocation(programId, "uInvVp")
+        uSunDir = GLES30.glGetUniformLocation(programId, "uSunDir")
+        uSunColor = GLES30.glGetUniformLocation(programId, "uSunColor")
+        uZenithColor = GLES30.glGetUniformLocation(programId, "uZenithColor")
+        uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
+        uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
+    }
+}
+
+/**
+ * Ultra-lightweight mediump lit shader for Battery / Android 8.0 Oreo GPUs:
+ * per-vertex Lambert + hemisphere lighting, linear distance fog, and a single albedo lookup
+ * (zero normal/RMA maps, zero procedural noise, zero GGX PBR BRDF, zero inverse(mat3), zero pow/exp).
+ */
+class FastLitShader {
+    val programId: Int
+    val uMvp: Int
+    val uModel: Int
+    val uCamPos: Int
+    val uTint: Int
+    val uFlash: Int
+    val uSunDir: Int
+    val uSunColor: Int
+    val uZenithColor: Int
+    val uHorizonColor: Int
+    val uGroundColor: Int
+    val uFogDensity: Int
+    val uAlbedoTex: Int
+    val uHasPbr: Int
+
+    init {
+        val vs = """
+            #version 300 es
+            precision highp float;
+            layout(location = 0) in vec3 aPos;
+            layout(location = 1) in vec3 aNorm;
+            layout(location = 2) in vec3 aCol;
+
+            uniform mat4 uMvp;
+            uniform mat4 uModel;
+            uniform vec3 uCamPos;
+            uniform vec3 uSunDir;
+            uniform vec3 uSunColor;
+            uniform vec3 uZenithColor;
+            uniform vec3 uHorizonColor;
+            uniform vec3 uGroundColor;
+            uniform float uFogDensity;
+
+            out vec3 vWorldPos;
+            out vec3 vNormal;
+            out vec3 vColor;
+            out vec3 vLight;
+            out float vFog;
+            flat out float vMat;
+
+            void main() {
+                vec4 world = uModel * vec4(aPos, 1.0);
+                vWorldPos = world.xyz;
+                vec3 N = normalize(mat3(uModel) * aNorm);
+                vNormal = N;
+                vMat = floor(aCol.r * 0.5);
+                vColor = vec3(aCol.r - 2.0 * vMat, aCol.g, aCol.b);
+
+                vec3 sunDir = normalize(uSunDir);
+                float nDotL = max(dot(N, sunDir), 0.0);
+                float hemi = N.y * 0.5 + 0.5;
+                vec3 amb = mix(uGroundColor * 0.85, mix(uHorizonColor * 0.72, uZenithColor * 1.08, 0.5), hemi);
+                vLight = amb * 0.62 + uSunColor * (nDotL * 0.86);
+
+                float dist = length(world.xyz - uCamPos);
+                vFog = (uFogDensity > 0.0001) ? clamp((dist - 14.0) * uFogDensity * 0.65, 0.0, 0.38) : 0.0;
+
+                gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """.trimIndent()
+
+        val fs = """
+            #version 300 es
+            precision mediump float;
+
+            highp in vec3 vWorldPos;
+            in vec3 vNormal;
+            in vec3 vColor;
+            in vec3 vLight;
+            in float vFog;
+            flat in float vMat;
+
+            uniform vec3 uTint;
+            uniform float uFlash;
+            uniform vec3 uHorizonColor;
+            uniform sampler2D uAlbedoTex;
+            uniform float uHasPbr;
+
+            out vec4 fragColor;
+
+            vec2 fastTileInfo(int m) {
+                if (m == 1)  return vec2(0.0,  3.2);
+                if (m == 2)  return vec2(1.0,  4.4);
+                if (m == 3)  return vec2(2.0,  3.2);
+                if (m == 4)  return vec2(3.0,  2.5);
+                if (m == 5)  return vec2(4.0,  1.6);
+                if (m == 6)  return vec2(5.0,  2.4);
+                if (m == 7)  return vec2(6.0,  1.8);
+                if (m == 9)  return vec2(7.0,  1.1);
+                if (m == 10) return vec2(8.0,  3.6);
+                if (m == 11) return vec2(9.0,  3.8);
+                if (m == 12) return vec2(10.0, 2.0);
+                if (m == 13) return vec2(11.0, 1.8);
+                if (m == 14) return vec2(12.0, 2.2);
+                if (m == 15) return vec2(13.0, 2.0);
+                if (m == 16) return vec2(14.0, 2.0);
+                if (m == 18) return vec2(15.0, 1.8);
+                return vec2(-1.0, 1.0);
+            }
+
+            void main() {
+                vec3 col = clamp(vColor * uTint, 0.0, 1.0);
+                int m = int(vMat + 0.5);
+                if (uHasPbr > 0.5) {
+                    vec2 info = fastTileInfo(m);
+                    if (info.x >= 0.0) {
+                        vec3 an = abs(vNormal);
+                        highp vec2 uv;
+                        if (an.y > 0.6) {
+                            uv = vWorldPos.xz / info.y;
+                        } else if (an.x > an.z) {
+                            uv = vec2(vWorldPos.z, -vWorldPos.y) / info.y;
+                        } else {
+                            uv = vec2(vWorldPos.x, -vWorldPos.y) / info.y;
+                        }
+                        float colIdx = mod(info.x, 4.0);
+                        float rowIdx = floor(info.x * 0.25);
+                        vec2 tileUv = (vec2(colIdx, rowIdx) + clamp(fract(uv), 0.004, 0.996)) * 0.25;
+                        col = clamp(col * texture(uAlbedoTex, tileUv).rgb * 1.18, 0.02, 0.98);
+                    } else if (m == 17) {
+                        vec2 c = floor(vWorldPos.xz / 0.45);
+                        float chk = mod(c.x + c.y, 2.0);
+                        col = mix(col * 0.30, col * 1.06, chk);
+                    }
+                }
+
+                vec3 lit = col * vLight;
+                if (uFlash > 0.001) {
+                    lit = mix(lit, vec3(1.0, 0.72, 0.32), clamp(uFlash, 0.0, 1.0));
+                }
+                if (vFog > 0.001) {
+                    lit = mix(lit, uHorizonColor * 0.80, vFog);
+                }
+                fragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+            }
+        """.trimIndent()
+
+        programId = compileProgram(vs, fs)
+        uMvp = GLES30.glGetUniformLocation(programId, "uMvp")
+        uModel = GLES30.glGetUniformLocation(programId, "uModel")
+        uCamPos = GLES30.glGetUniformLocation(programId, "uCamPos")
+        uTint = GLES30.glGetUniformLocation(programId, "uTint")
+        uFlash = GLES30.glGetUniformLocation(programId, "uFlash")
+        uSunDir = GLES30.glGetUniformLocation(programId, "uSunDir")
+        uSunColor = GLES30.glGetUniformLocation(programId, "uSunColor")
+        uZenithColor = GLES30.glGetUniformLocation(programId, "uZenithColor")
+        uHorizonColor = GLES30.glGetUniformLocation(programId, "uHorizonColor")
+        uGroundColor = GLES30.glGetUniformLocation(programId, "uGroundColor")
+        uFogDensity = GLES30.glGetUniformLocation(programId, "uFogDensity")
+        uAlbedoTex = GLES30.glGetUniformLocation(programId, "uAlbedoTex")
+        uHasPbr = GLES30.glGetUniformLocation(programId, "uHasPbr")
+    }
+}
+
 class LitShader {
     val programId: Int
     val uMvp: Int

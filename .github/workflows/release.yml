@@ -55,9 +55,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.25.2
-          name: Dieforwin v1.25.2 — Ultra-Fast Oreo Engine & Battery No-Animation Mode
+          tag_name: v1.25.3
+          name: Dieforwin v1.25.3 — Fixed Oreo Fast Shader Compilation
           body: |
+            - **Hotfix: Fixed Blank/Black Screen When Animations Are OFF (Oreo / Battery Mode)**
+              - Fixed GLSL ES 3.00 qualifier order (`in highp` instead of `highp in`) in `FastLitShader` and `FastSkyShader` so both fast shaders compile cleanly on all OpenGL ES 3.0 GPUs
+              - Added `GL_LINK_STATUS` validation in `compileProgram()` and automatic fallback to standard shaders if a fast shader ever fails to compile
             - **Ultra-Fast Oreo / Battery Rendering Pipeline**
               - Added dedicated `mediump` vertex-lit `FastLitShader` and `FastSkyShader` for Battery/Oreo mode (single albedo lookup, zero normal/RMA maps, zero procedural noise, zero GGX PBR BRDF, zero `inverse(mat3)`, zero 8-octave FBM clouds)
               - Moved sky dome rendering after opaque geometry so hardware Early-Z skips ~75% of sky pixels on all devices

@@ -413,7 +413,7 @@ class GameRenderer(
         animTime += dt
 
         val noAnim = !gfx.animations
-        val fastMode = noAnim || (!gfx.shadows && !gfx.bloom)
+        val fastMode = (noAnim || (!gfx.shadows && !gfx.bloom)) && fastLitShader.programId != 0 && fastSkyShader.programId != 0
         val maxSteps = if (fastMode) 2 else 5
         val steps = kotlin.math.ceil(realDt / 0.04f).toInt().coerceIn(1, maxSteps)
         val stepDt = realDt / steps

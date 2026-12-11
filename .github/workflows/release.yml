@@ -64,6 +64,6 @@ jobs:
               - Lowered Battery preset render scale to 50% and defaulted Android 8.0/8.1 devices to Battery preset automatically
               - Trimmed shell casings, decals, and extra smoke puffs in Battery mode, disabled costly HWUI shadow-layer blurs on API 26–27, and throttled HUD redraws to ~24 Hz
             - **Deadlier Veteran & Commando Bots**
-              - Sharper aim spread, faster reaction times (0.16s Veteran / 0.07s Commando), faster fire rate, velocity target leading, upper-chest/headshot aim bias, longer bursts, and tactical frag grenade throws
-              - Veteran and Commando bots now spawn with Rifles only (no Shotgun or AWP on spawn), while still able to pick up Shotguns and AWPs from map weapon spawns during the match
+              - Sharper aim spread, faster reaction times (0.16s Veteran / 0.07s Commando), faster fire rate, velocity target leading, upper-chest/headshot aim bias, and longer rapid bursts
+              - Veteran and Commando bots now spawn with Rifles only (never Shotgun or AWP on spawn), while still able to pick up Shotguns and AWPs from map weapon spawns during the match
           files: Dieforwin-release.apk

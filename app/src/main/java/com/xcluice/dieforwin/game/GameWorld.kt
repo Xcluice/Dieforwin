@@ -22,7 +22,7 @@ enum class Difficulty(val label: String, val botAccuracy: Float, val botReaction
 /** How well bots fight: aim spread (lower is deadlier), reaction time and fire-rate scale. */
 data class BotSkill(val accuracy: Float, val reaction: Float, val fireRateScale: Float) {
     /** 0 = harmless, 1 = hardest. Drives the threat meter in Settings. */
-    val threat: Float get() = ((0.100f - accuracy) / (0.100f - 0.009f)).coerceIn(0f, 1f)
+    val threat: Float get() = ((0.100f - accuracy) / (0.100f - 0.018f)).coerceIn(0f, 1f)
 
     companion object {
         fun forRank(level: Int): BotSkill {
@@ -1350,12 +1350,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         s.timeSinceDamaged = 10f
         val isHighSkillBot = !s.isPlayer && !s.isRemoteHuman &&
             (difficulty == Difficulty.VETERAN || difficulty == Difficulty.COMMANDO)
-        s.grenades = when {
-            s.isPlayer || s.isRemoteHuman -> 3
-            difficulty == Difficulty.COMMANDO -> 2
-            difficulty == Difficulty.VETERAN -> 1
-            else -> 0
-        }
+        s.grenades = if (s.isPlayer || s.isRemoteHuman) 3 else 0
         s.activeSlot = 0
         s.slots[0] = WeaponSlot(
             when {
@@ -1946,9 +1941,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             val leadSec = (bestDist / 55f).coerceAtMost(0.28f) * threat
             val targetX = bestEnemy.pos.x + bestEnemy.vel.x * leadSec
             val targetZ = bestEnemy.pos.z + bestEnemy.vel.z * leadSec
+            val isCommando = botSkill.accuracy <= 0.012f
             val aimHeight = when {
-                threat >= 0.92f -> if (b.aiBurstLeft % 3 == 0) 1.54f else 1.44f
-                threat >= 0.70f -> 1.32f
+                isCommando -> if (b.aiBurstLeft % 2 == 0) 1.56f else 1.44f
+                threat >= 0.70f -> 1.34f
                 else -> 1.15f
             }
             val dx = targetX - b.pos.x
@@ -1998,9 +1994,6 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             b.aiReactTimer += dt
             if (b.aiBurstPause > 0f) b.aiBurstPause -= dt
             if (b.aiReactTimer >= botSkill.reaction && b.aiBurstPause <= 0f) {
-                if (threat >= 0.72f && b.grenades > 0 && bestDist in 8f..24f && rng.nextFloat() < dt * (0.16f + threat * 0.14f)) {
-                    throwGrenade(b)
-                }
                 val sitScale = (1f - threat * 0.68f).coerceAtLeast(0.25f)
                 val situational = (bestDist * 0.0003f +
                     b.vel.horizLength() * 0.0015f +

@@ -1041,7 +1041,8 @@ class GameRenderer(
             Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(fastLitShader.uMvp, 1, false, mvpMatrix, 0)
             GLES30.glUniformMatrix4fv(fastLitShader.uModel, 1, false, modelMatrix, 0)
-            GLES30.glUniform3f(fastLitShader.uTint, 1.15f, 1.14f, 1.12f)
+            val camo = world.equippedWeaponCamo
+            GLES30.glUniform3f(fastLitShader.uTint, camo.tintR, camo.tintG, camo.tintB)
             GLES30.glUniform1f(fastLitShader.uFlash, 0f)
             wMesh.draw()
             if (!noAnim) drawViewmodelArms(p, wType)
@@ -1055,7 +1056,8 @@ class GameRenderer(
             GLES30.glUniform3f(litShader.uHorizonColor, arena.horizonR, arena.horizonG, arena.horizonB)
             GLES30.glUniform3f(litShader.uGroundColor, arena.groundR, arena.groundG, arena.groundB)
             GLES30.glUniform1f(litShader.uFogDensity, 0f)
-            GLES30.glUniform4f(litShader.uMaterial, 0.86f, 0.25f, 1f, 0f)
+            val camo = world.equippedWeaponCamo
+            GLES30.glUniform4f(litShader.uMaterial, camo.metallic, camo.roughness, 1f, 0f)
             GLES30.glUniform4fv(litShader.uPointLightPos, 4, vmPointPos, 0)
             GLES30.glUniform4fv(litShader.uPointLightCol, 4, vmPointCol, 0)
             GLES30.glUniform1f(litShader.uToneMapDirect, if (usePost) 0f else 1f)
@@ -1063,7 +1065,7 @@ class GameRenderer(
             Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
             GLES30.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
             GLES30.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
-            GLES30.glUniform3f(litShader.uTint, 1.15f, 1.14f, 1.12f)
+            GLES30.glUniform3f(litShader.uTint, camo.tintR, camo.tintG, camo.tintB)
             GLES30.glUniform1f(litShader.uFlash, recoilKick * 0.22f)
             wMesh.draw()
             if (!noAnim) drawViewmodelArms(p, wType)
@@ -1171,12 +1173,20 @@ class GameRenderer(
         }
 
         val wMesh = weaponMeshes[s.activeWeapon.type] ?: return
-        if (!activeFastLit) GLES30.glUniform4f(litShader.uMaterial, 0.84f, 0.30f, 1f, shadowFlag)
+        val wCamo = if (s.isPlayer) world.equippedWeaponCamo else null
+        if (!activeFastLit) {
+            val met = wCamo?.metallic ?: 0.84f
+            val rgh = wCamo?.roughness ?: 0.30f
+            GLES30.glUniform4f(litShader.uMaterial, met, rgh, 1f, shadowFlag)
+        }
         Matrix.multiplyMM(modelMatrix, 0, soldierRoot, 0, parts[SoldierRig.WEAPON], 0)
         Matrix.rotateM(modelMatrix, 0, 180f, 0f, 1f, 0f)
         val ws = if (s.activeWeapon.type == WeaponType.PISTOL) 0.72f else 0.76f
         Matrix.scaleM(modelMatrix, 0, ws * 0.78f, ws, ws)
-        drawLitMesh(wMesh, 0.80f, 0.80f, 0.82f, if (noAnim) 0f else s.muzzleFlash * 0.45f)
+        val wr = if (wCamo != null) wCamo.tintR * 0.78f else 0.80f
+        val wg = if (wCamo != null) wCamo.tintG * 0.78f else 0.80f
+        val wb = if (wCamo != null) wCamo.tintB * 0.78f else 0.82f
+        drawLitMesh(wMesh, wr, wg, wb, if (noAnim) 0f else s.muzzleFlash * 0.45f)
     }
 
     private fun drawViewmodelArms(p: SoldierEntity, wType: WeaponType) {

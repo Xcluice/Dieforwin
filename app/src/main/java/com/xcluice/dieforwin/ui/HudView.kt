@@ -674,6 +674,7 @@ class HudView(
             canvas.drawColor(Color.argb(145, 7, 10, 15))
         } else {
             drawAllyTags(canvas, w, h)
+            if (world.damagePopups.isNotEmpty()) drawDamagePopups(canvas, w, h)
             if (world.thermalPulseTimer > 0f && p.alive) drawThermalEnemyMarkers(canvas, w, h)
             if (world.overdriveTimer > 0f && p.alive) {
                 strokePaint.color = Color.argb(95, 56, 189, 248)
@@ -708,6 +709,9 @@ class HudView(
             if (world.hitPopupTimer > 0f && world.hitPopupText.isNotEmpty()) {
                 drawHitPopup(canvas, w * 0.5f, h * 0.5f)
             }
+            if (world.rivalryBannerTimer > 0f && world.rivalryBannerText.isNotEmpty()) {
+                drawRivalryPill(canvas, w * 0.5f, h * 0.5f + 42f * dp)
+            }
 
             if (world.damageVignette > 0.02f) {
                 if (animationsEnabled) {
@@ -731,6 +735,9 @@ class HudView(
         drawTopStatusAndHp(canvas, w)
         if (!editMode && world.calloutTimer > 0f && world.calloutTitle.isNotEmpty()) {
             drawCalloutBanner(canvas, w)
+        }
+        if (!editMode && world.contractBannerTimer > 0f && world.contractBannerText.isNotEmpty()) {
+            drawContractBanner(canvas, w)
         }
         if (!editMode && world.radioPingTimer > 0f && world.radioPingText.isNotEmpty()) {
             drawRadioPingBanner(canvas, 16f * dp, 136f * dp)
@@ -1411,6 +1418,71 @@ class HudView(
         textPaint.textSize = if (world.hitPopupIsHeadshot) 13f * dp else 11.5f * dp
         textPaint.color = if (world.hitPopupIsHeadshot) Color.argb(alpha, 245, 200, 54) else Color.argb(alpha, 242, 245, 250)
         c.drawText(world.hitPopupText, cx, cy - 26f * dp - rise, textPaint)
+    }
+
+    /** Floating 3D-projected damage & crit numbers over hit targets. */
+    private fun drawDamagePopups(c: Canvas, w: Float, h: Float) {
+        val m = world.hudViewProjection ?: return
+        val count = world.damagePopups.size
+        for (i in 0 until count) {
+            val dpItem = world.damagePopups.getOrNull(i) ?: continue
+            val x = dpItem.pos.x
+            val y = dpItem.pos.y
+            val z = dpItem.pos.z
+            val clipW = m[3] * x + m[7] * y + m[11] * z + m[15]
+            if (clipW <= 0.2f) continue
+            val sx = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / clipW + 1f) * 0.5f * w
+            val sy = (1f - (m[1] * x + m[5] * y + m[9] * z + m[13]) / clipW) * 0.5f * h
+            if (sx < 0f || sx > w || sy < 0f || sy > h) continue
+            val frac = (dpItem.life / dpItem.maxLife).coerceIn(0f, 1f)
+            val alpha = (min(1f, frac * 2.0f) * 255f).toInt()
+            val label = if (dpItem.headshot) "${dpItem.amount} HS" else "${dpItem.amount}"
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = (if (dpItem.headshot) 13.5f else if (dpItem.kill) 12.5f else 11f) * dp
+            textPaint.color = Color.argb((alpha * 0.85f).toInt(), 8, 10, 14)
+            c.drawText(label, sx + dp, sy + dp, textPaint)
+            textPaint.color = when {
+                dpItem.headshot -> Color.argb(alpha, 245, 200, 54)
+                dpItem.kill -> Color.argb(alpha, 245, 92, 82)
+                else -> Color.argb(alpha, 244, 247, 250)
+            }
+            c.drawText(label, sx, sy, textPaint)
+        }
+    }
+
+    /** Head-to-head rivalry score pill shown after trading kills. */
+    private fun drawRivalryPill(c: Canvas, cx: Float, y: Float) {
+        val alpha = ((world.rivalryBannerTimer / 0.45f).coerceIn(0f, 1f) * 235f).toInt()
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 10.5f * dp
+        val tw = textPaint.measureText(world.rivalryBannerText) + 18f * dp
+        fillPaint.color = Color.argb((alpha * 0.78f).toInt(), 10, 14, 22)
+        c.drawRoundRect(cx - tw * 0.5f, y - 11f * dp, cx + tw * 0.5f, y + 6f * dp, 4f * dp, 4f * dp, fillPaint)
+        strokePaint.color = Color.argb(alpha, 245, 200, 54)
+        strokePaint.strokeWidth = 1.1f * dp
+        c.drawRoundRect(cx - tw * 0.5f, y - 11f * dp, cx + tw * 0.5f, y + 6f * dp, 4f * dp, 4f * dp, strokePaint)
+        textPaint.color = Color.argb(alpha, 245, 212, 92)
+        c.drawText(world.rivalryBannerText, cx, y + 1.5f * dp, textPaint)
+    }
+
+    /** Live mid-match contract completion ribbon. */
+    private fun drawContractBanner(c: Canvas, w: Float) {
+        val alpha = ((world.contractBannerTimer / 0.45f).coerceIn(0f, 1f) * 255f).toInt()
+        val cx = w * 0.5f
+        val y = if (world.calloutTimer > 0f) 126f * dp else 88f * dp
+        val halfW = 136f * dp
+        fillPaint.color = Color.argb((alpha * 0.86f).toInt(), 10, 22, 18)
+        c.drawRoundRect(cx - halfW, y - 16f * dp, cx + halfW, y + 16f * dp, 5f * dp, 5f * dp, fillPaint)
+        strokePaint.color = Color.argb(alpha, 52, 211, 153)
+        strokePaint.strokeWidth = 1.5f * dp
+        c.drawRoundRect(cx - halfW, y - 16f * dp, cx + halfW, y + 16f * dp, 5f * dp, 5f * dp, strokePaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 10.5f * dp
+        textPaint.color = Color.argb(alpha, 110, 231, 183)
+        c.drawText(world.contractBannerText, cx, y - 1.5f * dp, textPaint)
+        textPaint.textSize = 9f * dp
+        textPaint.color = Color.argb(alpha, 245, 208, 72)
+        c.drawText(world.contractBannerSub, cx, y + 11f * dp, textPaint)
     }
 
     private fun drawFreeFireGunSwitcher(c: Canvas) {

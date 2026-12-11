@@ -201,7 +201,7 @@ class FastSkyShader {
         val fs = """
             #version 300 es
             precision mediump float;
-            highp in vec2 vNdc;
+            in highp vec2 vNdc;
 
             uniform highp mat4 uInvVp;
             uniform vec3 uSunDir;
@@ -313,7 +313,7 @@ class FastLitShader {
             #version 300 es
             precision mediump float;
 
-            highp in vec3 vWorldPos;
+            in highp vec3 vWorldPos;
             in vec3 vNormal;
             in vec3 vColor;
             in vec3 vLight;
@@ -1020,11 +1020,23 @@ fun compileProgram(vsSrc: String, fsSrc: String): Int {
     }
     val vs = compile(GLES30.GL_VERTEX_SHADER, vsSrc)
     val fs = compile(GLES30.GL_FRAGMENT_SHADER, fsSrc)
+    if (vs == 0 || fs == 0) {
+        if (vs != 0) GLES30.glDeleteShader(vs)
+        if (fs != 0) GLES30.glDeleteShader(fs)
+        return 0
+    }
     val prog = GLES30.glCreateProgram()
     GLES30.glAttachShader(prog, vs)
     GLES30.glAttachShader(prog, fs)
     GLES30.glLinkProgram(prog)
     GLES30.glDeleteShader(vs)
     GLES30.glDeleteShader(fs)
+    val linkStatus = IntArray(1)
+    GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, linkStatus, 0)
+    if (linkStatus[0] == 0) {
+        Log.e("DieforwinShader", GLES30.glGetProgramInfoLog(prog))
+        GLES30.glDeleteProgram(prog)
+        return 0
+    }
     return prog
 }

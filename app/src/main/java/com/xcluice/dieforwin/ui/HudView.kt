@@ -32,13 +32,16 @@ class HudView(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tmpPath = Path()
     private var vignetteW = 0f
     private var vignetteH = 0f
     private var vignetteShader: RadialGradient? = null
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = offWhite
         typeface = GameFont.bold(context)
-        setShadowLayer(4f * dp, 0f, 1.5f * dp, Color.argb(215, 0, 0, 0))
+        if (android.os.Build.VERSION.SDK_INT >= 28 || android.os.Build.VERSION.SDK_INT == 0) {
+            setShadowLayer(4f * dp, 0f, 1.5f * dp, Color.argb(215, 0, 0, 0))
+        }
     }
 
     private val iconFire: Drawable? = loadVector(R.drawable.ic_hud_fire)
@@ -889,7 +892,7 @@ class HudView(
             val bob = sin((System.currentTimeMillis() % 1400L) / 1400f * 2f * PI.toFloat()) * 1.5f * dp
             val tip = sy + bob
             val size = (if (s.isRemoteHuman) 7f else 6f) * dp
-            val marker = Path().apply {
+            val marker = tmpPath.apply { reset();
                 moveTo(sx - size, tip - size)
                 lineTo(sx + size, tip - size)
                 lineTo(sx, tip)
@@ -929,7 +932,7 @@ class HudView(
             val sz = 11f * dp * pulse
             strokePaint.color = Color.argb(235, 240, 74, 62)
             strokePaint.strokeWidth = 2.0f * dp
-            val diamond = Path().apply {
+            val diamond = tmpPath.apply { reset();
                 moveTo(sx, sy - sz)
                 lineTo(sx + sz, sy)
                 lineTo(sx, sy + sz)
@@ -962,7 +965,7 @@ class HudView(
     private fun drawSniperScope(c: Canvas, w: Float, h: Float) {
         val cx = w * 0.5f; val cy = h * 0.5f
         val r = min(w, h) * 0.41f
-        val path = Path().apply {
+        val path = tmpPath.apply { reset();
             addRect(0f, 0f, w, h, Path.Direction.CW)
             addCircle(cx, cy, r, Path.Direction.CCW)
         }
@@ -1233,7 +1236,7 @@ class HudView(
         // Motion-graphic parallelogram ribbon with angled kinetic slashes + progress bar
         val ribbonHalf = 144f * dp * ease
         val slant = 12f * dp
-        val ribbon = Path().apply {
+        val ribbon = tmpPath.apply { reset();
             moveTo(cx - ribbonHalf + slant, y - 21f * dp)
             lineTo(cx + ribbonHalf + slant, y - 21f * dp)
             lineTo(cx + ribbonHalf - slant, y + 20f * dp)
@@ -1296,7 +1299,7 @@ class HudView(
         val arrowTipY = cy - r - 13f * dp
         val arrowBaseY = cy - r - 1f * dp
         val arrowHalfW = 9.5f * dp
-        val arrow = Path().apply {
+        val arrow = tmpPath.apply { reset();
             moveTo(cx, arrowTipY)
             lineTo(cx + arrowHalfW, arrowBaseY)
             lineTo(cx, arrowBaseY - 3.5f * dp)

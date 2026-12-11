@@ -55,15 +55,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.25.1
-          name: Dieforwin v1.25.1 — Oreo Battery Optimization & Deadlier Bots
+          tag_name: v1.25.2
+          name: Dieforwin v1.25.2 — Ultra-Fast Oreo Engine & Battery No-Animation Mode
           body: |
-            - **Android 8.0 Oreo & Low-End Performance**
-              - Bypassed offscreen 64-bit HDR FBO and second full-screen composite pass whenever Bloom is OFF (single direct tone-mapped pass on Battery/Balanced)
-              - Disabled CPU-pegging frame-cap spin-wait on Oreo/Pie and 30–45 FPS caps
-              - Lowered Battery preset render scale to 50% and defaulted Android 8.0/8.1 devices to Battery preset automatically
-              - Trimmed shell casings, decals, and extra smoke puffs in Battery mode, disabled costly HWUI shadow-layer blurs on API 26–27, and throttled HUD redraws to ~24 Hz
-            - **Deadlier Veteran & Commando Bots**
-              - Sharper aim spread, faster reaction times (0.16s Veteran / 0.07s Commando), faster fire rate, velocity target leading, upper-chest/headshot aim bias, and longer rapid bursts
-              - Veteran and Commando bots now spawn with Rifles only (never Shotgun or AWP on spawn), while still able to pick up Shotguns and AWPs from map weapon spawns during the match
+            - **Ultra-Fast Oreo / Battery Rendering Pipeline**
+              - Added dedicated `mediump` vertex-lit `FastLitShader` and `FastSkyShader` for Battery/Oreo mode (single albedo lookup, zero normal/RMA maps, zero procedural noise, zero GGX PBR BRDF, zero `inverse(mat3)`, zero 8-octave FBM clouds)
+              - Moved sky dome rendering after opaque geometry so hardware Early-Z skips ~75% of sky pixels on all devices
+              - Capped simulation sub-steps to 2 per frame in Battery/Oreo mode to prevent physics spiral-of-death lag spikes
+              - Disabled TextView `setShadowLayer` blurs on API 26–27 and throttled HUD redraws to ~15 Hz in Battery/Oreo mode
+            - **Battery / Oreo No-Animation Mode (Android 12+ Unchanged)**
+              - Added `ANIMATIONS` toggle under Settings > Performance (auto-OFF in Battery preset / Android 8.0–8.1 Oreo; auto-ON on Balanced/High and Android 12+)
+              - When OFF: uses precomputed static soldier poses, skips secondary detail meshes (halving soldier draw calls), removes camera bob/shake, weapon sway/recoil/reload/viewmodel-arm animations, pickup/grenade spins, death animations, menu ember backdrop, intro overlay, overlay transitions, and HUD pulse/speed-line animations
           files: Dieforwin-release.apk

@@ -55,14 +55,21 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.24.1
-          name: Dieforwin v1.24.1 — Jetstrike-Architecture LAN Multiplayer Upgrade
+          tag_name: v1.25.0
+          name: Dieforwin v1.25.0 — Feel, Juice & Multiplayer Polish
           body: |
-            - Overhauled LAN multiplayer to match Xcluice/jetstrike's proven Net.kt + Game.kt architecture:
-              - Eliminated spurious TCP disconnects by removing 8s read timeouts (soTimeout = 0 after handshake + TCP keepAlive)
-              - Replaced fragile one-shot action flags with monotonic action counters (fire, melee, grenade, reload, pickup, airstrike) over 100% droppable input frames — zero head-of-line Wi-Fi lag and zero dropped combat actions
-              - Moved 30 Hz host snapshots and client input sends onto the synchronous game thread (with thread-safe lobby/idle fallback) to prevent torn state and concurrent glitches
-              - Added velocity-assisted remote player extrapolation and gentle local client position reconciliation for smooth 60 FPS LAN movement
-              - Made LAN room discovery updates atomic to eliminate join-screen list flicker
-            - Includes all v1.24.0 upgrades: solid map colliders, exact 2-story COD Nuketown, and one-tap in-app APK updater (< 5 MB)
+            - **1. Feel & Frame Pacing**
+              - LAN client-side prediction + 100 ms buffered remote-player interpolation + fixed 25–30 Hz snapshots
+              - Live HUD ping meter pill and pulsing WEAK CONNECTION warning badge
+              - True immersive sticky fullscreen with display-cutout mode (status & nav bars stay hidden)
+              - Stable 60 FPS lock (hybrid sleep + spin-wait) with zero-flicker dynamic resolution scaling
+            - **2. Juice, World FX & Motion Menus**
+              - Screen shake, hit markers, directional damage chevron arrows, and radial low-health red vignette
+              - Final-kill 0.25x slow-mo with letterbox bars + motion-graphic streak banners (DOUBLE KILL, TRIPLE KILL, FINAL KILL)
+              - Skippable motion-graphic boot intro, animated main menu backdrop (embers, radar rings, scanline), and scale+fade screen transitions
+              - 3D ejecting brass shell casings, bullet impact sparks & scorched decals, and expanding grenade smoke plumes
+            - **5. Multiplayer Polish**
+              - Live LAN lobby player roster, ALPHA/BRAVO team picker, READY toggle, and synced host map/mode/time/bots readout
+              - Quick Rejoin Last Host button + automatic mid-match reconnect attempt on unexpected drop
+              - 6-slice tactical Quick-Chat radial wheel (ENEMY SPOTTED, NEED BACKUP, FOLLOW ME, TAKING FIRE, NICE SHOT, REGROUP) with radio chirp and HUD banner
           files: Dieforwin-release.apk

@@ -101,6 +101,9 @@ data class SoldierEntity(
     var netYaw: Float = 0f,
     var netPitch: Float = 0f,
     var netPosInit: Boolean = false,
+    val netHist: Array<NetStateSample> = Array(8) { NetStateSample() },
+    var netHistCount: Int = 0,
+    var netHistHead: Int = 0,
     var lastFireSeq: Int = 0,
     var lastMeleeSeq: Int = 0,
     var lastGrenadeSeq: Int = 0,
@@ -188,12 +191,64 @@ data class ExplosionFx(
     val radius: Float = 5.5f
 )
 
+data class NetStateSample(
+    var timeNs: Long = 0L,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var z: Float = 0f,
+    var yaw: Float = 0f,
+    var pitch: Float = 0f,
+    var vx: Float = 0f,
+    var vz: Float = 0f
+)
+
 data class BloodFx(
     val pos: Vec3,
     val vel: Vec3,
     var life: Float = 0.28f,
     val maxLife: Float = 0.28f,
     val size: Float = 0.14f
+)
+
+data class ShellCasing(
+    val pos: Vec3,
+    val vel: Vec3,
+    var rotDeg: Float = 0f,
+    var rotVel: Float = 540f,
+    var life: Float = 1.4f,
+    val maxLife: Float = 1.4f
+)
+
+data class ImpactSpark(
+    val pos: Vec3,
+    val vel: Vec3,
+    var life: Float = 0.22f,
+    val maxLife: Float = 0.22f
+)
+
+data class ImpactDecal(
+    val pos: Vec3,
+    var life: Float = 14.0f,
+    val maxLife: Float = 14.0f,
+    val size: Float = 0.13f
+)
+
+data class SmokePuff(
+    val pos: Vec3,
+    val vel: Vec3,
+    var life: Float = 3.2f,
+    val maxLife: Float = 3.2f,
+    val startRadius: Float = 0.45f,
+    val endRadius: Float = 2.35f
+)
+
+val QUICK_CHAT_MESSAGES = arrayOf(
+    "ENEMY SPOTTED!",
+    "NEED BACKUP!",
+    "FOLLOW ME!",
+    "TAKING FIRE!",
+    "NICE SHOT!",
+    "REGROUP!"
 )
 
 data class KillFeedEntry(val text: String, var timer: Float = 4.5f, val highlight: Boolean = false)
@@ -321,6 +376,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     val grenades = CopyOnWriteArrayList<LiveGrenade>()
     val explosions = CopyOnWriteArrayList<ExplosionFx>()
     val bloodFx = CopyOnWriteArrayList<BloodFx>()
+    val shellCasings = CopyOnWriteArrayList<ShellCasing>()
+    val impactSparks = CopyOnWriteArrayList<ImpactSpark>()
+    val impactDecals = CopyOnWriteArrayList<ImpactDecal>()
+    val smokePuffs = CopyOnWriteArrayList<SmokePuff>()
     val killFeed = KillFeedBuffer(6)
 
     @Volatile var phase: MatchPhase = MatchPhase.MENU
@@ -344,6 +403,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     @Volatile var isLanClientMode: Boolean = false
     @Volatile var isLanHostMode: Boolean = false
     @Volatile var lanBannerText: String = ""
+    @Volatile var lanPingMs: Int = -1
+    @Volatile var lanWeakConnection: Boolean = false
+    @Volatile var finalKillSlowMoTimer: Float = 0f
+    @Volatile var radioPingSender: String = ""
+    @Volatile var radioPingText: String = ""
+    @Volatile var radioPingTimer: Float = 0f
     val netLock = Any()
     @Volatile var nearbyWeaponPickup: PickupSpawn? = null
     @Volatile var onClientNetAction: (() -> Unit)? = null
@@ -442,6 +507,27 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
     fun triggerMatchIntro(duration: Float = 2.6f) {
         matchIntroTimer = duration
         lastIntroSec = -1
+    }
+
+    fun triggerRadioPing(sender: String, msgIndex: Int) {
+        val txt = QUICK_CHAT_MESSAGES.getOrElse(msgIndex) { QUICK_CHAT_MESSAGES[0] }
+        radioPingSender = sender
+        radioPingText = txt
+        radioPingTimer = 3.2f
+        killFeed.push("[RADIO] $sender: $txt", 4.0f, true)
+        sound.playRadioPing()
+    }
+
+    fun setSoldierTeam(soldierId: Int, newTeam: Int) {
+        val tm = newTeam.coerceIn(0, 1)
+        pendingOps.add {
+            val s = soldiers.firstOrNull { it.id == soldierId } ?: return@add
+            s.team = tm
+            if (gameMode == GameMode.TDM) {
+                val (r, g, b) = teamTint(tm, s.id)
+                s.tintR = r; s.tintG = g; s.tintB = b
+            }
+        }
     }
 
     private fun teamTint(team: Int, variant: Int): Triple<Float, Float, Float> {
@@ -569,19 +655,26 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             h.lastStrikeSeq = 0
         }
         val next = buildBaseRoster(hostName, botCount)
-        if (gameMode == GameMode.TDM && botCount == 0) {
-            // 1v1 / PvP TDM with 0 bots: split humans evenly across Alpha (0) and Bravo (1) so they can fight!
-            existingHumans.forEachIndexed { idx, h ->
-                val tm = if (idx % 2 == 0) 1 else 0
-                h.team = tm
-                val (r, g, b) = teamTint(tm, h.id)
-                h.tintR = r; h.tintG = g; h.tintB = b
-            }
-        } else if (gameMode == GameMode.TDM) {
-            for (h in existingHumans) {
-                h.team = 0
-                val (r, g, b) = teamTint(0, h.id)
-                h.tintR = r; h.tintG = g; h.tintB = b
+        val hostTeam = (playerOrNull?.team ?: 0).coerceIn(0, 1)
+        if (gameMode == GameMode.TDM) {
+            next[0].team = hostTeam
+            val (hr, hg, hb) = teamTint(hostTeam, 0)
+            next[0].tintR = hr; next[0].tintG = hg; next[0].tintB = hb
+            if (botCount == 0 && existingHumans.all { it.team == hostTeam }) {
+                // 1v1 / PvP TDM with 0 bots and no manual team split yet: split evenly so they can fight!
+                existingHumans.forEachIndexed { idx, h ->
+                    val tm = if (idx % 2 == 0) (1 - hostTeam) else hostTeam
+                    h.team = tm
+                    val (r, g, b) = teamTint(tm, h.id)
+                    h.tintR = r; h.tintG = g; h.tintB = b
+                }
+            } else {
+                for (h in existingHumans) {
+                    val tm = h.team.coerceIn(0, 1)
+                    h.team = tm
+                    val (r, g, b) = teamTint(tm, h.id)
+                    h.tintR = r; h.tintG = g; h.tintB = b
+                }
             }
         }
         next.addAll(existingHumans)
@@ -1060,12 +1153,22 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             entity.netExtrapTimer = 0f
             entity.netYaw = rs.yaw
             entity.netPitch = rs.pitch
+            val snapNowNs = System.nanoTime()
             if (!entity.netPosInit || (!entity.alive && rs.alive)) {
                 entity.pos.set(rs.pos)
                 entity.yaw = rs.yaw
                 entity.pitch = rs.pitch
                 entity.netPosInit = true
+                entity.netHistCount = 0
+                entity.netHistHead = 0
             }
+            val slot = entity.netHist[entity.netHistHead]
+            slot.timeNs = snapNowNs
+            slot.x = rs.pos.x; slot.y = rs.pos.y; slot.z = rs.pos.z
+            slot.yaw = rs.yaw; slot.pitch = rs.pitch
+            slot.vx = rs.velX; slot.vz = rs.velZ
+            entity.netHistHead = (entity.netHistHead + 1) % entity.netHist.size
+            if (entity.netHistCount < entity.netHist.size) entity.netHistCount++
             entity.hp = rs.hp
             entity.alive = rs.alive
             entity.crouching = rs.crouching
@@ -1093,6 +1196,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         for (gp in remoteGrenades) grenades.add(LiveGrenade(-1, gp, Vec3(), 1f))
         if (remoteExplosions.size > lastClientExplosionCount) {
             sound.playExplosion()
+            for (idx in lastClientExplosionCount until remoteExplosions.size) {
+                val exPos = remoteExplosions[idx].pos
+                spawnGrenadeSmoke(exPos)
+                val d = player.pos.dist(exPos)
+                if (d < 18f) camShake = max(camShake, (1f - d / 18f) * 1.15f)
+            }
         }
         lastClientExplosionCount = remoteExplosions.size
         explosions.clear()
@@ -1131,6 +1240,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         grenades.clear()
         explosions.clear()
         bloodFx.clear()
+        shellCasings.clear()
+        impactSparks.clear()
+        impactDecals.clear()
+        smokePuffs.clear()
+        finalKillSlowMoTimer = 0f
+        radioPingTimer = 0f
         killFeed.clear()
         hitMarkerTimer = 0f
         hitMarkerKill = false
@@ -1362,7 +1477,15 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
             return
         }
 
-        if (!isLanClientMode) {
+        var simDt = dt
+        if (finalKillSlowMoTimer > 0f) {
+            finalKillSlowMoTimer = max(0f, finalKillSlowMoTimer - dt)
+            simDt = dt * 0.25f
+            if (finalKillSlowMoTimer <= 0f && !isLanClientMode) {
+                finishMatch()
+                return
+            }
+        } else if (!isLanClientMode) {
             matchTimeRemaining = max(0f, matchTimeRemaining - dt)
             val limitReached = gameMode == GameMode.TDM &&
                 (teamAlphaScore >= TDM_SCORE_LIMIT || teamBravoScore >= TDM_SCORE_LIMIT)
@@ -1371,6 +1494,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 return
             }
         }
+        if (radioPingTimer > 0f) radioPingTimer = max(0f, radioPingTimer - dt)
 
         hitMarkerTimer = max(0f, hitMarkerTimer - dt)
         damageVignette = max(0f, damageVignette - dt * 1.9f)
@@ -1415,26 +1539,26 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         }
 
         if (!hostPausedLan) {
-            updatePlayer(dt)
+            updatePlayer(simDt)
         } else {
             val host = player
             if (host.alive) {
-                stepSoldierTimersOnly(host, dt)
+                stepSoldierTimersOnly(host, simDt)
             } else {
-                host.respawnTimer -= dt
+                host.respawnTimer -= simDt
                 if (host.respawnTimer <= 0f) respawnSoldier(host)
             }
         }
 
-        if (isLanClientMode) smoothRemoteSoldiers(dt)
+        if (isLanClientMode) smoothRemoteSoldiers(simDt)
 
         if (!isLanClientMode) {
-            val hostSmooth = 1f - exp(-24f * dt)
+            val hostSmooth = 1f - exp(-24f * simDt)
             for (i in 1 until soldiers.size) {
                 val s = soldiers[i]
                 if (s.isRemoteHuman) {
                     if (!s.alive) {
-                        s.respawnTimer -= dt
+                        s.respawnTimer -= simDt
                         if (s.respawnTimer <= 0f) respawnSoldier(s)
                     } else {
                         if (s.netPosInit) {
@@ -1457,28 +1581,65 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                                 if (moved > 0.002f) s.walkCycle += moved * 1.45f
                             }
                         }
-                        stepSoldierTimersOnly(s, dt)
+                        stepSoldierTimersOnly(s, simDt)
                         s.sprinting = s.vel.horizLength() > 8f
                         collectSupplies(s)
                     }
                 } else {
-                    updateBot(s, dt)
+                    updateBot(s, simDt)
                 }
             }
-            updateGrenades(dt)
+            updateGrenades(simDt)
         }
 
-        tracers.update(dt)
-        explosions.removeIf { it.life -= dt; it.life <= 0f }
+        tracers.update(simDt)
+        explosions.removeIf { it.life -= simDt; it.life <= 0f }
         bloodFx.removeIf { b ->
-            b.life -= dt
-            b.vel.x *= (1f - dt * 5f).coerceAtLeast(0f)
-            b.vel.y -= 2.2f * dt
-            b.vel.z *= (1f - dt * 5f).coerceAtLeast(0f)
-            b.pos.x += b.vel.x * dt
-            b.pos.y += b.vel.y * dt
-            b.pos.z += b.vel.z * dt
+            b.life -= simDt
+            b.vel.x *= (1f - simDt * 5f).coerceAtLeast(0f)
+            b.vel.y -= 2.2f * simDt
+            b.vel.z *= (1f - simDt * 5f).coerceAtLeast(0f)
+            b.pos.x += b.vel.x * simDt
+            b.pos.y += b.vel.y * simDt
+            b.pos.z += b.vel.z * simDt
             b.life <= 0f
+        }
+        shellCasings.removeIf { c ->
+            c.life -= simDt
+            c.vel.y -= 14.5f * simDt
+            c.pos.x += c.vel.x * simDt
+            c.pos.y += c.vel.y * simDt
+            c.pos.z += c.vel.z * simDt
+            c.rotDeg += c.rotVel * simDt
+            if (c.pos.y < 0.04f) {
+                c.pos.y = 0.04f
+                c.vel.y = abs(c.vel.y) * 0.38f
+                c.vel.x *= 0.65f
+                c.vel.z *= 0.65f
+                c.rotVel *= 0.6f
+            }
+            c.life <= 0f
+        }
+        impactSparks.removeIf { sp ->
+            sp.life -= simDt
+            sp.vel.y -= 11f * simDt
+            sp.pos.x += sp.vel.x * simDt
+            sp.pos.y += sp.vel.y * simDt
+            sp.pos.z += sp.vel.z * simDt
+            sp.life <= 0f
+        }
+        impactDecals.removeIf { d ->
+            d.life -= simDt
+            d.life <= 0f
+        }
+        smokePuffs.removeIf { sm ->
+            sm.life -= simDt
+            sm.vel.x *= (1f - simDt * 1.4f).coerceAtLeast(0f)
+            sm.vel.z *= (1f - simDt * 1.4f).coerceAtLeast(0f)
+            sm.pos.x += sm.vel.x * simDt
+            sm.pos.y += sm.vel.y * simDt
+            sm.pos.z += sm.vel.z * simDt
+            sm.life <= 0f
         }
         if (!isLanClientMode) {
             killFeed.update(dt)
@@ -1487,35 +1648,77 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         updateCamera(dt)
     }
 
+    /** 100 ms buffered interpolation for remote LAN players, with gentle velocity extrapolation on Wi-Fi jitter. */
     private fun smoothRemoteSoldiers(dt: Float) {
+        val renderTimeNs = System.nanoTime() - 100_000_000L
         val k = 1f - exp(-22f * dt)
         for (s in soldiers) {
             if (s.isPlayer || !s.netPosInit) continue
             s.revealTimer = if (s.muzzleFlash > 0.2f) 1.6f else max(0f, s.revealTimer - dt)
             s.sprinting = s.vel.horizLength() > 8f
-            if (s.alive && s.netExtrapTimer < 0.08f) {
-                val step = min(dt, 0.08f - s.netExtrapTimer)
-                s.netPos.x += s.netVelX * step
-                s.netPos.z += s.netVelZ * step
-                s.netExtrapTimer += step
+
+            val prevX = s.pos.x
+            val prevZ = s.pos.z
+            var interpolated = false
+            val count = s.netHistCount
+            if (count >= 2 && s.alive) {
+                val cap = s.netHist.size
+                val oldestIdx = (s.netHistHead - count + cap) % cap
+                var a: NetStateSample? = null
+                var b: NetStateSample? = null
+                for (i in 0 until count - 1) {
+                    val s0 = s.netHist[(oldestIdx + i) % cap]
+                    val s1 = s.netHist[(oldestIdx + i + 1) % cap]
+                    if (s0.timeNs <= renderTimeNs && renderTimeNs <= s1.timeNs) {
+                        a = s0; b = s1; break
+                    }
+                }
+                if (a != null && b != null) {
+                    val span = (b.timeNs - a.timeNs).coerceAtLeast(1L).toFloat()
+                    val t = ((renderTimeNs - a.timeNs).toFloat() / span).coerceIn(0f, 1f)
+                    val dxAB = b.x - a.x; val dzAB = b.z - a.z
+                    if (dxAB * dxAB + dzAB * dzAB > 36f) {
+                        s.pos.set(b.x, b.y, b.z)
+                        s.yaw = b.yaw; s.pitch = b.pitch
+                    } else {
+                        s.pos.set(
+                            MathUtil.lerp(a.x, b.x, t),
+                            MathUtil.lerp(a.y, b.y, t),
+                            MathUtil.lerp(a.z, b.z, t)
+                        )
+                        s.yaw = MathUtil.lerpAngle(a.yaw, b.yaw, t)
+                        s.pitch = MathUtil.lerp(a.pitch, b.pitch, t)
+                    }
+                    interpolated = true
+                }
             }
-            val dx = s.netPos.x - s.pos.x
-            val dy = s.netPos.y - s.pos.y
-            val dz = s.netPos.z - s.pos.z
-            if (dx * dx + dy * dy + dz * dz > 36f) {
-                s.pos.set(s.netPos)
-                s.yaw = s.netYaw
-                s.pitch = s.netPitch
-                s.vel.set(0f, 0f, 0f)
-                continue
+
+            if (!interpolated) {
+                if (s.alive && s.netExtrapTimer < 0.08f) {
+                    val step = min(dt, 0.08f - s.netExtrapTimer)
+                    s.netPos.x += s.netVelX * step
+                    s.netPos.z += s.netVelZ * step
+                    s.netExtrapTimer += step
+                }
+                val dx = s.netPos.x - s.pos.x
+                val dy = s.netPos.y - s.pos.y
+                val dz = s.netPos.z - s.pos.z
+                if (dx * dx + dy * dy + dz * dz > 36f) {
+                    s.pos.set(s.netPos)
+                    s.yaw = s.netYaw
+                    s.pitch = s.netPitch
+                    s.vel.set(0f, 0f, 0f)
+                    continue
+                }
+                s.pos.x += dx * k
+                s.pos.y += dy * k
+                s.pos.z += dz * k
+                s.yaw = MathUtil.lerpAngle(s.yaw, s.netYaw, k)
+                s.pitch = MathUtil.lerp(s.pitch, s.netPitch, k)
             }
-            val sx = dx * k
-            val sz = dz * k
-            s.pos.x += sx
-            s.pos.y += dy * k
-            s.pos.z += sz
-            s.yaw = MathUtil.lerpAngle(s.yaw, s.netYaw, k)
-            s.pitch = MathUtil.lerp(s.pitch, s.netPitch, k)
+
+            val sx = s.pos.x - prevX
+            val sz = s.pos.z - prevZ
             s.vel.x = sx / dt
             s.vel.z = sz / dt
             val moved = sqrt(sx * sx + sz * sz)
@@ -1690,7 +1893,10 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                     val eye = Vec3(p.pos.x, p.pos.y + p.eyeHeight, p.pos.z)
                     val dir = MathUtil.forwardFromYawPitch(p.yaw, p.pitch)
                     val dist = map.raycast(eye, dir, w.range)
-                    tracers.spawn(eye + dir * 0.6f, eye + dir * dist, 0.08f, true)
+                    val hitPt = eye + dir * dist
+                    tracers.spawn(eye + dir * 0.6f, hitPt, 0.08f, true)
+                    spawnShellCasing(p)
+                    if (dist < w.range - 0.1f) spawnWallImpact(hitPt, dir)
                     if (p.activeWeapon.ammoInMag <= 0) startReload(p)
                 }
             } else {
@@ -2037,8 +2243,12 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 spawnBloodBurst(hitPoint, dir, if (isHeadshot) 5 else 3)
                 val dmg = w.damage * (if (isHeadshot) 1.75f else 1.0f) * rangeDamageScale(w, bestDist)
                 applyDamage(hitTarget, s, dmg, if (isHeadshot) "${w.shortName} HS" else w.shortName)
+            } else if (wallDist < w.range - 0.1f && (pellet == 0 || (w == WeaponType.SHOTGUN && pellet % 2 == 0))) {
+                spawnWallImpact(hitPoint, dir)
             }
         }
+
+        spawnShellCasing(s)
 
         if (s.isPlayer) {
             pRecoil(s, w.recoilPitch)
@@ -2166,6 +2376,54 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
         while (bloodFx.size > 40) bloodFx.removeAt(0)
     }
 
+    private fun spawnShellCasing(s: SoldierEntity) {
+        val rightX = cos(s.yaw)
+        val rightZ = -sin(s.yaw)
+        val fwdX = -sin(s.yaw)
+        val fwdZ = -cos(s.yaw)
+        val origin = Vec3(
+            s.pos.x + rightX * 0.24f + fwdX * 0.30f,
+            s.pos.y + s.eyeHeight - 0.14f,
+            s.pos.z + rightZ * 0.24f + fwdZ * 0.30f
+        )
+        val spd = 2.0f + rng.nextFloat() * 1.1f
+        val vel = Vec3(
+            s.vel.x * 0.3f + rightX * spd + (rng.nextFloat() - 0.5f) * 0.5f,
+            2.4f + rng.nextFloat() * 1.0f,
+            s.vel.z * 0.3f + rightZ * spd + (rng.nextFloat() - 0.5f) * 0.5f
+        )
+        shellCasings.add(ShellCasing(origin, vel, rng.nextFloat() * 360f, 480f + rng.nextFloat() * 420f))
+        while (shellCasings.size > 36) shellCasings.removeAt(0)
+    }
+
+    private fun spawnWallImpact(hitPos: Vec3, shotDir: Vec3) {
+        val backPos = Vec3(hitPos.x - shotDir.x * 0.04f, hitPos.y - shotDir.y * 0.04f, hitPos.z - shotDir.z * 0.04f)
+        impactDecals.add(ImpactDecal(backPos, 14.0f, 14.0f, 0.11f + rng.nextFloat() * 0.04f))
+        while (impactDecals.size > 48) impactDecals.removeAt(0)
+        for (i in 0 until 4) {
+            val sv = Vec3(
+                -shotDir.x * (2.2f + rng.nextFloat() * 2.5f) + (rng.nextFloat() * 2f - 1f) * 2.2f,
+                1.4f + rng.nextFloat() * 2.4f,
+                -shotDir.z * (2.2f + rng.nextFloat() * 2.5f) + (rng.nextFloat() * 2f - 1f) * 2.2f
+            )
+            val life = 0.15f + rng.nextFloat() * 0.12f
+            impactSparks.add(ImpactSpark(backPos.copyVec(), sv, life, life))
+        }
+        while (impactSparks.size > 48) impactSparks.removeAt(0)
+    }
+
+    private fun spawnGrenadeSmoke(center: Vec3) {
+        for (i in 0 until 12) {
+            val ang = (i / 12f) * 6.28318f + rng.nextFloat() * 0.4f
+            val rad = 0.4f + rng.nextFloat() * 1.4f
+            val pos = Vec3(center.x + cos(ang) * rad, center.y + 0.35f + rng.nextFloat() * 0.6f, center.z + sin(ang) * rad)
+            val vel = Vec3(cos(ang) * (0.4f + rng.nextFloat() * 0.7f), 0.75f + rng.nextFloat() * 0.9f, sin(ang) * (0.4f + rng.nextFloat() * 0.7f))
+            val life = 2.6f + rng.nextFloat() * 1.2f
+            smokePuffs.add(SmokePuff(pos, vel, life, life, 0.50f + rng.nextFloat() * 0.25f, 2.0f + rng.nextFloat() * 0.85f))
+        }
+        while (smokePuffs.size > 36) smokePuffs.removeAt(0)
+    }
+
     private fun pRecoil(s: SoldierEntity, amount: Float) {
         val kick = amount * (if (s.aiming) 0.45f else 0.78f)
         s.pitch = MathUtil.clamp(s.pitch + kick, -1.18f, 1.18f)
@@ -2244,6 +2502,7 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
 
     private fun detonateGrenade(g: LiveGrenade) {
         explosions.add(ExplosionFx(g.pos.copyVec()))
+        spawnGrenadeSmoke(g.pos)
         sound.playExplosion()
         val distToPlayer = g.pos.dist(player.pos)
         if (distToPlayer < 18f) {
@@ -2307,6 +2566,11 @@ class GameWorld(val map: OutpostMap, val sound: SoundEngine) {
                 if (gameMode == GameMode.TDM) {
                     if (attacker.team == 0) teamAlphaScore = min(TDM_SCORE_LIMIT, teamAlphaScore + 1)
                     else teamBravoScore = min(TDM_SCORE_LIMIT, teamBravoScore + 1)
+                    if ((teamAlphaScore >= TDM_SCORE_LIMIT || teamBravoScore >= TDM_SCORE_LIMIT) && finalKillSlowMoTimer <= 0f) {
+                        finalKillSlowMoTimer = 1.85f
+                        triggerCallout("FINAL KILL", "${attacker.name} [$via] ${victim.name}", 2.2f, 0)
+                        sound.playSlowMoBoom()
+                    }
                 }
                 if (!firstBloodClaimed) {
                     firstBloodClaimed = true

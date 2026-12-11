@@ -121,6 +121,18 @@ class SoundEngine(context: Context? = null) {
         play(sfxSwap, 0.85f, 1.48f)
     }
 
+    /** Crisp tactical radio chirp for quick-chat voice pings. */
+    fun playRadioPing() {
+        play(sfxSwap, 0.70f, 1.85f)
+        play(sfxPickup, 0.78f, 1.62f)
+    }
+
+    /** Deep bass drop for the match-winning slow-motion final kill. */
+    fun playSlowMoBoom() {
+        play(sfxExplosion, 0.92f, 0.52f)
+        play(sfxPickup, 0.90f, 0.82f)
+    }
+
     fun playTick() = play(sfxSwap, 0.58f, 1.58f)
 
     fun playReload(weaponIndex: Int = lastWeaponIndex) {
